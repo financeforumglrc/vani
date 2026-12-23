@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.35.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.36.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,58 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.36.0 (Long comprehensive tasks + casual speak-less/do-more voice): 80-step budget with auto-extension, `wait` / `upload_file` tools, full multi-stage chain in ONE task; Live voice/phone planner ab formal “aap/ji/boliye/Theek hai” nahi bolte; APK 0.31.0 (15) unchanged
+
+- **Aapki baat:** “agent should do long task … first open Chrome search almarena then switch to agent mode and write
+  find a research paper and when the output is ready download the file and then send the file to my contact … not
+  for single task like open YouTube” + “when I say hello it says theek hai han ji vo … formal language, speakless
+  and do more”.
+- **Long PC agent tasks (`vani/agent.py`, `vani/config.py`, `.env.example`):**
+  - Default `VANI_MAX_STEPS` **25 → 80** (owner `.env` bhi 80). Agent ab **auto-extend** karta hai: 80 steps ke baad
+    bhi agar kaam adhura hai aur agent stuck/repeat nahi kar raha to budget **2x (160)** tak badh jata hai. Purana
+    step-12 “Finish within the next few steps” nudge hata diya; ab steps 15/35/60/90/125 par **long-task checkpoint**
+    milta hai: har stage complete karo, `wait` use karo, result verify karo, file ke liye `find_files` + `upload_file`.
+  - Naya **`wait`** tool: `seconds` (0.2–60; optional `for_text` har 0.5 s visible text poll karta hai) — AI page
+    generate/upload/download hone ka intezaar, phir state read.
+  - Naya **`upload_file`** tool: local file ko page ke `<input type=file>` par attach karta hai. Everyday Chrome
+    (Deep Bridge) me CDP `DOM.setFileInputFiles` (+ `DOM.enable`, `Runtime.releaseObject`; hidden inputs par bhi
+    chalta hai), separate Chromium fallback me Playwright `set_input_files`. File missing ho to clear error;
+    input na mile to “pehle Attach/Upload button dabao, phir retry karo”. Downloaded file ka full path `find_files`
+    se milta hai (Downloads/Desktop/Documents… newest first).
+  - Prompts (`SYSTEM_PROMPT`, `BROWSER_PROMPT`): **LONG TASK = ONE JOB** — chain ke saare stages in order karo
+    (open Chrome → search site → **Agent mode** switch → research paper write/find → output ready hone tak wait →
+    download → named contact ko attach + send), pehle page par rukna nahi; named contact ka exact naam use karo aur
+    Send se pehle recipient/file verify karo. `wait`/`upload_file` browser/advanced tools me load hote hain;
+    `load_browser_tools` message updated; `wait` repeat-safe hai.
+  - Finish/say style: casual Hinglish, ek chhoti line, no formal aap/ji/boliye/karoon, no “Theek hai/Han ji/Vo/Okay”
+    filler, no step narration.
+- **Live voice + reply language + phone planner (speak less, do more):**
+  - `vani/conversation.py` SYSTEM: casual blunt Hinglish (tu/tum, never formal aap/ji/boliye/karoon/dijiye), 1 short
+    line (2–8 words), **“Theek hai / Han ji / Vo / Okay / Sure” se shuru karna band**, greeting “Hello” → sirf
+    **“Hi, bolo.”**; gaana/abuse/others ki baat par **bilkul silent** (no socializing). Long chain ko **ek hi
+    `start_task`** me poora English instruction + `user_words` exact bhejo — sites, Agent-mode step, file type,
+    task details aur contact ka naam preserve karo; split/shorten/drop mat karo. Start ke baad sirf “Chalu hai.” type
+    2–4 words; finish result ek chhoti line. Few-shot examples + “DO MORE, TALK LESS” added; task finished hone par
+    result line, permission par hi sawal.
+  - `vani/language.py`: auto/hinglish/hindi/english instructions updated — casual tu/tum, ONE short sentence, no
+    formal/bookish Hindi, no filler (“Theek hai/Han ji/Vo/Okay/Sure” → direct answer/result); phone planner prompt
+    (`vani/android_agent.py`) bhi casual Hinglish, max ~8 words, “Hi, bolo.”, do more talk less, multi-step tasks
+    continue karo. Ye PC-side prompt change hai — **APK 0.31.0 (15) unchanged**, phone update ki zaroorat nahi.
+- **Tests:** naya `tests/test_deep_040.py` (6 tests: 0.36.0 + APK unchanged; long-task prompts/tools/tier; casual
+  Live/language/phone prompts; `wait` + `upload_file` execution with fake browser; EverydayChrome CDP
+  `DOM.setFileInputFiles`; 16-step integration: checkpoint at 15 + budget auto-extension + finish). Version literals
+  bumped to 0.36.0; all earlier tests retained.
+- **Verified:** offline pytest **790 passed** · UI smoke **PASS** · live E2E **83/83** · live portal `0.36.0`, 0 fatal.
+  Installer rebuilt (`dist\DeepSetup.exe`).
+- **Honest limits:** Real website chains (Almarena/Agent-mode site, WhatsApp Web attachment/send) site ke login,
+  DOM aur contact par depend karte hain — is release me tools + long-task loop live PC par verify hue, par kisi
+  specific third-party site par end-to-end paper→download→WhatsApp send tabhi hoga jab aap us site me logged-in ho
+  aur login/CAPTCHA ke waqt agent aapko wahi step batayega. `upload_file` `<input type=file>` wale pages par chalta
+  hai (hidden input bhi); drag-drop-only ya OS file dialog wale custom uploader me pehle Attach button kholna padega.
+  Bahut lambi task me zyada model calls/paise lag sakte hain (budget guard + `VANI_MAX_STEPS` se control karo);
+  auto-extension ek hi baar 2x tak hota hai. Live voice ki tone Gemini Live prompt par depend karti hai; phone
+  speaker/voice tabhi badlega jab PC on + paired ho (warna local voice).
 
 ## New in 0.35.0 (Phone voice & mic fix): baar-baar "Theek hai" bolna band, Google voice ka bada full-screen nahi — chhota in-app voice card, aur phone par Deep ki asli Gemini voice; APK 0.31.0 (code 15)
 
@@ -2241,7 +2293,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.35.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.36.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

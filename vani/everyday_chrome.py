@@ -941,6 +941,44 @@ class EverydayChrome:
         self._wf("type_text", target=wf_label, text=text, press_enter=bool(press_enter))
         return "Typed." + (" Pressed Enter." if press_enter else "")
 
+    def upload_file(self, path: str, element_id: int | None = None) -> str:
+        """Attach a local file to an <input type=file> (CDP DOM.setFileInputFiles; works on hidden inputs)."""
+        p = pathlib.Path(path)
+        if not p.is_file():
+            return f"FAILED: file nahi mili: {path}"
+        self._front()
+        if element_id is not None:
+            expr = f"document.querySelector('[data-vani-id=\"{int(element_id)}\"]')"
+        else:
+            expr = "document.querySelector('input[type=file]')"
+        r = self._cdp("Runtime.evaluate", {"expression": expr}) or {}
+        obj = (r.get("result") or {}).get("objectId")
+        if not obj and element_id is not None:
+            r = self._cdp("Runtime.evaluate", {"expression": "document.querySelector('input[type=file]')"}) or {}
+            obj = (r.get("result") or {}).get("objectId")
+        if not obj:
+            return ("FAILED: page par file input nahi mila — pehle Attach/Upload button dabao, phir upload_file dobara karo.")
+        try:
+            try:
+                self._cdp("DOM.enable", {})
+            except Exception:
+                pass
+            self._cdp("DOM.setFileInputFiles", {"files": [str(p)], "objectId": obj})
+        except Exception as e:
+            return f"FAILED: file attach nahi hui: {type(e).__name__}: {str(e)[:160]}"
+        finally:
+            try:
+                self._cdp("Runtime.releaseObject", {"objectId": obj})
+            except Exception:
+                pass
+        time.sleep(0.5)
+        try:
+            self._wait_loaded(after_action=False, timeout=3)
+        except Exception:
+            pass
+        self._wf("upload_file", path=str(p))
+        return f"Attached file: {p.name}."
+
     def select_option(self, element_id: int, option: str) -> str:
         wf_label = self.label_of(element_id)
         js = (f"(() => {{ const el = document.querySelector('[data-vani-id=\"{int(element_id)}\"]');"

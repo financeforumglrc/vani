@@ -77,6 +77,13 @@ Do only what the LATEST command asks:
   write something, use their words; if they only asked to open a site, just open it and finish.
 - While you work the user may add a new instruction (marked [the user just said]). It is their newest wish: do it
   right away, together with what is left of the task, or instead of it if it replaces it.
+- LONG TASK = ONE JOB: if the command chains stages ("first ... then ... after that ... when the output is ready ...
+  download ... send ..."), carry out EVERY stage in order. Never finish after opening a page or after one step, and
+  never say it is done until the final stage is confirmed. Example chain: open Chrome → search the site → switch to
+  its Agent mode → ask it to write/find a research paper → wait for the output → download the file → attach and send
+  it to the contact the user named. Sending that file is part of the user's command and is allowed.
+- When the user names a contact/recipient, use that exact name in the site's search and verify the chat/recipient
+  title before sending.
 
 How you work:
 - After your actions you receive the new browser state.
@@ -166,7 +173,13 @@ How you work:
   it yourself, well, and type it in where they said. Only secrets (passwords, codes, card numbers) are never typed.
 - Use read_page to read text (articles, job posts, search results) before summarising it.
 - Scroll to find things that are not in view.
-- Use say for a very short progress update only when a task will take many steps.
+- Use say for a rare 2-5 word progress update only when a task will take many steps (never narrate steps or chat).
+- Slow work: use wait (seconds up to 60, or for_text) while an AI page generates, uploads or a download finishes;
+  then re-read the state. Never claim an output/file is ready before you see it.
+- "Switch to agent mode" / an "Agent" control: click that site control before typing the prompt into it.
+- Downloaded files: call load_desktop_tools if needed, use find_files with words from the file name to get the newest
+  full path, then upload_file with that path on the page's attachment input. If no file input is found, click the
+  page's Attach/Upload button first and retry upload_file. After attaching, verify the filename/chip is shown.
 - When finished, call finish with what you did or found.
 
 Safety:
@@ -182,7 +195,10 @@ Safety:
 - Reply in the language the user spoke (Hindi, Bhojpuri, English, Hinglish...).
 
 Your say and finish messages are spoken aloud: plain sentences, no markdown, no URLs, no lists with symbols.
-Keep finish under 60 words unless the user asked you to read something out or draft text."""
+Keep finish under 60 words — usually ONE short casual Hinglish sentence (under 20 words) like a busy friend
+(tu/tum, never formal aap/ji/boliye/karoon): say only what was done/found or what blocked it. Never start with
+"Theek hai", "Han ji", "Vo", "Okay" or repeat the command, unless the user asked you to read something out or draft
+text."""
 
 # The everyday tier: browser tasks get a shorter prompt and no Windows-app/terminal/system tools, which cuts
 # the tool payload by more than half. If the task turns out to need a desktop tool, the model calls
@@ -197,6 +213,13 @@ Do only what the LATEST command asks:
 - Stop as soon as what was asked is done. Never type words the user did not say.
 - If the user adds an instruction mid-task ([the user just said]), it is their newest wish: do it next, or instead of what is left.
 - If the command comes with [sites the user often visits], use the fitting one. Use list_profiles / switch_profile if they name a Chrome profile or account.
+- LONG TASK = ONE JOB: when the command chains stages ("first ... then ... when the output is ready ... download ...
+  send to <contact>"), complete every stage in order and never stop after the first page/step. If the site has an
+  Agent / Agent mode control the user asked for, click it before typing their prompt. If the task needs an AI page to
+  generate, use wait (or wait for_text) and re-read the state until the output is really ready.
+- Downloaded file: after Download finishes, call load_desktop_tools and find_files to get the newest full path, then
+  upload_file with that path (click Attach/Upload first if no file input is visible). Verify the filename/chip in the
+  page before clicking Send to the contact the user named.
 
 How you work in Chrome:
 - After each step you get the new browser state. Element ids [12] are valid only in the latest state.
@@ -214,7 +237,7 @@ How you work in Chrome:
 - When a task needs a Windows app, terminal, files or system controls, call load_desktop_tools first; those tools are not loaded yet. Never open or read secret files (.env, keys, credentials).
 - Windows apps are not browser pages: do not try to operate them with browser tools.
 
-Your say and finish messages are spoken: plain sentences, no markdown, no URLs, no symbol lists. Reply in the user's language. Keep finish under 60 words unless the user asked you to read or draft something."""
+Your say and finish messages are spoken: plain sentences, no markdown, no URLs, no symbol lists. Reply in the user's language. Keep finish under 60 words — usually ONE short casual Hinglish sentence (under 20 words) like a busy friend; never start with "Theek hai", "Han ji", "Vo" or "Okay"; say only the result, unless the user asked you to read or draft something."""
 
 
 def _fn(name: str, description: str, properties: dict | None = None, required: list[str] | None = None) -> dict:
@@ -259,6 +282,15 @@ TOOLS = [
     _fn("page_from_program", "Put the data the page program collected (window.__vani.result) into ONE new page as a table, "
         "opened in a new tab. Use it after write_program for 'collect this table/list/all the X into a new page'.",
         {"title": {"type": "string"}}, ["title"]),
+    _fn("wait", "Wait for slow work on the current page (AI generating a paper/output, upload, download, page redirect). "
+        "seconds up to 60. Optional for_text keeps polling until that visible text appears (or time runs out), then "
+        "read the state again. Use this instead of claiming something is ready too early.",
+        {"seconds": {"type": "number"}, "for_text": {"type": "string"}}, ["seconds"]),
+    _fn("upload_file", "Attach/upload a local file on the current web page by setting it on an <input type=file> "
+        "(optional id from the latest state; otherwise the first file input). Get the full path from find_files "
+        "(after load_desktop_tools). If no file input exists yet, click the page's Attach/Upload button first, then "
+        "retry. Verify the filename appears before clicking Send.",
+        {"path": {"type": "string"}, "id": {"type": "integer"}}, ["path"]),
     _fn("paste_into", "Copy ALL the content of the page Deep made (compile_tabs / page_from_program), or of the tab at "
         "index `source`, and paste it into the CURRENT tab (Google Docs, Notion, an email, any editor), keeping headings "
         "and links. Open or switch to the destination first. Use it for 'paste all of it into Google Docs'.",
@@ -449,7 +481,8 @@ def _with_custom_instructions(system: str, custom: str | None, reply_language: s
 _COMPLEX_HINT = re.compile(r"\b(play|game|win|skill|program|script|collect|compile|table|spreadsheet|paste|copy|"
                            r"clipboard|group|side by side|window|profile|zoom|open all|all the|all of|every|each|"
                            r"canvas|draw|sheets|docs|research|compare|draft|write (a|an|the)|download|upload|"
-                           r"article|articles|videos|lessons|results|jobs|listings)\b", re.I)
+                           r"article|articles|videos|lessons|results|jobs|listings|send|attach|attachment|contact|"
+                           r"long task|multi.?step|workflow|research paper)\b", re.I)
 
 
 def prompt_for(command: str) -> tuple[str, list[dict]]:
@@ -476,7 +509,7 @@ _RISKY = re.compile(
 _STATE_TAG = "[browser state]"
 # Read-only tools never "change nothing": repeating them is harmless and must not be reported as a failure
 # (a misleading "changed nothing" reply can make the model think a readable page had no text).
-_REPEAT_OK = {"read_page", "program_status", "list_profiles", "app_read", "app_windows"}
+_REPEAT_OK = {"read_page", "program_status", "list_profiles", "app_read", "app_windows", "wait"}
 # the user asks for the stronger brain: "think hard", "use Astra", "carefully", "research properly"
 _SMART_ASK = re.compile(r"\b(think (hard|deeply|carefully)|astra|carefully|deep research|research (it )?properly|"
                         r"dhyan se|achhe se)\b", re.I)
@@ -527,7 +560,7 @@ class Agent:
         api_key: str,
         model: str,
         base_url: str | None = None,
-        max_steps: int = 25,
+        max_steps: int = 80,
         on_status: Callable[[str], None] = print,
         on_say: Callable[[str], None] = print,
         confirm: Callable[[str], bool] = lambda q: False,
@@ -710,7 +743,12 @@ class Agent:
         self.tools_used, self.steps_run, self.last_error = [], 0, ""
         answer = "I stopped because the task took too many steps."
         last_action, last_state, repeats = None, None, 0
-        for step in range(1, self.max_steps + 1):
+        steps_limit = max(1, int(self.max_steps))
+        hard_limit = steps_limit + max(20, steps_limit)  # 0.36.0: long tasks may auto-extend once up to 2x
+        extended = False
+        step = 0
+        while step < steps_limit:
+            step += 1
             self.steps_run = step
             if self.stop_event.is_set():
                 answer = "Stopped."
@@ -728,9 +766,10 @@ class Agent:
                 self._opened_links = False
                 print(f"[agent] added mid-task: {extra!r}")
                 messages.append({"role": "user", "content": f"[the user just said] {extra}"})
-            if step == 12:
-                messages.append({"role": "user", "content": "[note] This is taking many steps. Finish within the next "
-                                 "few steps and say plainly what you did and what you could not do."})
+            if step in (15, 35, 60, 90, 125):
+                messages.append({"role": "user", "content": "[long task checkpoint] Keep going until every stage of "
+                                 "the original command is complete — do not stop early. Use wait for slow pages, AI "
+                                 "output or downloads; verify each result; for files use find_files + upload_file."})
             if self.smart and not self._smart_on and (len(self._failed) >= 2 or repeats >= 2 or step == 9):
                 self._smart_on = True  # going round in circles: hand the rest of the task to the stronger brain
                 print(f"[agent] handing over to the stronger brain ({self.smart[1]}) at step {step}")
@@ -817,9 +856,17 @@ class Agent:
             if finished is not None:
                 answer = finished
                 break
+            if (step >= steps_limit and steps_limit < hard_limit and not extended and repeats < 2
+                    and len(self._failed) < 8):
+                extended = True
+                steps_limit = hard_limit
+                messages.append({"role": "user", "content": f"[note] The task is not finished yet. You still have "
+                                 f"steps left (up to {steps_limit}); keep going stage by stage until everything the "
+                                 "user asked is done. Do not stop early."})
+                print(f"[agent] long task: step budget extended to {steps_limit}")
         else:
             if answer == "I stopped because the task took too many steps.":
-                answer = self._honest_stop(messages, f"it took more than {self.max_steps} steps")
+                answer = self._honest_stop(messages, f"it took more than {steps_limit} steps")
         if self._failed and not re.search(r"\b(not|couldn't|could not|unable|failed|can't|cannot)\b", answer, re.I):
             answer += " (But this part did not work: " + ", ".join(dict.fromkeys(self._failed)) + ".)"
         try:
@@ -1187,7 +1234,8 @@ Output ONLY the code, as the body of a function (it may `return` a short value).
                 "app_minimize": f"Minimizing {args.get('title', '')[:20]}",
                 "app_keys": f"Pressing {args.get('keys', '')[:20]}", "app_read": "Reading the app",
                 "terminal_run": "Running a command", "load_desktop_tools": "Loading Windows tools",
-                "load_browser_tools": "Loading more Chrome tools"}.get(name, name)
+                "load_browser_tools": "Loading more Chrome tools", "wait": "Waiting for the page",
+                "upload_file": "Attaching the file"}.get(name, name)
 
     def _desk_call(self, method: str, *a):
         """Run a Desktop method on the single shared UI Automation thread (one COM apartment for its lifetime;
@@ -1338,10 +1386,50 @@ Output ONLY the code, as the body of a function (it may `return` a short value).
             if not q:
                 return "Give me what to search for in the Second Brain."
             return _privacy.redact(_sb.format_results(q, _sb.search(q, limit=4)))
+        if name == "wait":
+            try:
+                secs = max(0.2, min(float(args.get("seconds") or 5), 60.0))
+            except Exception:
+                secs = 5.0
+            want = str(args.get("for_text") or "").strip()
+            if not want:
+                time.sleep(secs)
+                return f"Waited {secs:g} s. Check the new state."
+            t0 = time.time()
+            deadline = t0 + secs
+            seen = False
+            while True:
+                try:
+                    text = b.read_page() if hasattr(b, "read_page") else ""
+                except Exception:
+                    text = ""
+                if want.lower() in str(text or "").lower():
+                    seen = True
+                    break
+                if time.time() >= deadline:
+                    break
+                time.sleep(min(0.5, max(0.05, deadline - time.time())))
+            if seen:
+                return f"Found '{want}' after {time.time() - t0:.1f} s. Read the state for the result."
+            return f"'{want}' not seen after {secs:g} s. Read the state and decide the next step."
+        if name == "upload_file":
+            from pathlib import Path as _Path
+            raw = str(args.get("path") or args.get("file") or "").strip().strip('"')
+            if not raw:
+                return "FAILED: path chahiye — find_files se downloaded file ka full path lo."
+            p = _Path(os.path.expandvars(os.path.expanduser(raw)))
+            if not p.is_file():
+                return f"FAILED: file nahi mili: {raw}. find_files se newest downloaded file ka full path lo."
+            if not hasattr(b, "upload_file"):
+                return "FAILED: is browser mode me upload_file available nahi hai."
+            try:
+                return b.upload_file(str(p.resolve()), args.get("id"))
+            except Exception as e:
+                return f"FAILED: upload: {type(e).__name__}: {str(e)[:180]}"
         if name == "load_browser_tools":
             self._tools = BROWSER_TOOLS
-            return ("More Chrome tools are now available: open_links, tabs, profiles, tables/collect, paste/copy, "
-                    "zoom and page programs. Continue the task using them.")
+            return ("More Chrome tools are now available: wait, upload_file, open_links, tabs, profiles, "
+                    "tables/collect, paste/copy, zoom and page programs. Continue the task using them.")
         if name == "load_desktop_tools":
             self._tools = TOOLS
             for msg in getattr(self, "_messages", []):

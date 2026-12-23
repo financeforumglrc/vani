@@ -1,4 +1,4 @@
-"""0.35.0 — Phone self-update / PC-pushed APK updates: phone reports app_version/app_code in the idle poll, the PC
+"""0.36.0 — Phone self-update / PC-pushed APK updates: phone reports app_version/app_code in the idle poll, the PC
 answers with the newer APK info (+ explicit push), SelfUpdater downloads /app.apk, verifies SHA-256, commits a
 PackageInstaller session, UpdateResultReceiver handles the result and DeepAgentService auto-confirms the system
 install dialog; phone page "Update now"; APK 0.31.0 (code 14)."""
@@ -48,9 +48,9 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0343_and_apk_0303_metadata():
-    assert vani.__version__ == "0.35.0" and providers.VERSION == "0.35.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.35.0"
-    assert '#define AppVersion "0.35.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.36.0" and providers.VERSION == "0.36.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.36.0"
+    assert '#define AppVersion "0.36.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"

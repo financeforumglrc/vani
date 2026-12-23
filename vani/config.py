@@ -120,7 +120,7 @@ def load_config() -> Config:
         translate_model=env("GEMINI_TRANSLATE_MODEL") or "gemini-3.5-flash-lite",
         stop_hotkey=env("VANI_STOP_HOTKEY", "ctrl+alt+x"),
         cdp_port=int(env("VANI_CDP_PORT", "9222")),
-        max_steps=int(env("VANI_MAX_STEPS", "25")),
+        max_steps=int(env("VANI_MAX_STEPS", "80")),
         voice_rate=int(env("VANI_VOICE_RATE", "1")),
         gemini_key=env("GEMINI_API_KEY") or "",
         gemini_tts_model=env("GEMINI_TTS_MODEL") or "auto",

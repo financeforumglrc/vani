@@ -286,6 +286,23 @@ class Browser:
         self._wf("type_text", target=wf_label, text=text, press_enter=bool(press_enter))
         return "Typed." + (" Pressed Enter." if press_enter else "")
 
+    def upload_file(self, path: str, element_id: int | None = None) -> str:
+        """Attach a local file to an <input type=file> in the active page (works on hidden inputs too)."""
+        p = Path(path)
+        if not p.is_file():
+            return f"FAILED: file nahi mili: {path}"
+        page = self._active()
+        sel = f'[data-vani-id="{int(element_id)}"]' if element_id is not None else "input[type=file]"
+        loc = page.locator(sel)
+        if loc.count() == 0:
+            loc = page.locator("input[type=file]")
+        if loc.count() == 0:
+            return ("FAILED: page par file input nahi mila — pehle Attach/Upload button dabao, phir upload_file dobara karo.")
+        loc.first.set_input_files(str(p), timeout=5000)
+        self._settle(page, after_action=True)
+        self._wf("upload_file", path=str(p))
+        return f"Attached file: {p.name}."
+
     def select_option(self, element_id: int, option: str) -> str:
         wf_label = self.label_of(element_id)
         self._el(element_id).select_option(label=option, timeout=5000)

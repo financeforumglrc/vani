@@ -1,4 +1,4 @@
-"""0.35.0 — openApp fix for apps with multiple launcher activities (launch the MATCHED activity via explicit
+"""0.36.0 — openApp fix for apps with multiple launcher activities (launch the MATCHED activity via explicit
 ComponentName instead of the package default launcher intent); APK 0.31.0 (code 12)."""
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import vani
 
 
 def test_version_0341_and_apk_0301_metadata():
-    assert vani.__version__ == "0.35.0" and providers.VERSION == "0.35.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.35.0"
-    assert '#define AppVersion "0.35.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.36.0" and providers.VERSION == "0.36.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.36.0"
+    assert '#define AppVersion "0.36.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"

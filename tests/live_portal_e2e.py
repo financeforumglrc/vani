@@ -36,8 +36,8 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.35')", timeout=15000)
-        check("portal loaded as Deep v0.35.0", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.36')", timeout=15000)
+        check("portal loaded as Deep v0.36.0", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -391,7 +391,7 @@ def main() -> int:
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.35.0: Phone live screen watch card + portal frame endpoint
+        # 0.36.0: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
@@ -535,7 +535,7 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.35.0"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.36.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):

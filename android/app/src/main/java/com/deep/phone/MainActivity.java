@@ -460,6 +460,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean batteryUnrestricted() {
+            return AgentRunner.batteryUnrestricted(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + getPackageName()));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try {
+                            Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(i);
+                        } catch (Exception e2) {
+                            Toast.makeText(MainActivity.this, "Battery settings nahi khuli: " + e2, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String agentRun(final String goal) {
             final Context app = getApplicationContext();
             return AgentRunner.startTask(app, goal, false);

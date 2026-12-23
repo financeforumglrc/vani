@@ -805,9 +805,11 @@ body.fs-mode .screenhint{display:none!important}
      <div class="agstep"><span class="pill" id="agentA11yPill">Accessibility: —</span><button id="agentA11yBtn" class="gray small">Enable</button></div>
      <div class="agstep"><span class="pill" id="agentOverlayPill">Bubble overlay: —</span><button id="agentOverlayBtn" class="gray small">Allow</button></div>
      <div class="agstep"><span class="pill" id="agentNotifPill">Notifications: —</span><button id="agentNotifBtn" class="gray small">Allow</button></div>
+     <div class="agstep"><span class="pill" id="agentBatteryPill">Battery: —</span><button id="agentBatteryBtn" class="gray small">Allow</button></div>
      <div class="agstep"><button id="agentBubbleOn" class="good small">Start bubble</button><button id="agentBubbleOff" class="gray small">Stop bubble</button><span class="muted tiny">Bubble tap = bolo · long-press = app kholo · drag = iPhone punch-hole + edge/island dock (chhodo to side ya upar-center me chipak jata hai)</span></div>
      <div class="agstep"><span class="pill" id="psPhonePill">PC live watch: —</span><button id="psPhoneOn" class="good small">&#128250; Screen PC ko bhejo</button><button id="psPhoneOff" class="gray small">Stop</button></div>
      <div class="muted tiny" style="margin-top:4px">&#128250; PC live watch: bolo "phone ki screen dekhta raho" (ya Screen PC ko bhejo / notification quick panel) — PC ka Live Dashboard → Phone tab aapki screen live dikhayega; "phone ki screen dekhna band karo" se band. PC se bhi bolo "phone ki screen dekhta raho".</div>
+     <div class="muted tiny" style="margin-top:6px">Long task (2 ghante tak): Battery <b>unrestricted</b> allow karo, lock screen <b>Swipe/None</b> rakho (PIN/pattern secure lock ko Android automation unlock nahi kar sakta) aur OEM settings me Auto-launch + background activity ON rakho. Screen off ho to agent agle action par khud wake karega; reels/game loop me screen on rehti hai.</div>
      <div class="muted tiny" style="margin-top:6px">Android 13+ par Accessibility toggle na khule to: App info → ⋮ → <b>Allow restricted settings</b>, phir Accessibility → Deep → ON. Bubble ke liye "Display over other apps" allow karo.</div>
     </div>
    </section>
@@ -1170,6 +1172,7 @@ function renderAgent(){
  agentPill('agentA11yPill',!!a.a11y,'Accessibility: ON','Accessibility: OFF');
  agentPill('agentOverlayPill',!!a.overlay,'Bubble overlay: allowed','Bubble overlay: not allowed');
  agentPill('agentNotifPill',!!a.notif,'Notifications: ON','Notifications: OFF');
+ agentPill('agentBatteryPill',!!a.battery,'Battery: unrestricted','Battery: restricted');
  const sst=a.stream||{};const psp=$('psPhonePill');if(psp){const on=!!sst.streaming;psp.textContent=on?('PC live watch: ON · '+((sst.frames||0))+' frames'+(sst.error?(' · '+sst.error):'')):('PC live watch: OFF'+(sst.error?(' · '+sst.error):''));psp.className='pill '+(on?'done':'')}
  const st=$('agentState');if(st){st.textContent=a.state||'idle';st.className='pill '+(['thinking','acting','confirm'].includes(a.state)?'warn':(a.state==='error'?'err':(a.state==='done'?'done':'')))}
  if($('agentSteps'))$('agentSteps').textContent=a.goal?('“'+a.goal+'” · step '+(a.steps||0)):'';
@@ -1195,6 +1198,7 @@ function initAgent(){
  bind('agentA11yBtn',()=>{try{window.DeepApp.openAccessibilitySettings()}catch(e){say('agentMsg','Settings nahi khula: '+e,false)}});
  bind('agentOverlayBtn',()=>{try{window.DeepApp.openOverlaySettings()}catch(e){say('agentMsg','Settings nahi khula: '+e,false)}});
  bind('agentNotifBtn',()=>{try{window.DeepApp.requestNotifications()}catch(e){say('agentMsg','Permission fail: '+e,false)}});
+ bind('agentBatteryBtn',()=>{try{window.DeepApp.openBatterySettings()}catch(e){say('agentMsg','Battery settings nahi khuli: '+e,false)}});
  bind('agentBubbleOn',()=>{try{const r=JSON.parse(window.DeepApp.bubbleOn()||'{}');say('agentMsg',r.msg||(r.ok?'Bubble ON — kahin bhi bubble tap karke bolo.':'Bubble ON nahi hua.'),!!r.ok);renderAgent()}catch(e){say('agentMsg','Bubble error: '+e,false)}});
  bind('agentBubbleOff',()=>{try{window.DeepApp.bubbleOff();say('agentMsg','Bubble band.',true);renderAgent()}catch(e){}});
  bind('psPhoneOn',()=>{try{const r=JSON.parse(window.DeepApp.screenStreamOn()||'{}');say('agentMsg',r.msg||(r.ok?'Phone screen PC par live ja rahi hai.':'Stream start nahi hua.'),!!r.ok);renderAgent()}catch(e){say('agentMsg','Stream fail: '+e,false)}});

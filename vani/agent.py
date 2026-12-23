@@ -82,6 +82,8 @@ Do only what the LATEST command asks:
   never say it is done until the final stage is confirmed. Example chain: open Chrome → search the site → switch to
   its Agent mode → ask it to write/find a research paper → wait for the output → download the file → attach and send
   it to the contact the user named. Sending that file is part of the user's command and is allowed.
+- You may work up to 2 hours on one job (VANI_TASK_MINUTES=120; 0 = until done/Stop) — there is NO step-count cap.
+  Keep a short plan in your head; after each stage verify the real result and continue until everything is done.
 - When the user names a contact/recipient, use that exact name in the site's search and verify the chat/recipient
   title before sending.
 
@@ -216,7 +218,8 @@ Do only what the LATEST command asks:
 - LONG TASK = ONE JOB: when the command chains stages ("first ... then ... when the output is ready ... download ...
   send to <contact>"), complete every stage in order and never stop after the first page/step. If the site has an
   Agent / Agent mode control the user asked for, click it before typing their prompt. If the task needs an AI page to
-  generate, use wait (or wait for_text) and re-read the state until the output is really ready.
+  generate, use wait (or wait for_text) and re-read the state until the output is really ready. You may work up to
+  2 hours on one job — there is NO step-count cap; verify each stage and keep going until everything is done.
 - Downloaded file: after Download finishes, call load_desktop_tools and find_files to get the newest full path, then
   upload_file with that path (click Attach/Upload first if no file input is visible). Verify the filename/chip in the
   page before clicking Send to the contact the user named.
@@ -573,11 +576,13 @@ class Agent:
         task: str | None = None,
         custom_instructions: str = "",
         reply_language: str = "auto",
+        time_limit_s: float = 0.0,
     ):
         if not api_key:
             raise ValueError("No AI key. Open Deep's tray menu, choose Settings, and paste a key.")
         self.custom_instructions = (custom_instructions or "").strip()
         self.reply_language = normalize_reply_language(reply_language)
+        self.time_limit_s = max(0.0, float(time_limit_s or 0.0))  # 0.37.0: >0 = run by deadline, no step cap
         self.tools_used: list[dict] = []
         self.steps_run = 0
         self.last_error = ""
@@ -744,10 +749,28 @@ class Agent:
         answer = "I stopped because the task took too many steps."
         last_action, last_state, repeats = None, None, 0
         steps_limit = max(1, int(self.max_steps))
-        hard_limit = steps_limit + max(20, steps_limit)  # 0.36.0: long tasks may auto-extend once up to 2x
+        hard_limit = steps_limit + max(20, steps_limit)  # fixed-budget mode: one extension up to 2x
         extended = False
+        # 0.37.0: time-limited long-task mode (default 120 min from VANI_TASK_MINUTES): no step cap at all —
+        # runs until done, Stop, budget block (only if the owner sets a cap) or the deadline.
+        deadline = time.time() + self.time_limit_s if getattr(self, "time_limit_s", 0.0) > 0 else None
+        stopped_by_limit, timed_out = False, False
         step = 0
-        while step < steps_limit:
+        while True:
+            if deadline is not None and time.time() >= deadline:
+                timed_out = True
+                break
+            if deadline is None and step >= steps_limit:
+                if steps_limit < hard_limit and not extended and repeats < 2 and len(self._failed) < 8:
+                    extended = True
+                    steps_limit = hard_limit
+                    messages.append({"role": "user", "content": f"[note] The task is not finished yet. You still have "
+                                     f"steps left (up to {steps_limit}); keep going stage by stage until everything the "
+                                     "user asked is done. Do not stop early."})
+                    print(f"[agent] long task: step budget extended to {steps_limit}")
+                    continue
+                stopped_by_limit = True
+                break
             step += 1
             self.steps_run = step
             if self.stop_event.is_set():
@@ -755,7 +778,7 @@ class Agent:
                 break
             from . import usage as cost
             over = cost.blocked()
-            if over:  # the money guard covers jobs too: no new decision call once a budget is used up
+            if over:  # only if the owner configured a budget cap (unlimited = 0/0 by default)
                 print(f"[budget] job stopped: {over}")
                 answer = f"I stopped this job because {over}."
                 break
@@ -766,7 +789,7 @@ class Agent:
                 self._opened_links = False
                 print(f"[agent] added mid-task: {extra!r}")
                 messages.append({"role": "user", "content": f"[the user just said] {extra}"})
-            if step in (15, 35, 60, 90, 125):
+            if step in (15, 35, 60, 90, 125) or (step >= 150 and step % 30 == 0):
                 messages.append({"role": "user", "content": "[long task checkpoint] Keep going until every stage of "
                                  "the original command is complete — do not stop early. Use wait for slow pages, AI "
                                  "output or downloads; verify each result; for files use find_files + upload_file."})
@@ -856,17 +879,14 @@ class Agent:
             if finished is not None:
                 answer = finished
                 break
-            if (step >= steps_limit and steps_limit < hard_limit and not extended and repeats < 2
-                    and len(self._failed) < 8):
-                extended = True
-                steps_limit = hard_limit
-                messages.append({"role": "user", "content": f"[note] The task is not finished yet. You still have "
-                                 f"steps left (up to {steps_limit}); keep going stage by stage until everything the "
-                                 "user asked is done. Do not stop early."})
-                print(f"[agent] long task: step budget extended to {steps_limit}")
-        else:
-            if answer == "I stopped because the task took too many steps.":
-                answer = self._honest_stop(messages, f"it took more than {steps_limit} steps")
+        if stopped_by_limit:
+            answer = self._honest_stop(messages, f"it took more than {steps_limit} steps")
+        elif timed_out:
+            if self.time_limit_s < 60:
+                why = f"the {max(1, int(round(self.time_limit_s)))} second time limit was reached"
+            else:
+                why = f"the {int(round(self.time_limit_s / 60.0))} minute time limit was reached"
+            answer = self._honest_stop(messages, why)
         if self._failed and not re.search(r"\b(not|couldn't|could not|unable|failed|can't|cannot)\b", answer, re.I):
             answer += " (But this part did not work: " + ", ".join(dict.fromkeys(self._failed)) + ".)"
         try:

@@ -29,12 +29,12 @@ from urllib.parse import quote_plus
 from . import features, providers
 
 FEATURE_ID = "android_agent"
-MAX_STEPS = 40
+MAX_TASK_SECONDS = 2 * 60 * 60  # 0.37.0: long phone tasks run up to 2 hours — no step-count cap
 MAX_ACTIONS = 6
 MAX_IMG_B64 = 3_000_000  # ~2.2 MB JPEG, memory only
 MAX_GOAL = 500
 MAX_SESSIONS = 60
-SESSION_TTL = 900.0
+SESSION_TTL = MAX_TASK_SECONDS + 300.0
 
 # ----- guardrails: packages the agent never operates (banking / UPI / password managers / authenticators) -----
 BLOCKED_PACKAGES: dict[str, str] = {
@@ -128,7 +128,8 @@ Rules:
 - If the screen did not change after your last action, try a different approach. Do not loop the same action.
 - When the task is finished set "done": true and put the result in "say". When the request is unclear, ask a
   short question in "say" with "done": true and no actions. Multi-step/long requests: keep going stage by stage
-  until the whole task is done, never stop after one action. Output JSON only."""
+  until the whole task is done, never stop after one action; you may work up to 2 hours and there is NO step-count
+  cap. Output JSON only."""
 
 
 # ------------------------------------------------------------------ helpers
@@ -1096,6 +1097,13 @@ def brain_step(body: dict, llm=None, env=None) -> dict:
            "device": body.get("device") if isinstance(body.get("device"), dict) else {}}
     pkg = str(tree.get("pkg") or "")
     sess = _get_session(session, goal, step)
+    elapsed_s = max(0.0, _now() - float(sess.get("created") or _now()))
+    if step > 0 and elapsed_s > MAX_TASK_SECONDS:
+        out = {"ok": True, "say": "2 ghante ka time poora ho gaya — task rok diya. Aur karna ho to dobara bolo.",
+               "actions": [], "needs_confirm": False, "confirm_text": "", "done": True, "planner": "time",
+               "session": session, "step": step, "max_steps": 0, "task_seconds": MAX_TASK_SECONDS, "remaining_s": 0,
+               "elapsed_ms": int((_now() - t0) * 1000)}
+        return out
     blocked = blocked_label(pkg)
     if blocked:
         resp = {"ok": True, "say": f"{blocked} blocked app hai — agent banking/UPI/password apps operate nahi karta.",
@@ -1120,7 +1128,9 @@ def brain_step(body: dict, llm=None, env=None) -> dict:
                     resp["say"] = ""
                 elif resp.get("say"):
                     resp["say"] = str(resp["say"])[:180]
-    resp.update({"ok": bool(resp.get("ok", True)), "session": session, "step": step, "max_steps": MAX_STEPS,
+    resp.update({"ok": bool(resp.get("ok", True)), "session": session, "step": step, "max_steps": 0,
+                 "task_seconds": MAX_TASK_SECONDS,
+                 "remaining_s": max(0, int(MAX_TASK_SECONDS - elapsed_s)),
                  "elapsed_ms": int((_now() - t0) * 1000)})
     with _LOCK:
         hist = sess.setdefault("history", [])

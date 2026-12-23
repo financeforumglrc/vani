@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.36.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.37.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,50 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.37.0 (No budget / 2-hour long runs + phone screen-off keep-alive): PC task deadline 120 min (koi step cap nahi), phone APK 0.32.0 (16) foreground keep-alive + CPU/Wi-Fi wake locks + auto-wake on action (Swipe/None lock) + battery-unrestricted setup
+
+- **Aapki baat:** “Koi budget nahi, bas kaam poora — chahe phone ka access 2 ghanta lena ho, chahe phone ki screen on
+  ho ya off; off me bhi chale aur saare task kare.”
+- **PC long-run mode (`vani/agent.py`, `vani/config.py`, `vani/app.py`, `.env.example`):**
+  - Naya `VANI_TASK_MINUTES=120` (2 ghante; `0` = jab tak kaam poora ya Stop na ho). Time-limited mode me
+    **step-count cap hi nahi** — `max_steps` ignore hota hai, task finish / Stop / deadline / (agar owner ne cap
+    lagaya ho to) budget tak chalta hai. Fixed-budget/test mode ka purana auto-extension waise hi hai.
+  - Budget local `.env` me **unlimited** (`VANI_DAILY_BUDGET=0`, `VANI_HOURLY_BUDGET=0`); usage logging chalu rehti
+    hai. Iska matlab 2 ghante me API kharcha ho sakta hai — Stop (Ctrl+Alt+X / Stop button / task stop) har waqt
+    kaam karta hai; safety confirm/blocked apps waise hi.
+  - Long-task checkpoints ab 15/35/60/90/125 aur uske baad har 30 steps par; deadline par honest summary.
+- **Phone 2-hour keep-alive + screen-off (APK 0.32.0, code 16; same signing key → 0.31.0 se in-place self-update):**
+  - `AgentRunner` me `MAX_STEPS=40` hata diya — ab **2 ghante ka deadline (`MAX_TASK_MS = 2h`)**; server
+    `android_agent.py` me bhi `MAX_STEPS` ki jagah `MAX_TASK_SECONDS=7200` + timeout guard (`remaining_s`,
+    `task_seconds`, `max_steps: 0`).
+  - Naya **`DeepKeepAliveService`** (foreground service `specialUse`): ongoing notification me remaining time
+    (`h:mm:ss bacha`) + **Stop** action; `PARTIAL_WAKE_LOCK` (CPU) + `WIFI_MODE_FULL_HIGH_PERF` (network) 2h+ tak;
+    `START_STICKY`; task khatam/Stop par service + locks release. Background FGS start block ho to direct CPU wake
+    lock fallback.
+  - **`WakeManager` + `WakeActivity`:** screen off ho to action se pehle display `ACQUIRE_CAUSES_WAKEUP` se wake
+    hoti hai aur Swipe/None lock `WakeActivity` (`setShowWhenLocked`, `setTurnScreenOn`,
+    `requestDismissKeyguard`) se dismiss hota hai; long waits me screen off reh sakti hai, agla step khud wake karta
+    hai. Active local loops (reels/game macro) me `holdScreen` screen ko interactive rakhta hai.
+  - **Honest Android limit:** PIN/pattern/password wala secure lock (ya physical screen off + taps bina root)
+    Android automation se unlock/operate nahi hota. Screen-off mode ke liye lock **Swipe/None** rakho; nahi to
+    agent saaf bata kar ruk jayega (“Phone lock khula nahi (PIN/pattern)…”). True physical-off taps ke liye
+    root/Shizuku chahiye (default nahi).
+  - Setup: phone Agent tab me naya **Battery: unrestricted → Allow** button/pill (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`),
+    saath me Realme/ColorOS me **Auto-launch ON + Allow background activity + recents lock**; 2h tak screen-off
+    tasks ke liye ye zaroori hai. Long task start hote hi foreground notification “Phone task · 1:59:xx bacha”
+    dikhti hai; Stop dabao to turant rukta hai.
+- **Tests:** naya `tests/test_deep_041.py` (6 tests: 0.37.0 + APK 0.32.0/16/480555/dex+manifest markers;
+  keep-alive/WakeManager/WakeActivity/MainActivity/battery UI source markers; server time-limit rule 7200s +
+  timeout response; config `VANI_TASK_MINUTES=120` + unlimited budget defaults; PC time-mode runs 6 steps despite
+  max_steps=2; honest timeout at short deadline). Existing tests bumped to 0.37.0 / APK 0.32.0 (16).
+- **Verified:** offline pytest **796 passed** · UI smoke **PASS** · live E2E **83/83** · live portal `0.37.0`;
+  live config `max_steps`/`task_minutes=120`; phone server `/api/ping` APK **0.32.0/16** 480,555 bytes.
+- **Honest limits:** unlimited budget = real API spend ho sakta hai 2h me (koi cap nahi; Stop/2h deadline hai).
+  Phone secure lock (PIN/pattern) ke saath screen-off auto-unlock possible nahi — Swipe/None lock chahiye; OEM
+  battery saver Realme/ColorOS me manually unrestricted/auto-launch karna padega. Emulator par foreground
+  keep-alive service + notification verify hua; real phone par 2h screen-off run aapke phone par test karna hoga.
+  Drag-drop-only file uploaders pehle jaise manual Attach step maang sakte hain.
 
 ## New in 0.36.0 (Long comprehensive tasks + casual speak-less/do-more voice): 80-step budget with auto-extension, `wait` / `upload_file` tools, full multi-stage chain in ONE task; Live voice/phone planner ab formal “aap/ji/boliye/Theek hai” nahi bolte; APK 0.31.0 (15) unchanged
 
@@ -2293,7 +2337,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.36.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.37.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

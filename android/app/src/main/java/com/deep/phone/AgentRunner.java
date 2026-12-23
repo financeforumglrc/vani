@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
 import android.util.Base64;
@@ -56,7 +57,8 @@ final class AgentRunner {
     static final String TAG = "DeepAgent";
     static final String CH_AGENT = "deep_agent";
     static final int NOTIF_ID = 47211;
-    static final int MAX_STEPS = 40;
+    // 0.37.0: no step-count cap — a task may run up to 2 hours (deadline), or shorter if done/stopped.
+    static final long MAX_TASK_MS = 2L * 60L * 60L * 1000L;
     static final String PREFS_BUBBLE = "agent_bubble_on";
 
     private static final Object LOCK = new Object();
@@ -106,6 +108,7 @@ final class AgentRunner {
     private static TextToSpeech tts = null;
     private static volatile boolean ttsReady = false;
     private static volatile boolean quietGoal = false;   // 0.34.2: "badbada mat" -> no routine speech for this task
+    private static volatile long taskDeadlineMs = 0L;    // 0.37.0: long-task deadline (2h from task start)
     // 0.35.0: phone voice = Deep's natural Gemini voice from the paired PC (/api/phone/tts), local TTS fallback
     private static final Object TTS_LOCK = new Object();
     private static volatile int speechSeq = 0;
@@ -353,9 +356,21 @@ final class AgentRunner {
             o.put("stream", ScreenStreamer.status());
             o.put("update", SelfUpdater.statusJson(ctx));
             o.put("version", appVersion(ctx));
+            o.put("battery", batteryUnrestricted(ctx));
+            o.put("keepalive", DeepKeepAliveService.isRunning());
+            o.put("remaining_s", taskDeadlineMs > 0 ? Math.max(0L, (taskDeadlineMs - System.currentTimeMillis()) / 1000L) : 0L);
         } catch (Throwable ignored) {
         }
         return o.toString();
+    }
+
+    static boolean batteryUnrestricted(Context ctx) {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private static void setState(String s) {
@@ -464,11 +479,16 @@ final class AgentRunner {
             planner = "";
             lastSay = "";
             state = "thinking";
-            LOG.addLast(HMS.format(new Date()) + "  Task: " + useGoal);
+            taskDeadlineMs = System.currentTimeMillis() + MAX_TASK_MS;
+            LOG.addLast(HMS.format(new Date()) + "  Task (max 2h): " + useGoal);
             while (LOG.size() > 40) LOG.removeFirst();
         }
         Log.i(TAG, "Task start: " + useGoal);
         quietGoal = QUIET_RE.matcher(useGoal).find();   // "badbada mat" / "chup raho" -> silent run
+        try {
+            DeepKeepAliveService.start(ctx, "Phone task", taskDeadlineMs);
+        } catch (Throwable ignored) {
+        }
         refreshUi();
         // 0.35.0: no repeated "Theek hai..." spoken acknowledgement on every task — the final answer is spoken once.
         stopSpeaking();
@@ -481,6 +501,18 @@ final class AgentRunner {
         t.setDaemon(true);
         t.start();
         return ok("Task start: " + useGoal);
+    }
+
+    private static void stopKeepAlive(Context ctx) {
+        taskDeadlineMs = 0L;
+        try {
+            DeepKeepAliveService.stop(ctx);
+        } catch (Throwable ignored) {
+        }
+        try {
+            WakeManager.releaseScreenHold();
+        } catch (Throwable ignored) {
+        }
     }
 
     static String stopTask(Context ctx) {
@@ -506,6 +538,7 @@ final class AgentRunner {
         quietGoal = false;
         if (had) {
             recordHistory(ctx, g, "stopped", st);
+            stopKeepAlive(ctx);
             refreshUi();
             stopSpeaking();
             if (!wasQuiet) speak("Rok diya.");
@@ -531,6 +564,7 @@ final class AgentRunner {
         }
         if (had) {
             recordHistory(ctx, g, "cancelled", st);
+            stopKeepAlive(ctx);
             refreshUi();
             if (announce) speak("Cancel kar diya.");
         }
@@ -621,17 +655,22 @@ final class AgentRunner {
 
     // ------------------------------------------------------------------ loop
     private static void runLoop(Context ctx, final int gen, int startStep) {
-        for (int step = startStep; step < MAX_STEPS; step++) {
+        int step = startStep;
+        while (gen == runGen && !stopRequested) {
             if (gen != runGen || stopRequested) {
                 finishStopped(ctx, gen);
+                return;
+            }
+            if (taskDeadlineMs > 0 && System.currentTimeMillis() >= taskDeadlineMs) {
+                finishError(ctx, gen, "2 ghante ka time poora ho gaya — task rok diya. Aur chalana ho to dobara bolo.");
                 return;
             }
             if (!DeepAgentService.isReady()) {
                 finishError(ctx, gen, "Accessibility service OFF ho gaya — dobara ON karo.");
                 return;
             }
-            if (isLocked(ctx)) {
-                finishError(ctx, gen, "Phone locked hai — pehle unlock karo, phir dobara bolo.");
+            if (!WakeManager.ensureScreenOn(ctx, 3000)) {
+                finishError(ctx, gen, "Phone lock khula nahi (PIN/pattern) — screen-off automation ke liye lock Swipe/None rakho ya phone unlock karo.");
                 return;
             }
             DeepAgentService svc = DeepAgentService.get();
@@ -690,6 +729,10 @@ final class AgentRunner {
                 finishStopped(ctx, gen);
                 return;
             }
+            if (taskDeadlineMs > 0 && System.currentTimeMillis() >= taskDeadlineMs) {
+                finishError(ctx, gen, "2 ghante ka time poora ho gaya — task rok diya. Aur chalana ho to dobara bolo.");
+                return;
+            }
             if (!resp.optBoolean("ok", false)) {
                 String e = resp.optString("error", "brain error");
                 if (resp.optInt("http", 0) == 403 || e.toLowerCase(Locale.ROOT).contains("feature off")) {
@@ -718,6 +761,10 @@ final class AgentRunner {
                     if (gen == runGen) state = "acting";
                 }
                 refreshUi();
+                if (!WakeManager.ensureScreenOn(ctx, 3000)) {
+                    finishError(ctx, gen, "Phone lock khula nahi (PIN/pattern) — lock Swipe/None rakho ya phone unlock karo.");
+                    return;
+                }
                 executeActions(ctx, svc, actions, gen);
                 if (gen != runGen || stopRequested) {
                     finishStopped(ctx, gen);
@@ -739,8 +786,9 @@ final class AgentRunner {
                 return;
             }
             sleep(120);
+            step++;
         }
-        finishError(ctx, gen, "Max steps (" + MAX_STEPS + ") ho gaye — task rok diya.");
+        if (gen == runGen) finishStopped(ctx, gen);
     }
 
     private static void enterConfirm(Context ctx, final int gen, JSONArray actions, String ctext, int step, boolean done) {
@@ -771,6 +819,7 @@ final class AgentRunner {
             while (LOG.size() > 40) LOG.removeFirst();
         }
         recordHistory(ctx, g, "done", st);
+        stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
     }
@@ -790,6 +839,7 @@ final class AgentRunner {
             while (LOG.size() > 40) LOG.removeFirst();
         }
         recordHistory(ctx, g, "error", st);
+        stopKeepAlive(ctx);
         Log.i(TAG, "Error: " + msg);
         refreshUi();
         speakForce(msg);
@@ -808,6 +858,7 @@ final class AgentRunner {
             st = steps;
         }
         recordHistory(ctx, g, "stopped", st);
+        stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
     }
@@ -830,6 +881,15 @@ final class AgentRunner {
             planner = "local";
         }
         refreshUi();
+        if (!WakeManager.ensureScreenOn(ctx, 3000)) {
+            finishError(ctx, gen, "Phone lock khula nahi (PIN/pattern) — lock Swipe/None rakho ya phone unlock karo.");
+            return;
+        }
+        long holdMs = taskDeadlineMs > 0 ? Math.max(5000L, taskDeadlineMs - System.currentTimeMillis() + 5000L) : MAX_TASK_MS;
+        try {
+            WakeManager.holdScreen(ctx, holdMs);
+        } catch (Throwable ignored) {
+        }
         log("\u26a1 Local fast mode \u2014 PC round-trip ke bina, seedha phone par");
         int[] sc = svc != null ? svc.screenSize() : new int[]{1080, 2400};
         String[] opened = new String[1];
@@ -1035,6 +1095,11 @@ final class AgentRunner {
 
     private static void executeActions(Context ctx, DeepAgentService svc, JSONArray actions, int gen) {
         if (actions == null || svc == null) return;
+        if (gen != runGen || stopRequested) return;
+        if (!WakeManager.ensureScreenOn(ctx, 3000)) {
+            finishError(ctx, gen, "Phone lock khula nahi (PIN/pattern) — lock Swipe/None rakho ya phone unlock karo.");
+            return;
+        }
         for (int i = 0; i < actions.length(); i++) {
             if (gen != runGen || stopRequested) return;
             JSONObject a = actions.optJSONObject(i);

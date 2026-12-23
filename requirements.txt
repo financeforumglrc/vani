@@ -1,0 +1,38 @@
+playwright
+PySide6
+keyboard
+pywin32
+numpy
+sounddevice
+faster-whisper
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+openai
+langfuse
+websockets
+requests
+python-dotenv
+# Windows apps and Windows itself (accessibility tree, volume, speakers)
+uiautomation
+comtypes
+pycaw
+psutil
+# Vani's eyes, only when asked ("look at me")
+opencv-python-headless
+pinecone>=11
+# Second Brain PDF text extraction + OCR for scanned pages
+pypdf
+pypdfium2
+# job harness (LangGraph graph per job)
+langgraph>=1.0
+# 0.12.0: Documents & Office, OCR/vision, speaker loopback audio, encrypted sync, phone approval tests
+python-docx
+openpyxl
+python-pptx
+reportlab
+Pillow
+soundcard
+cryptography
+winocr
+# 0.18.0: QR pairing image for Phone Companion / portal
+qrcode

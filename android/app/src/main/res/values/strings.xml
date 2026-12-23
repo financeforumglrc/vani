@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Deep</string>
+    <string name="agent_service_desc">Deep Agent lets Deep see the phone screen and tap, scroll, type and open apps for you. Banking/UPI/password apps are blocked; send/post/delete/pay actions ask for your confirmation first.</string>
+</resources>

@@ -1,0 +1,545 @@
+package com.deep.phone;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Looper;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.DownloadListener;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/** Native Android wrapper for Deep Phone: loads the paired PC phone server in a WebView. */
+public class MainActivity extends Activity {
+    static final String PREFS = "deep_phone";
+    static final String K_BASE = "base_url";
+    static final String K_TOKEN = "token";
+    static final String K_SHARE = "pending_share";
+    private static final int REQ_VOICE = 51;
+    private static final int REQ_NOTIF = 52;
+    private boolean jsFullscreen = false;
+
+    private WebView web;
+    private ProgressBar bar;
+    private SharedPreferences prefs;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor("#0f1729"));
+        w.setNavigationBarColor(Color.parseColor("#0b1220"));
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#0b1220"));
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#0b1220"));
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+        setContentView(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setUserAgentString(s.getUserAgentString() + " DeepPhoneApp/1.0");
+        web.addJavascriptInterface(new Bridge(), "DeepApp");
+        web.setWebChromeClient(new WebChromeClient());
+        web.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
+                try {  // APK updates + phone file downloads: hand to the system browser/download manager
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                bar.setVisibility(View.GONE);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                if (sc.equals("http") || sc.equals("https")) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (Exception ignored) {
+                }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+                if (req != null && req.isForMainFrame()) showOffline();
+            }
+        });
+
+        if (!paired()) {
+            goPair();
+            return;
+        }
+        openApp(getIntent());
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private boolean paired() {
+        return prefs.getString(K_BASE, "").length() > 0 && prefs.getString(K_TOKEN, "").length() > 0;
+    }
+
+    private String buildUrl(String extraText) {
+        return buildUrl(extraText, false);
+    }
+
+    private String buildUrl(String extraText, boolean openAgent) {
+        String base = prefs.getString(K_BASE, "");
+        String token = prefs.getString(K_TOKEN, "");
+        if (base.isEmpty() || token.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(base);
+        sb.append(base.contains("?") ? "&" : "?").append("token=").append(Uri.encode(token));
+        String sh = extraText == null ? "" : extraText.trim();
+        if (!sh.isEmpty()) sb.append("&text=").append(Uri.encode(sh.length() > 900 ? sh.substring(0, 900) : sh));
+        sb.append("&app=android");
+        if (openAgent) sb.append("&tab=agent");
+        return sb.toString();
+    }
+
+    private String shareText(Intent in) {
+        if (in == null || !Intent.ACTION_SEND.equals(in.getAction())) return "";
+        if (in.getType() != null && !in.getType().startsWith("text/")) return "";
+        String t = in.getStringExtra(Intent.EXTRA_TEXT);
+        if (t == null) return "";
+        String subj = in.getStringExtra(Intent.EXTRA_SUBJECT);
+        String s = (subj != null && !subj.trim().isEmpty()) ? (subj.trim() + "\n" + t.trim()) : t.trim();
+        return s.length() > 900 ? s.substring(0, 900) : s;
+    }
+
+    private void openApp(Intent intent) {
+        if (intent != null && intent.getBooleanExtra("update_now", false)) {  // 0.34.3 update notification tap
+            intent.removeExtra("update_now");
+            try {
+                SelfUpdater.refreshAndStart(getApplicationContext());
+            } catch (Throwable ignored) {
+            }
+        }
+        if (intent != null && intent.getBooleanExtra("open_agent", false)) {  // bubble long-press / agent notification
+            intent.removeExtra("open_agent");
+            if (!paired()) {
+                goPair();
+                return;
+            }
+            loadWith("", true);
+            return;
+        }
+        String shared = shareText(intent);
+        if (!shared.isEmpty()) {
+            if (!paired()) {
+                prefs.edit().putString(K_SHARE, shared).apply();
+                goPair();
+                return;
+            }
+            prefs.edit().remove(K_SHARE).apply();
+            loadWith(shared);
+            return;
+        }
+        String pending = prefs.getString(K_SHARE, "");
+        if (!pending.isEmpty()) {
+            prefs.edit().remove(K_SHARE).apply();
+            loadWith(pending);
+            return;
+        }
+        loadWith("");
+    }
+
+    private void loadWith(String share) {
+        loadWith(share, false);
+    }
+
+    private void loadWith(String share, boolean openAgent) {
+        String core = buildUrl(share, openAgent);
+        if (!core.isEmpty()) {
+            bar.setVisibility(View.VISIBLE);
+            web.loadUrl(core);
+        }
+    }
+
+    private boolean uiWait(Runnable r, long ms) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            r.run();
+            return true;
+        }
+        final CountDownLatch l = new CountDownLatch(1);
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    r.run();
+                } finally {
+                    l.countDown();
+                }
+            }
+        });
+        try {
+            return l.await(ms, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private void goPair() {
+        startActivity(new Intent(this, PairActivity.class));
+        finish();
+    }
+
+    private void showOffline() {
+        bar.setVisibility(View.GONE);
+        String html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{background:#0b1220;color:#e5e7eb;font:16px/1.55 system-ui,sans-serif;padding:28px}"
+                + ".c{background:#111a2e;border:1px solid #22304d;border-radius:16px;padding:18px;max-width:520px;margin:auto}"
+                + "button{display:inline-block;margin-top:12px;padding:11px 14px;border-radius:12px;border:0;background:#4f46e5;"
+                + "color:#fff;font-weight:600;font-size:15px}button.g{background:#26344b;margin-left:8px}</style></head><body>"
+                + "<div class='c'><h2>Deep PC connect nahi ho raha</h2>"
+                + "<p>PC par Deep chalu ho, phone aur PC same Wi-Fi par ho. Phir Retry dabao.</p>"
+                + "<button onclick=\"DeepApp.reload()\">Retry</button>"
+                + "<button class='g' onclick=\"DeepApp.repair()\">Change link</button></div></body></html>";
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+    }
+
+    private void callVoiceResult(String text) {
+        String arg = JSONObject.quote(text == null ? "" : text);
+        web.evaluateJavascript("window.__voiceResult && window.__voiceResult(" + arg + ")", null);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE) {
+            String text = "";
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty()) text = results.get(0);
+            }
+            callVoiceResult(text);
+        }
+    }
+
+    /** Immersive full-screen for the phone's Full-screen remote desktop mode (hides status + navigation bars). */
+    private void applyImmersive(boolean on) {
+        Window w = getWindow();
+        View decor = w.getDecorView();
+        if (on) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        } else {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(true);
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            w.setStatusBarColor(Color.parseColor("#0f1729"));
+            w.setNavigationBarColor(Color.parseColor("#0b1220"));
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && jsFullscreen) applyImmersive(true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (paired()) openApp(intent);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (web != null) web.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (jsFullscreen) {  // Back exits the phone's full-screen remote display first
+            if (web != null) web.evaluateJavascript("window.__exitFullscreen && window.__exitFullscreen()", null);
+            return;
+        }
+        if (web != null && web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            try {
+                web.removeJavascriptInterface("DeepApp");
+                web.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public boolean isNative() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void reload() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    loadWith("");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setFullscreen(final boolean on) {
+            jsFullscreen = on;
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    applyImmersive(on);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startVoice() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+                        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Deep — bolo…");
+                        startActivityForResult(i, REQ_VOICE);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Phone par speech recognizer nahi mila — keyboard mic use karo.",
+                                Toast.LENGTH_LONG).show();
+                        callVoiceResult("");
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void repair() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    prefs.edit().remove(K_BASE).remove(K_TOKEN).apply();
+                    goPair();
+                }
+            });
+        }
+
+        // ---------------- 0.26.0: Deep Agent (phone control) ----------------
+        @JavascriptInterface
+        public String agentStatus() {
+            return AgentRunner.statusJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Accessibility settings nahi khuli: " + e, Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openOverlaySettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Overlay settings nahi khuli: " + e, Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestNotifications() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 33
+                                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+                        } else if (!AgentRunner.notifEnabled(getApplicationContext())) {
+                            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                            i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(i);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String agentRun(final String goal) {
+            final Context app = getApplicationContext();
+            return AgentRunner.startTask(app, goal, false);
+        }
+
+        @JavascriptInterface
+        public String agentStop() {
+            return AgentRunner.stopTask(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String agentConfirm() {
+            return AgentRunner.confirmPending(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String agentCancel() {
+            return AgentRunner.cancelPending(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String bubbleOn() {
+            final Context app = getApplicationContext();
+            final boolean[] ok = {false};
+            uiWait(new Runnable() {
+                public void run() {
+                    AgentRunner.init(app);
+                    ok[0] = AgentOverlay.show(app);
+                    if (ok[0]) prefs.edit().putBoolean(AgentRunner.PREFS_BUBBLE, true).apply();
+                    AgentRunner.onBubbleShown();
+                }
+            }, 4000);
+            try {
+                return new JSONObject().put("ok", ok[0]).put("msg", ok[0]
+                        ? "Bubble ON — kahin bhi bubble tap karke bolo."
+                        : "Bubble nahi khula — pehle 'Allow' se overlay permission do.").toString();
+            } catch (Exception e) {
+                return "{\"ok\":" + ok[0] + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public String bubbleOff() {
+            final Context app = getApplicationContext();
+            uiWait(new Runnable() {
+                public void run() {
+                    prefs.edit().putBoolean(AgentRunner.PREFS_BUBBLE, false).apply();
+                    AgentOverlay.hide(app);
+                    AgentRunner.onBubbleHidden();
+                }
+            }, 4000);
+            return "{\"ok\":true}";
+        }
+
+        // ---------------- 0.34.0: Phone Live Watch (stream phone screen to the paired PC) ----------------
+        @JavascriptInterface
+        public String screenStreamOn() {
+            boolean ok = ScreenStreamer.localStart(getApplicationContext());
+            try {
+                return new JSONObject().put("ok", ok).put("msg", ok
+                        ? "📺 Phone screen PC par live ja rahi hai — PC Live Dashboard → Phone tab par dekho (ya bolo 'phone ki screen dekhta raho')."
+                        : "Stream start nahi hua — Accessibility ON + phone paired hona chahiye (Android 11+).").toString();
+            } catch (Exception e) {
+                return "{\"ok\":" + ok + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public String screenStreamOff() {
+            ScreenStreamer.localStop(getApplicationContext());
+            return "{\"ok\":true}";
+        }
+
+        @JavascriptInterface
+        public String screenStreamStatus() {
+            return ScreenStreamer.status().toString();
+        }
+
+        // ---------------- 0.34.3: in-app self-update (PC pushes newer APK → phone downloads + installer) ----------------
+        @JavascriptInterface
+        public String updateStatus() {
+            return SelfUpdater.statusJson(getApplicationContext()).toString();
+        }
+
+        @JavascriptInterface
+        public String updateInstall() {
+            return SelfUpdater.refreshAndStart(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String updateOpenPermission() {
+            SelfUpdater.openInstallPermissionSettings(getApplicationContext());
+            return "{\"ok\":true}";
+        }
+    }
+}

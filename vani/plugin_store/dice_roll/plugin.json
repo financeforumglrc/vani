@@ -1,0 +1,8 @@
+{
+ "id": "dice_roll",
+ "name": "Dice & Coin",
+ "version": "1.0.0",
+ "description": "Roll dice (including 2d6), roll a custom-sided die and flip a coin.",
+ "author": "Deep Store",
+ "permissions": []
+}

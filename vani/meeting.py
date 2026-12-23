@@ -1,0 +1,246 @@
+"""Meeting & Lecture Companion: listens to people around you (microphone/speakerphone) and shows on screen
+what you could say next — a short suggested answer for each question/prompt, plus saved transcript notes.
+
+Transcription runs locally with Whisper; only detected question/prompt lines trigger a small AI call
+(cooldown between suggestions). Answers are shown as text on the overlay and never spoken, so other people
+in the room do not hear them.
+"""
+from __future__ import annotations
+
+import os
+import queue
+import re
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from .vault import data_dir
+
+RATE = 16000
+BLOCK = 480
+MEETING_DIR = data_dir() / "meetings"
+
+SYSTEM = (
+    "You are Deep, privately assisting the user in a live meeting, interview or lecture. You see a transcript of "
+    "what other people said. Suggest what the user should say or the answer they need right now. Write 2-4 short "
+    "sentences in the first person as the user's ready-to-speak answer, in the same language as the conversation "
+    "(English, Hindi or Hinglish). For a lecture question, answer clearly like a good student; for a meeting, be "
+    "practical and specific; if the latest line is not directly a question to the user, give the most useful point "
+    "or a smart question they could ask. No markdown headings or bullet symbols, under 80 words. Do not mention "
+    "being an AI or that you are reading a transcript.")
+
+_QSTART = re.compile(
+    r"^\W*(?:what|why|how|when|where|who|whom|which|whose|can you|could you|would you|will you|do you|did you|"
+    r"are you|is it|is there|are there|tell (?:me|us)|explain|describe|define|compare|what's|whats|how's|"
+    r"can someone|could someone|any (?:idea|thoughts)|kya|kaise|kyun|kyu|kaun|kab|kahan|kaha)\b", re.I)
+_HINDI_ANY = re.compile(r"\b(?:kya|kaise|kyun|kyu|kaun|kab|kahan|batao|samjhao|bataiye)\b", re.I)
+
+
+def is_question(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return False
+    if "?" in t or "？" in t:
+        return True
+    if _QSTART.search(t):
+        return True
+    return bool(_HINDI_ANY.search(t))
+
+
+def _stamp(sec: float = 0.0) -> str:
+    ss = max(0, int(sec))
+    h, rem = divmod(ss, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+class MeetingCompanion:
+    def __init__(self, transcriber, chat, on_transcript=None, on_answer=None, on_status=None,
+                 min_answer_gap: float = 6.0, notes_dir: str | Path | None = None):
+        self.transcriber, self.chat = transcriber, chat
+        self.on_transcript = on_transcript or (lambda text: None)
+        self.on_answer = on_answer or (lambda answer, question: None)
+        self.on_status = on_status or (lambda text: None)
+        self.min_gap = float(min_answer_gap)
+        self.notes_dir = Path(notes_dir) if notes_dir else MEETING_DIR
+        self.transcript: list[tuple[float, str]] = []
+        self.answers: list[tuple[float, str, str]] = []  # (time, question, answer)
+        self.notes_path: Path | None = None
+        self._q: queue.Queue = queue.Queue()
+        self._alive = False
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._answering = False
+        self._last_answer_at = 0.0
+        self.started_at = time.time()
+        self.system = SYSTEM  # Meeting Companion 2.0 answer modes replace this prompt
+
+    @property
+    def alive(self) -> bool:
+        return self._alive
+
+    def feed(self, block) -> None:
+        if self._alive:
+            self._q.put(np.asarray(block, dtype=np.float32).copy())
+
+    def start(self) -> None:
+        if self._alive:
+            return
+        self._alive = True
+        self._stop.clear()
+        self._q = queue.Queue()
+        self.started_at = time.time()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="deep-meeting")
+        self._thread.start()
+
+    def stop(self) -> dict:
+        self._alive = False
+        self._stop.set()
+        try:
+            self._q.put_nowait(None)
+        except Exception:
+            pass
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=3)
+        # let a quick answer call finish if it is nearly done
+        deadline = time.time() + 3
+        while self._answering and time.time() < deadline:
+            time.sleep(0.05)
+        if self.transcript or self.answers:
+            self.notes_path = self._save_notes()
+        return self.summary()
+
+    def status_text(self) -> str:
+        if not self._alive:
+            return "Meeting mode is off."
+        return (f"Meeting mode is on: {len(self.transcript)} line(s) heard, "
+                f"{len(self.answers)} suggested answer(s).")
+
+    def summary(self, path: Path | None = None) -> dict:
+        path = path or self.notes_path
+        msg = f"Heard {len(self.transcript)} line(s) and suggested {len(self.answers)} answer(s)."
+        if path:
+            msg += f" Notes saved to {path}."
+        return {"message": msg, "path": str(path) if path else "", "transcript": len(self.transcript),
+                "answers": len(self.answers)}
+
+    # ---------- audio loop ----------
+    def _run(self) -> None:
+        floor = 0.004
+        pre: list[np.ndarray] = []
+        loud_run, talking, silent_for = 0, False, 0.0
+        utter: list[np.ndarray] = []
+        block_s = BLOCK / RATE
+        while not self._stop.is_set():
+            try:
+                block = self._q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if block is None:
+                break
+            rms = float(np.sqrt(np.mean(block ** 2)))
+            threshold = max(floor * 3.2, 0.007)
+            loud = rms > threshold
+            if not talking:
+                floor = floor * 0.97 + min(rms, 0.05) * 0.03 if not loud else floor
+                pre = (pre + [block])[-12:]
+                loud_run = loud_run + 1 if loud else 0
+                if loud_run >= 2:
+                    talking, silent_for, utter = True, 0.0, list(pre)
+                continue
+            utter.append(block)
+            silent_for = 0.0 if loud else silent_for + block_s
+            if silent_for >= 0.65 or len(utter) * block_s > 15:
+                talking = False
+                audio = np.concatenate(utter)
+                utter, pre, loud_run = [], [], 0
+                if len(audio) / RATE >= 0.3:
+                    self._transcribe(audio)
+
+    def _transcribe(self, audio: np.ndarray) -> None:
+        try:
+            text = self.transcriber(audio)
+        except Exception as e:
+            self._status(f"Meeting transcription failed: {str(e)[:100]}")
+            return
+        text = re.sub(r"\s+", " ", (text or "").strip())
+        if text:
+            self.handle_text(text)
+
+    def handle_text(self, text: str) -> None:
+        self.transcript.append((time.time(), text))
+        try:
+            self.on_transcript(text)
+        except Exception:
+            pass
+        if is_question(text):
+            self._maybe_answer(text)
+
+    def _maybe_answer(self, text: str) -> None:
+        now = time.time()
+        with self._lock:
+            if self._answering or (now - self._last_answer_at < self.min_gap):
+                return
+            self._answering = True
+            self._last_answer_at = now  # cooldown between attempts, even if the AI call fails
+        threading.Thread(target=self._answer, args=(text,), daemon=True, name="deep-meeting-answer").start()
+
+    def _context_line(self, ts: float, text: str) -> str:
+        """One transcript line for the AI prompt (Meeting Companion 2.0 overrides this to add speaker labels)."""
+        return f"[{_stamp(ts - self.started_at)}] {text}"
+
+    def _answer(self, question: str) -> None:
+        try:
+            recent = self.transcript[-18:]
+            context = "\n".join(self._context_line(ts, t) for ts, t in recent)
+            messages = [{"role": "system", "content": self.system},
+                        {"role": "user", "content": f"Conversation transcript:\n{context}\n\nLatest question/prompt: {question}"}]
+            ans = (self.chat(messages, max_tokens=340) or "").strip()
+            if ans:
+                self.answers.append((time.time(), question, ans))
+                self._last_answer_at = time.time()
+                try:
+                    self.on_answer(ans, question)
+                except Exception as e:
+                    self._status(f"Meeting display error: {str(e)[:80]}")
+        except Exception as e:
+            self._status(f"Could not prepare an answer: {str(e)[:120]}")
+        finally:
+            with self._lock:
+                self._answering = False
+
+    def _status(self, text: str) -> None:
+        try:
+            self.on_status(text)
+        except Exception:
+            pass
+
+    def _save_notes(self) -> Path:
+        self.notes_dir.mkdir(parents=True, exist_ok=True)
+        path = self.notes_dir / f"meeting-{time.strftime('%Y%m%d-%H%M%S')}.md"
+        stamp = time.strftime("%A %d %B %Y, %I:%M %p")
+        lines = [f"# Meeting / lecture notes — {stamp}", "", "## Transcript"]
+        for ts, text in self.transcript:
+            lines.append(f"- **{_stamp(ts - self.started_at)}** {text}")
+        if self.answers:
+            lines += ["", "## Suggested answers"]
+            for _, q, a in self.answers:
+                lines += [f"**Question:** {q}", "", a, ""]
+        path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+        return path
+
+
+def open_latest() -> str:
+    if not MEETING_DIR.exists():
+        return "There are no meeting notes yet. Say 'start meeting mode' during a meeting or lecture."
+    files = sorted((p for p in MEETING_DIR.glob("meeting-*.md") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not files:
+        return "There are no meeting notes yet. Say 'start meeting mode' during a meeting or lecture."
+    try:
+        os.startfile(str(files[0]))  # type: ignore[attr-defined]
+        return f"Opened {files[0].name}."
+    except Exception as e:
+        return f"The latest meeting notes are at {files[0]}, but I couldn't open them: {str(e)[:100]}"

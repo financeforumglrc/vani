@@ -1,0 +1,8 @@
+{
+ "id": "word_tools",
+ "name": "Word Tools",
+ "version": "1.0.0",
+ "description": "Count words, characters, sentences and reading time of the text on your clipboard.",
+ "author": "Deep Store",
+ "permissions": ["clipboard"]
+}

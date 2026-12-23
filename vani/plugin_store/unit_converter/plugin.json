@@ -1,0 +1,8 @@
+{
+ "id": "unit_converter",
+ "name": "Unit Converter",
+ "version": "1.0.0",
+ "description": "Convert km/miles/feet, kg/grams/pounds and Celsius/Fahrenheit.",
+ "author": "Deep Store",
+ "permissions": []
+}

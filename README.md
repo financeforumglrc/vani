@@ -1,0 +1,2342 @@
+# Deep: voice assistant for Windows (Chrome-first, v0.34.3)
+
+Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
+does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
+
+**Wake names:** “Hey Deep”, “Deep ki Vani”, “Hey Vani”, and “Deepu” all work.
+Internal paths, environment variables (`VANI_*`) and the Chrome extension ID keep the old `vani` name so saved
+settings, the installed extension and your data stay compatible.
+
+## Install (Windows 10/11)
+
+### Option A — Installer (recommended)
+
+1. Download **`DeepSetup.exe`** from the [latest GitHub Release](https://github.com/financeforumglrc/vani/releases/latest)
+   and run it. It is per-user (no admin), installs to `%LOCALAPPDATA%\Programs\Deep`, brings its own Python 3.12 +
+   packages, and adds Desktop, Start Menu and Windows Startup shortcuts (first setup needs internet, a few minutes).
+2. Add your own AI key(s). Open `%LOCALAPPDATA%\Programs\Deep\.env` in Notepad. The easiest setup is a
+   `GEMINI_API_KEY` (Live voice, speech-to-text, TTS; free tier available at https://aistudio.google.com/apikey) plus
+   at least one brain provider such as `OPENCODE_API_KEY`, `SENSENOVA_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`,
+   `OPENROUTER_API_KEY`, ... — set `VANI_PROVIDER=<id>` to the provider you want first. Every provider with a key
+   joins the automatic fallback chain; see [AI configuration](#ai-configuration--many-providers-with-automatic-fallback-0110)
+   and `.env.example`. Keys are never bundled or shared; they live only in your `.env` and go only to the provider
+   you configured.
+3. Start **Deep** from Desktop / Start Menu. It runs in the system tray (`pythonw -m vani --supervise`, auto-restarts
+   if it crashes, starts with Windows). Hotkeys: **Ctrl+Alt+Space** talk · **Ctrl+Alt+X** stop work · **Ctrl+Alt+H**
+   show/hide orb · **Ctrl+Alt+D** open dashboard · **Ctrl+Alt+T** type a command · **Ctrl+Alt+9** quit completely.
+4. Open the dashboard at `http://127.0.0.1:47840/` (auto-login on this PC; from another device use the token in
+   `%LOCALAPPDATA%\Vani\dashboard_token.txt`).
+
+**Make it yours (owner profile + greeting).** Deep greets you on load with “Hello &lt;your first name&gt;, how are you?
+I'm created by you. What kind of help do you need today?” and uses your profile for autofill and personal answers.
+The repository ships only placeholder details. Copy `docs/owner_profile.example.json` to a private location (outside
+the repo), fill in your name/profile/CV/website, and add
+`VANI_OWNER_PROFILE=C:/Users/<you>/Documents/owner_profile.json` to `.env`. Restart Deep. Full reference:
+[docs/OWNER_PROFILE.md](docs/OWNER_PROFILE.md).
+
+### Option B — Run from source
+
+Requirements: Windows 10/11 x64, Python 3.12 x64, Git, internet for the first package install.
+
+```powershell
+git clone https://github.com/financeforumglrc/vani.git
+Set-Location vani
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env                      # paste your AI key(s), set VANI_PROVIDER
+.\.venv\Scripts\python.exe -m vani --supervise
+```
+
+- First run downloads speech models and is heavy; afterwards **Ctrl+Alt+Space** or the tray icon starts voice.
+  `powershell -ExecutionPolicy Bypass -File make_shortcut.ps1` creates Desktop + Startup shortcuts.
+- Chrome: open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → choose `<repo folder>\chrome-extension`
+  (Deep Bridge extension id `alikbddldjhebacepahamffibgafpkln`). Without it, Deep can still control a separate Chrome
+  window via Playwright, Windows apps, files and the dashboard.
+- Build the installer: install Inno Setup 6, make sure `installer_uv.exe` (a copy of `uv.exe`) exists in the repo root,
+  then run `ISCC.exe installer\vani.iss` → `dist\DeepSetup.exe`.
+
+### Android phone app (optional, all phone features)
+
+Deep Phone adds the on-device bubble, accessibility agent (open/tap/type/scroll/reels/game loops), live phone-screen
+watch, remote control and self-update.
+
+1. Install **`DeepPhone.apk`** from the [Releases](https://github.com/financeforumglrc/vani/releases) assets (or from
+   the dashboard **Phone** tab, which serves the PC's `assets/DeepPhone.apk` at `/app.apk`). Allow “Install unknown
+   apps” for your browser/file manager for this one install.
+2. On the PC open the dashboard → **Phone** tab: it shows a QR code + pairing link (same Wi-Fi). The phone server is
+   `http://<PC-LAN-IP>:47830/` and the pairing token is in `%LOCALAPPDATA%\Vani\phone_token.txt`.
+3. Open **Deep Phone**, scan the QR / paste the pairing link (`http://<PC-IP>:47830/?token=...`), then enable
+   **Accessibility** for Deep Phone, **Display over other apps** and **Notifications** as prompted so the bubble,
+   phone agent and quick panel work. (Phone controls run through Deep's Accessibility service; nothing is uploaded.)
+4. Outside home Wi-Fi: dashboard → **Phone** → **Start tunnel** (auto-downloads `cloudflared.exe`, gives an HTTPS
+   `trycloudflare.com` URL; no Cloudflare account needed). For a stable URL/own domain, put a named-tunnel token in
+   `%LOCALAPPDATA%\Vani\cloudflared_token.txt` and its public hostname in `cloudflared_hostname.txt`.
+5. Self-update: APK 0.30.3+ polls the PC server and installs a newer `assets\DeepPhone.apk` automatically
+   (download → size + SHA-256 verify → Android PackageInstaller). Deep's Accessibility service auto-confirms the
+   system installer on Android 14+; some OEM installers may show the final system “Update” dialog once. If “Install
+   unknown apps” is blocked, allow it once — the phone page has an **Update now** button and live status.
+
+**Rebuild the APK from source (optional):** needs JDK 17, Android SDK Platform 34 + Build-Tools 34.0.0 and ZXing core
+3.5.3 (`core-3.5.3.jar`):
+
+```powershell
+.\.venv\Scripts\python.exe android\build_apk.py --sdk "$env:LOCALAPPDATA\Android\Sdk" --jdk "C:\Program Files\Java\jdk-17" --zxing "C:\path\zxing-core-3.5.3.jar"
+```
+
+It writes `dist\DeepPhone.apk` and copies it to `assets\DeepPhone.apk` (+ version/SHA metadata in
+`assets/DeepPhone.json`). Reuse `android\debug.keystore` (generated on first build, gitignored) so the phone can update
+in place.
+
+### Honest notes
+
+- **Bring your own keys.** No API keys, tokens or personal data are in this repository. Gemini key enables voice/Live;
+  a brain provider key enables the AI agent; local commands, dashboard, phone server, games, camera games, vault and
+  Second Brain run on the PC.
+- **Windows-only host** (Win32 UI Automation, DPAPI, tray, hotkeys). Android is an optional companion; iPhone is not
+  supported. Some OEM phones may need one extra tap on the system installer dialog.
+- **Real games:** openApp/loops and the phone agent were verified end-to-end on a test harness (GameSim); with real
+  Clash of Clans / Clash Royale, buttons differ per game/account — record a macro once with the **Game tap picker**
+  before saying “game khelo”. A fixed macro can drift; visual game-state AI is not built in.
+- **Cloudflare Quick Tunnel** URLs are random and can be slow/blocked on some networks; use a named tunnel for a stable
+  address.
+- **Privacy:** `.env`, the DPAPI vault, `%LOCALAPPDATA%\Vani\` (tokens, logs, screenshots, databases, phone files,
+  `owner_profile.json`) and local profile JSON are not committed. Never commit `.env` or personal data to a fork.
+
+## What Deep can do
+
+| Area | Examples (no AI call, under a second) |
+|---|---|
+| Open websites | “open YouTube and GitHub”, “open my website example.com”, “YouTube kholo” |
+| Search | “search for laptops on Google”, “search YouTube for cricket highlights”, “play lofi songs on YouTube”, “find shoes on Flipkart” |
+| Windows apps | “open my camera of Windows”, “open Notepad”, “open Calculator”, “open File Explorer”, “open my Downloads folder”, “open Task Manager”, “open VS Code”, “open Windows Settings”, “open Command Prompt”, “maximize Word”, “minimize this window”, “close Notepad” |
+| Dictation & microphone | “write this: …” / “type this in Notepad: …” (exact words and punctuation, pasted fast into the app in front or the named app), “open Deep settings”, “test microphone” |
+| Drawing & writing on screen | “make a drawing on my screen randomly”, “draw a cat on my screen”, “sketch a house at the top right”, “write Pancho is a real boss on the screen”, “screen par likho: …”, “clear the screen” — appears right over whatever app is open |
+| Games WITH Deep | “play tic tac toe” / “zero kata”, “play connect four”, “play rock paper scissors”, “guess the number”, “play hangman”, “play memory match” — Deep opens her own game window, plays back (you click or just say your move), keeps score and tells you the result |
+| Live partner (Skydive-style) | “point to the Save button”, “circle Download on my screen”, “show me where Search is on screen”, “write that in red”, “make it way bigger”, “get rid of that”, “reset your memory”, “stop watching my screen”; **Ctrl+Alt+T** to type to Deep from any app (even mid voice chat), **Esc twice** to stop the current work |
+| Budget control | **No limit by default in `.env.example`** (`VANI_DAILY_BUDGET=0`, `VANI_HOURLY_BUDGET=0` = unlimited; usage still logged to `cost.csv`). Optional caps: “show my budget”, “increase daily budget by 2”, “set daily budget to 6”, “remove all budget”, “remove hourly budget” — or Settings → Live partner → Budget (set a field to $0 / No limit) |
+| Time and date | “what time is it”, “what’s today’s date”, “aaj kya din hai” |
+| Copy and paste between Chrome tabs | “copy selected text from tab 1 and paste it into tab 2”, “copy page from tab 2 to tab 3”, “copy this and paste into tab 2” |
+| Tabs and pages | “reload this page”, “go back”, “new tab”, “next tab”, “previous tab”, “switch to tab 3”, “close this tab”, “scroll down”, “zoom in” |
+| Games | “play this game”, “play that game”, “play 2048”, “play tic tac toe”, “play snake”, “play breakout”, “game keys left up right space w” |
+| Tasks | “list tasks”, “stop task 2”, “stop everything” |
+| Morning briefing & Today | “morning briefing”, “brief me”, “aaj ki briefing”, “good morning deep” — local briefing: today's reminders & routines, job follow-ups, task health, stale/errored sources (zero AI cost) |
+| Camera games (auto) | Windows Camera kholo ? Deep ka Rock-Paper-Scissors Best of 5 (live hand preview, 3-2-1 countdown, Hinglish voice commentary, local OpenCV gesture detection). Ya bolo ?camera game? / ?play camera rock paper scissors? (voice ?play rock paper scissors? game bhi pehle jaisa chalta hai) |
+| Camera Reader (OCR) | ?camera se padho?, ?read this page with camera? ? live camera preview par local Windows OCR boxes + recognised text; kuch upload nahi |
+| Voice games | ?play trivia? / ?start quiz?, ?antakshari?, ?shayari sunao?, ?guess the animal? ? phir seedha jawab bolo (answer B, tiger, aur?); local score-keeping, zero AI |
+| Coding pair-programmer | ?run tests?, ?git status?, ?check the git diff? / ?git diff review?, ?explain this error?; safe patch + auto-test (unified diff sirf tab apply hota hai jab git check pass ho, tests fail par auto-revert) |
+| Local story / meme | ?make a meme: <caption>?, ?make a story from my photos? ? local PNG / HTML storybook in %LOCALAPPDATA%\\Vani\\scrapbook, no upload |
+| Modes, wellness, owner lock | Auto modes: study (VS Code/Word), meeting (Zoom/Teams/Meet), work (charger), camera ? game; DND pauses notifications. ?study mode? / ?normal mode? / ?what mode am I in?; ?my screen time?, ?take a break?, ?pause wellness?; owner lock verify: ?confirm owner pin 1234?, ?confirm owner face?, ?confirm owner voice? |
+| Add to Second Brain by voice | “add this GitHub repo to your brain”, “add github repo owner/repo to my brain”, “attach PDF C:\path\file.pdf to my brain”, “refresh my brain sources”, “sync my sources” |
+| Smart selection actions | “fix this”, “translate this to english / hindi”, “make this polite / professional / friendly”, “shorten this”, “turn this into bullet points”, “reply to this”, “summarize this text”, “explain this selection” |
+| Personal memory vault | “remember my roll number is 2024CS101”, “remember that I prefer Flipkart”, “what is my roll number”, “what do you remember”, “forget my email”, “clear all memories” |
+| Watch & Act, reminders, routines | “watch this page for Result declared”, “tell me when this page shows Result declared”, “watch this page and tell me when the price drops below 50000”, “remind me in 10 minutes to take a break”, “remind me at 4:30 pm to submit the form”, “every day at 9 am open my college portal”, “list watchers”, “stop watching”, “stop routine 2” |
+| Recorded workflows | “learn this as results check” → do the browser steps → “save learning”; later “run workflow results check” or “run workflow results check with 2024CS101”; “list workflows”, “cancel learning”, “delete workflow results check” |
+| Study mode | “make notes from this page”, “lecture notes”, “make flashcards from this page”, “quiz me on this page”, “find the part about normalization in this video”, “explain this page simply”, “open latest notes” |
+
+Anything else goes to the AI agent, which can use your signed-in Chrome, Windows apps (UI Automation), the
+Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
+at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
+the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.34.3 (Phone self-update — PC se APK push, baar-baar manual update nahi): naya APK PC par rakho, phone khud download karke install kar leta hai; APK 0.30.3 (code 14)
+
+- **Aapki baat:** “Purane apk mai update deke push kar baar baar update nhi karunga mai.” Android bina app ke andar updater code
+  ke doosri app ka APK silently install nahi kar sakta — isliye **ek aakhri manual install** (0.30.3) chahiye. Uske baad har
+  naya APK PC se **push** hota hai: phone khud download, verify aur install karta hai.
+- **Kaise chalta hai (APK 0.30.3):**
+  - Phone ka idle poll ab `app_version` + `app_code` bhejta hai. PC (`/api/phone/screen/poll`) jab bhi apne
+    `assets/DeepPhone.apk` ka `versionCode` phone se naya dekhta hai → response me `update {version_name, version_code,
+    sha256, size, url:/app.apk, auto:true}` bhejta hai. Manual push: `POST /api/phone/update/push` (token) / purane APK
+    (jo app_code nahi bhejte) ke liye bhi push flag.
+  - Naya `SelfUpdater.java`: `<base>/app.apk` download → size + SHA-256 verify → Android `PackageInstaller` session
+    (full install) → `UpdateResultReceiver` status handle karta hai; update available hone par notification bhi.
+  - **Auto-confirm:** `DeepAgentService` me install watchdog + accessibility event hook `packageinstaller` window ke
+    “Update/Install” button ko dhoondh kar gesture tap + ACTION_CLICK karta hai (system dialog ka “Update” dabana nahi padta).
+    Iske liye `accessibility_service_config.xml` me `android:isAccessibilityTool="true"` (Android 14 ka
+    `accessibilityDataSensitive` installer button sirf accessibility-tool services ko dikhta hai) aur
+    `DeepAgentService` ka instance-fix (service rebind hone par bhi current instance use hota hai).
+  - **“Install unknown apps” permission** (`REQUEST_INSTALL_PACKAGES`): pehli baar Deep ko allow karna hoga (app khud
+    Settings page khol deta hai; phone page par “Update now” button + status). Cancel/fail par 15 min ka backoff taaki
+    baar-baar popup na aaye; naya version aate hi reset.
+  - Phone page (More → App & updates) me native app ke liye **⬆ Update now** button + live status; purane APK par
+    pehle jaisa Download link. Bridge: `DeepApp.updateStatus/updateInstall/updateOpenPermission`; `/api/phone/update-info`
+    endpoint; phone SW `deep-phone-v9`.
+- **Emulator par verify (Android 14 `deep26`, x86_64):** 0.30.3 (code 14) install karke paired test server (47999) se
+  naya test APK **0.30.4-test (code 15)** serve kiya — app ne khud poll kiya → 472,363 bytes download → SHA-256 ok →
+  PackageInstaller session → system dialog “Do you want to update this app?” → DeepAgentService ne “Update” button
+  (881,1358) auto-tap kiya → `INSTALL_SUCCEEDED` → installed code **15** → naya app process wapas connect hokar
+  `app_code=15` ke saath poll karne laga (`update_pending=false`). Do lagataar runs bina kisi manual tap ke PASS
+  (doosra run: 14 → 15 sirf ~6 s me).
+- **APK 0.30.3 (code 14):** `assets/DeepPhone.apk` **472,363 bytes**, SHA-256
+  `e35e68349fd4ac0b1e8f01bf53e2a90fafbf27019e472a5454c2c7519b1107c7`. Vani `0.34.3`; features 52, portal-v19.
+- **Tests:** new `tests/test_deep_037.py` (6 tests: 0.34.3 + APK 0.30.3/14/dex+manifest markers, SelfUpdater/bridge/
+  watchdog source checks incl. `isAccessibilityTool`, update payload/status logic, phone server update endpoints flow
+  (poll newer/current, push, 401, /app.apk), phone page Update-now UI + SW v9, `/api/ping` 0.30.3/14). Offline suite
+  **776 passed**; E2E 83.
+- **Honest limits:** **abhi ek baar** APK 0.30.3 manually install karna padega (0.30.1 me updater code hi nahi hai).
+  Uske baad APK updates automatic: PC par naya APK rakhne ke baad phone (Deep app/DeepAgentService zinda + paired) agle
+  ~2 s poll me khud utha lega. Pehli baar “Install unknown apps” allow karna hoga (ek toggle). Kuch OEM installer
+  dialogs accessibility auto-tap block karte hain — tab system “Update” dialog par ek tap chahiye ho sakta hai (download
+  + dialog khulna automatic hi rahega). Web/phone page, PC brain rules, prompts — ye server-side hain, inke liye APK
+  update nahi chahiye. Phone band/offline ho to update agle connect par aayega.
+
+## New in 0.34.2 (No badbada + fast local game auto-play): PC brain step-by-step nahi bolta, “badbada mat” = chup, “game khelo / Clash Royale khelo 1 ghanta” saved macro ko phone par hi silent loop me chalata hai; APK 0.30.2 (code 13)
+
+- **Problem (aapke phone ke live logs se):** “Meri Baat Sun Le start kar aur badbada mat aur game khel bus” aur “is game
+  ko Shuru se khel … start per click kar” jaise goals PC-brain **LLM planner** par ja rahe the — har step me screenshot
+  upload + LLM call (4–8 s) aur LLM ka chatty `say` har step par phone bolta tha (“Game shuru karne ke liye 'AUTO PLAY'
+  button dabaya hai!”). Isliye slow + badbada + galat taps.
+- **Server fix (turant, purane APK par bhi):** `android_agent` ka LLM prompt ab **“Be QUIET while working”** — intermediate
+  steps me `say` khali, sirf final me ek chhoti line; “Never invent buttons”; games ke liye seedha Game tap picker wala
+  message. `brain_step` LLM ke intermediate `say` strip karta hai (final ≤180 chars). Naya fast rule: game-play goals
+  (“game khelo”, “auto play karo”, “Clash Royale khelo”, “… khel … start”) par **LLM call hi nahi** — turant 1-line
+  guidance: pehle 🎯 Game tap picker se buttons record karo, phir “game khelo” bolo. Play Store/download/install goals
+  is rule se bahar (pehle jaisa deep-link/LLM).
+- **APK 0.30.2 (code 13):**
+  - PC-brain loop me har step ka `speak(say)` **hata diya** (sirf log); final answer ek baar bolta hai (≤200 chars).
+  - **Quiet mode:** goal me `badbada / bakwas / chup / shant / quiet / mat bol / bolna mat / no talk` ho to task ke routine
+    bolna band (start ack, intermediate, final) — confirm prompt/error sirf forced (`speakForce`), “Rok diya.” bhi quiet.
+  - **Local game auto-play (`LocalBrain.parseGameplay` + `AgentRunner.runGameplay`):** “game khelo”, “auto play karo”,
+    “game start karo”, “Clash Royale khelo”, “Clash Royale khelo 1 ghanta”, “clash of clans khelo 5 minute”,
+    “game khelo 30 second” → `gameplay` step (app hint: coc / clash royale / bgmi / free fire / subway; duration optional,
+    default jab tak stop na karo). App pehle kholta hai, phir saved `agent_last_macro` (tap picker) ko
+    `loop: <macro> jab tak main na rokun` / `for N seconds` me wrap karke **phone par hi** chalata hai — PC/LLM/network
+    nahi, sirf taps (har tap ka log, koi speech nahi). Rukna: bubble tap / Stop / quick panel. Macro saved na ho to ek
+    line: “pehle 🎯 Game tap picker se buttons record karo”. Reels/shorts/scroll/screen-padho/type/download wale goals
+    pehle jaise chalte hain (host-JVM parser test se verify).
+  - Phone page guardrail hint update; phone SW `deep-phone-v8`.
+- **Tests:** new `tests/test_deep_036.py` (6 tests: 0.34.2 + APK 0.30.2/13/dex markers, LocalBrain gameplay source,
+  AgentRunner quiet/no-step-speech/gameplay source, android_agent silent-intermediate + game rule + prompt, phone page
+  hint + SW v8, `/api/ping` 0.30.2/13). Offline **770 passed**; E2E 83 checks.
+- **Honest limits:** real games ke buttons har game/phone me alag hote hain — ek baar 🎯 Game tap picker se record karna
+  zaroori hai; uske baad “game khelo” bilkul fast local loop me khelta hai. Visual game-state AI nahi hai (fixed macro
+  drift ho sakta hai). PC-brain LLM mode open-ended kaam ke liye hai (4–8 s/step) — ab bolta nahi, par real-time game
+  usse nahi khela ja sakta. `Play Store se X download karo` sirf Play Store search kholta hai (auto-install nahi).
+  Naya APK 0.30.2 phone me update karna hoga (Deep app → More → App & updates → Download update).
+
+## New in 0.34.1 (openApp multi-launcher fix + COC / Clash Royale play-test): agent plays COC-style & Clash-Royale-style battles end-to-end; APK 0.30.1 (code 12)
+
+- **Fix — `openApp` for apps with several launcher activities (`AgentRunner.java`):** jab app ke paas ek se zyada launcher
+  entries hote hain, label-match hone par pehle `getLaunchIntentForPackage(package)` use hota tha jo hamesha package ka
+  **default** launcher activity kholta tha. Ab matched `ResolveInfo` ka hi activity explicit
+  `setClassName(ri.activityInfo.packageName, ri.activityInfo.name)` se khulta hai (MAIN + CATEGORY_LAUNCHER). Aliases
+  (“COC kholo”, “Clash Royale khelo”…) pehle jaise package launch intent hi use karte hain.
+- **APK 0.30.1 (code 12):** `assets/DeepPhone.apk` **464,171 bytes**, SHA-256
+  `bb081a6b4a78b8aeca71f483b9c2f799cecaa9e36d5278c27b4a01f88b68e177` (same signing key → 0.30.0 ke upar in-place
+  update). Vani `0.34.1`; features 52, portal-v19; phone SW `deep-phone-v7`.
+- **Real games ka test (honest):** APKPure se Clash of Clans **19.32.21** (1.03 GB APK, x86_64 libs included) aur
+  Clash Royale **17.456.261206** (XAPK: base 47.9 MB + arm64-v8a split + 903 MB asset pack) hamare Android 14 x86_64
+  emulator par install kiye. Dono **emulator par launch nahi hote**: COC `System.loadLibrary` par crash (`xjsxw.r: 02`
+  — Google-version COC emulator par block/crash karta hai), Clash Royale ke paas sirf arm64-v8a `libg.so` hai jo NDK
+  translation me SIGSEGV deta hai. Aapke Realme GT 7 par yeh games chalte hain, par test ke waqt phone PC se connected
+  nahi tha (live portal: agent disconnected, screen_watch listening false) — isliye real-account par COC attack /
+  Clash Royale battle abhi test nahi ho paya.
+- **Agent play verification (emulator, test-only “GameSim” app):** temp test APK `com.deep.gamesim` (do launcher
+  activities “GameSim COC” / “GameSim CR”; full-screen battles: Attack → cards → arena deploy → enemy HP → Victory →
+  Battle Again; logcat tag `GameSim`). Deep phone agent (APK 0.30.1, paired to live PC, Accessibility ON, local fast
+  mode loop notification quick panel → “▶ Last macro chalte raho” se start) ne khela:
+  - **COC-style:** 58 s me **5 battles, 15 deploys, 5 victories**; `AGENT_STOP` ke baad 6 s me 0 events; live portal
+    `state: stopped, planner: local`. Phone Live Watch ON ke saath: **4 battles / 12 deploys / 4 victories** aur live PC
+    viewer ko **19.5–20 KB JPEG frames (480×1040)** milte rahe (frames 4 → 16 → 29).
+  - **Clash-Royale-style:** pehle run me naya bug pakda (openApp ne default COC activity khol di) → fix ke baad
+    (APK 0.30.1): **5 battles, 14 deploys, 4 victories** (`cr` logs: Knight/Archers/Giant), stop clean.
+- **Tests:** new `tests/test_deep_035.py` (3 tests: 0.34.1 + APK 0.30.1/12/dex markers, openApp matched-activity
+  source assertions, `/api/ping` 0.30.1/12). Bulk test updates 0.34.0→0.34.1, 0.30.0→0.30.1, code 11→12.
+  Offline suite **764 passed**; live E2E 83 checks.
+- **Honest limits:** GameSim hamara test mini-game hai, Supercell ke asli games nahi; asli COC/Clash Royale aapke phone
+  par hi chalenge. Agent coordinate/timing macro se khelta hai (tap picker se record karo) — game ka state visually
+  nahi samajhta. Test me macro strings prefs me daali gayi thi (wahi LocalBrain loop jo panel/picker use karta hai).
+  PC se phone ko task push karne ka channel abhi nahi hai — phone par hi bolo (bubble / Agent tab / quick panel); PC
+  Phone Live Watch se live dekh sakta hai. COC/Clash Royale ki automation Supercell ToS ke against ho sakti hai —
+  apne risk par, chhote test se shuru karo.
+
+## New in 0.34.0 (Phone Live Watch): bolo “phone ki screen dekhta raho” — PC phone ki screen live dekhta hai, jab tak aap stop na karo
+
+- **Phone Live Watch (naya):** PC par bolo/type karo **“phone ki screen dekhta raho”** (ya “phone ki screen dekho”,
+  “phone screen live karo”, “pc ko phone ki screen dikhao”…) → phone apni screen PC par live bhejta hai aur
+  Live Dashboard → **Phone tab** par live dikhti hai; **“phone ki screen dekhna band karo”** / “phone screen band karo” /
+  panel Stop → band. Status: “phone screen status”.
+- **Kaise kaam karta hai:** naya `ScreenStreamer.java` phone app me — idle me har ~2 s PC se sirf chhota poll
+  (“watch on hai kya?”), screen data sirf tab jata hai jab watch ON ho. Capture `AccessibilityService.takeScreenshot`
+  (Android 11+, koi MediaProjection popup nahi), 480px JPEG q50 frames (`POST /api/phone/screen`), PC par sirf memory me
+  (disk par save nahi). Emulator par ~0.5 fps (software rendering), real phone par ~0.7–1 fps expected; frames 5 s se
+  fresh hon to “LIVE” pill.
+- **Dashboard viewer:** Phone tab ke top par naya **📺 Phone screen — live watch** card — LIVE pill + device/frames/
+  last-frame/source, **▶ Start watching phone** / **⏹ Stop watching** buttons, live image (auto-refresh ~800 ms),
+  “waiting for phone…” jab phone connected na ho. Dashboard pehle se khula ho to voice command par Phone tab par
+  auto-switch (6 s poll); warna browser naye tab me `?phonewatch=<seq>#phone` ke saath khulta hai. Portal **portal-v19**
+  (SW `deep-portal-v19`), naye endpoints `GET /api/portal/phone-screen.jpg` + `POST /api/portal/phone-screen`
+  `{action: start|stop|status}`.
+- **Phone side controls:** Agent tab me naya row — **“PC live watch”** pill + **📺 Screen PC ko bhejo** / **Stop**
+  (JS bridge `screenStreamOn/Off/Status`; `agentStatus` me `streaming` + `stream`); notification quick panel me
+  **📺 Phone screen stream ON / ⏹ Phone screen stream OFF**; bubble/local voice — “phone ki screen dekhta raho” /
+  “phone screen live karo” / “phone screen band karo” / “screen dekhna band karo” (LocalBrain `watch`/`unwatch`).
+  Phone se start karne par PC auto watch ON (`source: phone`, `open_seq++`), PC Stop se turant band.
+- **Reliability/privacy:** phone idle poll har 2 s (screen off par nahi); PC watch ON → pehla frame ~2–4 s me; PC
+  `screen_watch_off()` last frame memory se hata deta hai (`has_frame: false`); band hone ke baad koi frame store nahi
+  hota (in-flight frames `watch: false` response se refuse); secure (bank/password) windows Android khud blank/block
+  karta hai. Broadcast hooks `com.deep.phone.SCREEN_STREAM_ON/OFF` + LLM tool `phone_screen_watch`
+  (start/stop/status) bhi added.
+- **APK 0.30.0 (code 11):** `assets/DeepPhone.apk` **464,171 bytes**, SHA-256 `D4C22B01342830AF25C3F154E6DE5C347F00071484937FD8B8EB08F8B68CA83A`, same signing key →
+  0.29.0 ke upar in-place update. Vani `0.34.0`; features 52; phone SW `deep-phone-v7`.
+- **Tests:** new `tests/test_deep_034.py` (8 tests: version/APK/dex markers, ScreenStreamer + bridge sources, state
+  functions, phone server screen endpoints flow incl. token checks & auto-watch, phone.run + quick.parse phrases +
+  LLM tool, live portal end-to-end start/frames/stop/204/audit, phone page UI + SW v7, `/api/ping` 0.30.0/11).
+  Offline **761 passed**; live E2E **83** checks.
+- **Honest limits:** Android 10 aur neeche screenshot support nahi (Android 11+ chahiye). `takeScreenshot` ka Android
+  rate limit (~1/sec) — yeh ~1 fps live *watch* hai, 30/60 fps screen mirror nahi (fast games ki motion halki lagegi).
+  Banking/secure windows Android khud blank/block karta hai — bypass nahi. Stream sirf aapke bolne par chalta hai;
+  phone me Deep app 0.30.0+ chahiye. Idle poll 2 s + dashboard poll 6 s — isliye PC command ke baad pehla frame ~2–4 s
+  me aata hai.
+
+## New in 0.33.0 (Game Loops + Bubble 2.0 + Quick Features): ghanton ke game loops, tap picker, iPhone-jaisa punch-hole drag, notification se features panel, APK 0.29.0
+
+- **🎮 Game loops — “jab tak main na rokun” tak:** local fast mode ab poore combo ko ghanton repeat kar sakta hai:
+  - `loop 100 times: tap 540 1200; wait 300; tap 700 1500` (count-limited)
+  - `loop: <combo> for 60 minutes` / `<combo> 1 ghante tak karo` (time-limited, 1 sec–12 ghante)
+  - `loop: <combo> jab tak main na rokun` / `until stopped` / `nonstop` (Stop dabane tak)
+  - Combo ke andar `tap x y [N times]`, `swipe x1 y1 x2 y2 [ms] [N times]`, `wait N [ms|s|m|h]`, `open <app>`,
+    `back/home/recents` sab chalte hain. Rukne ke liye: **bubble tap**, ya notification/quick panel → **Stop task / loop**
+    (loop har sub-step aur wait ke dauraan ~200 ms me stop check karta hai).
+  - **Reels duration:** “reels chalao 1 ghanta” / “reels 10 minute chalao jaldi” → 650 ms (fast) ya 1.2 s dwell par
+    lagatar scroll (policy wale like/save/skip-ads abhi bhi PC brain par).
+- **🎯 Game tap picker (naya, koi coordinate yaad karne ki zaroorat nahi):** Notification par tap → ⚡ quick features
+  panel → **🎯 Game tap picker (macro record)** → game ke buttons par order me tap karo (max 16, numbered markers
+  dikhte hain) → **Done** → macro (`tap X Y; wait 350; tap …`) `agent_last_macro` me save. Quick panel me hi
+  **▶ Last macro chalte raho (jab tak na rokun)** aur **⏱ Last macro 1 ghanta** buttons hain.
+- **📱 Bubble 2.0 — iPhone-jaisa punch-hole drag:** bubble ko drag karte waqt wo black camera punch-hole (lens dot +
+  ring) jaisa dikhta hai; chhodne par nearest side (left/right) ya screen ke upar-center me **Dynamic Island style
+  pill** me dock ho jata hai (prefs `agent_bubble_dock = left|right|island`).
+- **🔔 Notification par tap → quick features panel:** Deep Agent notification ka content intent ab broadcast
+  `com.deep.phone.AGENT_PANEL` hai jo overlay panel kholta hai: Bolo (voice) · 🎯 Game tap picker · ▶ Last macro
+  chalte raho · ⏱ Last macro 1 ghanta · ⏹ Stop task / loop · 🤖 Agent tab kholo · 📱 Refresh / open Deep · ✖ Band karo.
+- **Game app aliases:** “COC khelo” / “clash of clans kholo” → `com.supercell.clashofclans`; “Clash Royale khelo” →
+  `com.supercell.clashroyale`; BGMI/PUBG, Free Fire, Subway Surfers, Candy Crush, Among Us, Minecraft, COD Mobile,
+  Roblox, 8 Ball Pool, Genshin, Pokemon Go, Asphalt, Chess — sab aliases add hue; open verbs me `khelo`/`khel`/`play` bhi.
+- **Runner fixes:** loop me reels app sirf ek baar khulta hai (har swipe par relaunch nahi); `wait 350` ab default ms
+  hai (pehle galti se 350 s ho jata tha); wait 1 ghante tak stoppable; lamba macro TTS me padha nahi jata (“Theek hai,
+  shuru karta hoon.”); swipes/taps local loop me ~0.3–0.5 s per tap combo.
+- **APK 0.29.0 (versionCode 10):** `assets/DeepPhone.apk` **460,075 bytes**, SHA-256 `1721ed7d…` (same signing key →
+  0.28.0 ke upar in-place update). Vani `0.33.0`; features 52, portal-v18; phone SW `deep-phone-v6`. Agent tab chips:
+  `COC kholo`, `Clash Royale`; placeholder + guardrail hint me loops/picker ke examples.
+- **Tests:** new `tests/test_deep_033.py` (6 tests: 0.33.0 + APK 0.29.0/10/dex markers, LocalBrain loop/duration/game
+  verb sources, runner loop/aliases sources, overlay picker/quick panel/punch-hole sources, phone page + SW v6, `/api/ping`).
+  Offline suite **753 passed**; live E2E 82 checks.
+- **Emulator runtime verified (Android 14 AVD, 1080×2340):** tap picker overlay recorded 3 taps (300,700 → 700,1200 →
+  540,1700) and saved `tap 300 700; wait 350; tap 700 1200; wait 350; tap 540 1700`; quick panel broadcast opened panel;
+  ▶ loop ran continuously (~3 taps per 1.05 s) and logged “Loop chal raha hai”; AGENT_STOP → state `stopped`; ⏱ 1 ghanta
+  button created `loop: … for 60 minutes` and ran; bubble drag docked `left` then top-center `island`; notification
+  shows `contentIntent = broadcast Intent` (AGENT_PANEL).
+- **Honest limits:** ye deterministic coordinate/timing macros hain — **visual game AI nahi** (COC ke liye attack
+  strategy ya Clash Royale ki card placement AI humne nahi banayi). Aap tap picker se apni taps record karte ho (ya
+  coordinates likhte ho), phir Deep unhe loop me milliseconds precision se chalata hai. Game/phone resolution badalne
+  par taps dobara record karne pad sakte hain. Bubble ka punch-hole sirf drag ke dauraan dikhne wala visual style hai
+  (asli camera cutout nahi). Notification quick panel Deep ki apni notification se khulta hai, Android Quick Settings
+  tile nahi.
+
+## New in 0.32.0 (Fast Local Mode + Game Combos): phone par hi instant commands (PC round-trip ke bina), rapid game taps/swipes/combos, tez PC-path timings, APK 0.28.0
+
+- **Phone-local fast brain (`android/.../LocalBrain.java` + `AgentRunner.runLocalFast`):** everyday commands ab
+  **PC ke bina, seedha phone par** chalte hain — koi screenshot upload / HTTP round-trip / server wait nahi:
+  - **Open app** (“Instagram kholo”, “open settings”), **back/home/recents/notifications**
+  - **Tap visible text** (“Wi-Fi tap karo”), **type** (“type hello”), **screen padho** (on-device a11y tree se text)
+  - **Fast scroll:** “scroll down 10 times”, “neeche scroll karo 5 baar” (~180 ms swipe + 160 ms gap)
+  - **Fast Reels:** “reels chalao 5 baar” → Instagram kholta hai aur 1.2 s dwell se swipe karta hai; “reels chalao 10 baar
+    jaldi/fast” → 0.65 s dwell. (Like/save/skip-ads/slow wale reels abhi bhi PC brain par jaate hain.)
+  - **Game combos / rapid macros (naya):** “tap 540 1200 20 times” (45 ms gap ke saath 20 rapid taps),
+    “swipe 540 1700 540 500 180 10 times”, “tap 540 1200; wait 300; swipe 500 1500 500 500 180”, “tap … then
+    swipe … phir wait 500” — semicolon / then / phir se jude multi-step game combos poore phone par hi chalte hain.
+  - Agent tab me naya **“Fast reels ×5”** chip + fast-mode hint (combos ke examples ke saath).
+- **Tez PC-path bhi:** jinke paas PC brain jaata hai (LLM/open-ended tasks, policy reels) unke settle timings kam —
+  open_app 2400→1500 ms, scroll 700→420, tap_text 500→330, key 560→330, type 520→340, swipe 480→320, actions ke beech
+  350→160 / 250→120 ms; screenshot 720/q60 → **640/q55** (chhota upload, kam latency).
+- **APK 0.28.0 (versionCode 9):** `assets/DeepPhone.apk` **451,883 bytes** (same signing key → 0.27.0 ke upar in-place
+  update). Vani `0.32.0`; features 52, portal-v18 unchanged.
+- **Tests:** new `tests/test_deep_032.py` (5 tests: version/APK 0.28.0 metadata + dex LocalBrain markers, LocalBrain
+  parser source markers, AgentRunner local-fast path + faster timings, page chip/hint, `/api/ping` 0.28.0/9).
+  Offline suite: **747 passed**. Live E2E unchanged 82 checks (header/version/APK label updated to 0.32.0/0.28.0).
+- **Honest limits:** Local fast mode covers rule-style commands + deterministic coordinate/timing game combos — real
+  visual game AI (BGMI/Subway-Surfers-style CV autopilot) abhi nahi bana; open-ended tasks abhi bhi PC LLM se chalte
+  hain (2–4 s per step) — isliye unko fast local list me daalne se bachao. Voice dictation latency phone ke speech
+  recognizer par depend karti hai. Naya APK phone par install karna zaroori hai (dashboard → Download Android APK
+  v0.28.0 ya app me update).
+
+## New in 0.31.0 (MCP Everywhere + Connectors + Verified Clicks + Named-Tunnel Wizard): Deep MCP server ab external MCP servers + Slack/Notion/GitHub/Telegram connectors proxy karta hai, `vision_click verify=true`, dashboard se named tunnel setup, 52 features, portal-v18
+
+- **Connectors (`vani/connectors.py`, feature `connectors`):** token-based services (no OAuth dance) —
+  **Slack** (`SLACK_BOT_TOKEN`: `list_channels`, `post_message`), **Notion** (`NOTION_TOKEN`: `search`),
+  **GitHub** (`GITHUB_TOKEN`/`VANI_GITHUB_TOKEN`: `notifications`), **Telegram** (`VANI_TELEGRAM_TOKEN`: `send_message`).
+  `status()` sirf configured flags/labels deta hai (tokens kabhi return/log nahi), errors token-scrubbed hote hain
+  (Telegram bot URL → `bot***`). Env keys: Settings → `.env` me daalo.
+- **MCP everywhere (`vani/mcp_server.py` → 8 tools):** naye proxy tools **`deep_mcp_servers`** (configured external
+  MCP servers + unke tools), **`deep_mcp_call`** (external server ka tool call karo), **`deep_connector_list`**,
+  **`deep_connector_call`** — matlab koi bhi MCP client (Claude/Cursor/OpenCode) Deep se jud kar Slack/Notion/GitHub/
+  Telegram aur aapke configured MCP servers tak pahunch sakta hai. Dashboard Overview me naya
+  **“🔌 MCP client & Connectors”** card (`#connBox`, `renderConnectors()`).
+- **Verified vision clicks (`vision_click` tool):** naya optional `verify=true` (retries/verify_timeout bhi) —
+  agent `click_verified` use karta hai: click → screen change verify → nahi badla to fresh OCR targets se retry;
+  result me “screen update verified” ya “clicked, par screen change verify nahi hua”. Default (bina verify) pehle
+  jaisa fast click.
+- **Named-tunnel wizard (dashboard → Phone & sync → Remote access):** password inputs `#tnToken` (write-only) +
+  `#tnHost` + **Save named tunnel** / **Clear** buttons → `POST /api/portal/tunnel-named` →
+  `%LOCALAPPDATA%\Vani\cloudflared_token.txt` + `cloudflared_hostname.txt`; snapshot tunnel me
+  `named_configured`/`hostname` (token kabhi API me nahi). Effective after Remote access Stop → Start ya Deep restart.
+- **Counts:** **52 features** (51 → 52), **portal-v18** (SW `deep-portal-v18`), APK unchanged (0.27.0 / code 8).
+- **Tests:** new `tests/test_deep_031.py` (5 tests: connectors with mocked HTTP + error scrub; tunnel named
+  save/clear/env precedence + no token leak; MCP proxy tools; vision_click verify wiring markers; portal-v18
+  snapshot/endpoint/UI markers). Offline suite: **742 passed**. Live E2E adds 1 check (**82 total**): Overview
+  MCP/Connectors card + named-tunnel inputs, no secrets in snapshot.
+- **Honest limits:** connectors are token-based (Slack/Notion/GitHub/Telegram); **Gmail/Calendar/Drive OAuth flow
+  still pending**. Connector calls are unit-tested with mocked HTTP (no live tokens configured on this PC).
+  `deep_mcp_servers` spawns each configured MCP server briefly (slow if many). Named tunnel needs aapka apna
+  Cloudflare named-tunnel token + hostname (DNS CNAME aapko set karna hoga). Multi-monitor OCR coordinates, Deep
+  Relay (PC-off cloud), phone direct-key mode + macros/CV games, signed installer & DeepBench v2 report abhi baaki.
+
+## New in 0.30.0 (Vision Reliability + MCP Client): multi-monitor live vision, click-and-verify with OCR retry, Deep connects to external MCP servers, 51 features, portal-v17
+
+- **Multi-monitor awareness (`vani/vision.py`, `vani/screen_stream.py`):** `monitors()` / `monitor_count()` /
+  `virtual_bounds()` (Win32 `EnumDisplayMonitors`, negative-origin multi-monitor layouts handled), `grab_monitor(i)`
+  (one specific display) and `grab_live()` — live screen vision (`ScreenStreamer.snapshot_jpeg`) ab **saare monitors
+  ek virtual-desktop image** me leta hai jab >1 monitor ho (single monitor par pehle jaisa primary capture).
+  Snapshot me `displays: [{index,left,top,width,height,primary}]`.
+- **Click-and-verify (`vision_control.click_verified(spec, retries=1, verify_timeout=1.8)`):** target click karta
+  hai, phir screen signature + `wait_for_change()` se **verify** karta hai ki screen badli; nahi badli to fresh OCR
+  targets (`read_targets(resume=False)`) se dobara try (retries). Return `{ok, verified, attempts, message/error}` —
+  `verified` sirf tab True jab change observe hua; dry-run supported.
+- **MCP client (`vani/mcp_client.py`, feature `mcp_client`):** `%LOCALAPPDATA%\Vani\mcp_servers.json`
+  (`{"servers": {"name": {"command": ..., "args": [...], "env": {...}, "cwd": ""}}}`) me listed external stdio MCP
+  servers se connect karta hai: `McpClient` (initialize → notifications/initialized → tools/list → tools/call; reader
+  threads + per-request timeout + stderr tail on error; secrets log nahi), helpers `server_names()`,
+  `list_server_tools(name)`, `call(server, tool, arguments)`. Deep ka apna `vani.mcp_server` bhi ek external server
+  ki tarah is client se baat kar sakta hai. Snapshot me `mcp_client: {enabled, servers}` (sirf names).
+- **Fixes & counts:** `always_on` shortcuts ab har thread par COM init karta hai (worker/test threads me WScript.Shell
+  error nahi). **51 features** (50 → 51), **portal-v17** (SW `deep-portal-v17`). APK unchanged (0.27.0 / code 8).
+- **Tests:** new `tests/test_deep_030.py` (5 tests: monitors/grab_live/grab_monitor + real enumeration; ScreenStreamer
+  uses grab_live; click_verified retry/no-change/missing/dry-run; MCP client ↔ Deep MCP server subprocess roundtrip +
+  bad config; portal-v17 snapshot displays/mcp_client/51 features). Offline suite: **737 passed**. Live E2E adds 1
+  check (**81 total**): snapshot exposes multi-monitor displays + MCP client config (no secrets).
+- **Honest limits:** multi-monitor composite only applies to live vision frames; OCR click helpers still use
+  primary-monitor coordinates. `click_verified` is available as a module API (vision_click agent tool wiring next).
+  MCP client is stdio-only and not yet auto-exposed to every agent tool call / dashboard UI. Google/Slack connectors,
+  Deep Relay (PC-off cloud), phone direct-key mode, Macro Studio/CV games, signed installer & DeepBench v2 report
+  remain next slices.
+
+## New in 0.29.0 (Reliability + Integrations): tunnel health probe + named tunnel, Computer History timeline, Deep MCP server, 50 features, portal-v16
+
+- **Tunnel reliability (`vani/tunnel.py`):** Quick-tunnel public URL ab **health-checked** hota hai — URL milne ke
+  baad background probe DNS resolve + `https://<url>/api/ping` check karta hai (8 tries × 4 s). Status me naye fields:
+  `health` (`checking` / `dns_waiting` / `dns_ok` / `ok` / `unreachable`), `dns_ok`, `public_ok`, `checked_at`,
+  `retries`. Agar URL reachable nahi → **auto-restart** (max 2 naye tunnels); phir bhi fail ho to state `running`
+  rehta hai par honest error: “public HTTPS URL resolve nahi ho raha (DNS/Cloudflare) — LAN se phone juda hai;
+  thodi der baad Start dobara dabao.” Dashboard Phone tab ka remote-access text health dikhata hai (`public OK` /
+  `public URL abhi reachable nahi (DNS)`). **Named tunnel (stable URL / own domain):** `VANI_TUNNEL_TOKEN` (ya
+  `%LOCALAPPDATA%\Vani\cloudflared_token.txt`) + optional `VANI_TUNNEL_HOSTNAME` → cloudflared `tunnel run --token`
+  mode (`provider: cloudflare-named`) — token kabhi log/status/API me nahi aata.
+- **Computer History (`vani/computer_history.py`, feature `computer_history`):** local SQLite timeline
+  (`%LOCALAPPDATA%\Vani\computer_history.db`) — background collector har ~15 s foreground app/window
+  (`desktop._foreground_info`) record karta hai. Same app+title 90 s ke andar merge, max 20,000 rows, private/
+  incognito/password/bank/UPI windows skip. `search()` (LIKE-escaped), `summary(hours)` (total, top apps, recent
+  items, Hinglish text), `timeline_text()`. Worker boot par collector start / shutdown par stop. Snapshot me
+  `computer_history` (last 24 h summary) + **dashboard Overview me naya card “🕘 Computer History — pichhle 24
+  ghante”** (`#histBox`, top apps pills + recent timeline + collector status).
+- **Deep MCP server (`vani/mcp_server.py`, feature `mcp_server`):** `python -m vani.mcp_server` — stdio JSON-RPC
+  2.0 MCP server (koi network port nahi, logs stderr par). Tools: `deep_status` (live portal summary, fallback local),
+  `deep_memory_search`, `deep_memory_add`, `deep_computer_history` (search ya summary). `initialize` /
+  `notifications/initialized` / `ping` / `tools/list` / `tools/call` + proper JSON-RPC errors; `python -m venv`
+  config example README me. Secrets kabhi return nahi hote.
+- **Tests & portal:** **50 features** (48 → 50), **portal-v16** (SW `deep-portal-v16`). APK unchanged (0.27.0 /
+  code 8 — phone app same). New `tests/test_deep_029.py` (6 tests: tunnel named/health, computer history timeline/
+  collector/private skip, MCP handler + subprocess stdio roundtrip, live portal-v16 + card + 50 features).
+  Offline suite: **732 passed**. Live E2E adds 2 checks (**80 total**): Computer History card on Overview, tunnel
+  health fields in snapshot.
+- **Honest limits:** Cloudflare Quick Tunnel DNS hiccup external hai (health probe ab jaldi detect + retry karta hai;
+  stable remote ke liye named tunnel token/own domain recommended). Computer History sirf window titles/apps rakhta
+  hai (screen contents nahi) aur keyword-based private-window skip hai — har private app guarantee nahi. MCP server
+  local stdio tools deta hai (remote MCP over network nahi). Multi-monitor capture aur speculative act-while-speaking
+  is release me nahi (next: speed/reliability phase-2).
+
+## New in 0.28.0 (Always-On Background Agent — OpenCode ki zaroorat nahi): Deep PC par khud background me chalta rehta hai, phone juda rehta hai aur kaam khud karta hai
+
+- **Kya badla:** Pehle live Deep `pythonw -m vani --supervise` OpenCode ke shell se launch hota tha — OpenCode band
+  hote hi process tree band ho sakta tha. Ab Deep ka **PC brain** (phone server + tunnel + Android-agent planner +
+  AI providers + rule brain) ek **independent background process** me chalta hai — OpenCode, editor ya terminal
+  khula hona **zaroori nahi**. AI calls seedha provider APIs par jaati hain (OpenCode app ki koi dependency nahi);
+  rule brain (open app, scroll/reels, tap text, deep links, flows) bina AI ke bhi chalta hai.
+- **Naya `vani/always_on.py`:**
+  - `install_autostart()` — Windows **Startup shortcut** `Deep.lnk` create/repair karta hai: target
+    `<root>\.venv\Scripts\pythonw.exe`, args `-m vani --supervise`, working dir code root, icon `vani.ico`.
+    Windows login par Deep khud start — koi admin/OpenCode nahi chahiye.
+  - `launch_detached()` — supervisor ko **WMI** (`Invoke-CimMethod Win32_Process.Create`) se start karta hai;
+    naya process `WmiPrvSE.exe` ke niche hota hai, OpenCode/terminal ka child nahi — OpenCode band karne se
+    Deep band nahi hota. Supervisor ka single-instance mutex duplicate launch ko harmless banata hai; app crash ho
+    to supervisor 3 s me restart karta hai; tray **Quit** = remote-only mode (phone chalu), sirf **Quit Deep
+    completely** sab band karta hai.
+  - `status()` — autostart ON/OFF, shortcut sahi current Deep ko point kar raha hai ya purani jagah ko
+    (`matches_current`), shortcut path/target, note.
+- **Dashboard Phone & sync me naya “⚡ Always-on background agent” card (`#alwaysOnBox`, `#aoMsg`):**
+  `auto-start ON / purani / OFF` pill, note (“Windows login par Deep khud start hota hai; OpenCode/terminal band
+  ho to bhi phone agent chalta rahega (jab tak PC on hai)”), Startup shortcut path → target, buttons **Auto-start
+  set/repair karo** aur **Background me start karo**. Naya endpoint **`POST /api/portal/always-on`**
+  (`action: status | install | launch`), snapshot me `always_on`, audit event `always_on`; portal **portal-v15**
+  (SW `deep-portal-v15`). Phone app/APK **0.27.0 (code 8) unchanged** — sirf PC side badla.
+- **Tests:** new `tests/test_deep_always_on_028.py` (4 tests: Startup shortcut install/read/stale detection in a
+  temp folder, WMI launch command + failure paths with mocked subprocess, version bump, live portal-v15 snapshot +
+  `/api/portal/always-on` status/install/launch + card markers + audit). Offline suite: **726 passed**. Live E2E
+  adds 1 check (**78 total**): Always-on card + one-click install repairs the real Startup shortcut to current Deep.
+- **Honest limits:** PC **on + user logged in** hona chahiye (Startup login par chalta hai; PC off/sleep ya logout
+  par phone ka PC brain unavailable — phone page “offline” dikhata hai aur PC wapas aane par khud reconnect ho jata
+  hai). Windows lock screen par PC brain/tunnel chalu rehte hain, par phone-se-laptop desktop control ke liye PC
+  unlocked hona chahiye. Cloudflare Quick Tunnel external service par depend karta hai (kabhi-kabhi DNS/start
+  flaky ho sakta hai — dashboard se Start/repair kar sakte ho; LAN hamesha kaam karta hai).
+
+## New in 0.27.0 (Android Agent — Smart Flows + Reels Autopilot + Agent UX): 2–4 step compound commands, deep links (YouTube/Play Store/Maps/Google/websites), Reels me “like karo / save karo / skip ads / slow-fast”, quick chips + recent tasks
+
+- **Compound flows (rule brain, zero LLM):** “Settings kholo aur Network & internet tap karo”, “Wi-Fi tap karo
+  aur type hello”, “Settings kholo phir Wi-Fi tap karo phir type hello”, “open settings, then tap Wi-Fi” —
+  2–4 simple parts joined by `aur` / `phir` / `uske baad` / `then` / `and` / comma. Parts: open app, tap visible
+  label (`tap_text`), type, key (back/home/recents/notifications), open URL/search, wait, screen read. Missing
+  label → clean stop (“Screen par 'X' nahi mila”), blocked app part → refused, first open marks itself so the next
+  observation continues the flow (runner waits 2.4 s after open).
+- **Deep links / `open_url` action (new, phone + PC):** no UI navigation needed — “YouTube par lofi songs search
+  karo”, “youtube pe cricket highlights dikhao”, “search youtube for python tutorial”, “arijit singh youtube par
+  play karo” → `https://www.youtube.com/results?search_query=…`; “Play Store par whatsapp search karo” →
+  `market://search?q=…`; “Maps me India Gate dikhao” / “connaught place ka rasta batao” → `geo:0,0?q=…`;
+  “Google par weather search karo” / “search karo python list” → Google search URL; “example.com kholo”,
+  “website kholo example.com”, “open https://github.com/deep” → website URL. Native `AgentRunner.openUrl()`
+  launches `ACTION_VIEW` and **only** allows `http://`, `https://`, `market://`, `geo:` (file/javascript/content
+  rejected; normalizer drops unsafe schemes too).
+- **Reels Autopilot policies (natural-language in the reels goal):** e.g. “reels chalao 10 baar like karo save karo
+  skip ads slow” / “reels chalao 2 minute like mat karo skip sponsored jaldi”:
+  - `like karo` → taps the visible **Like** control via accessibility label after evaluating each reel
+    (`Liked/Unlike/likes` excluded); `like mat karo` → never likes. `save karo` → taps **Save/Bookmark**
+    (after Like on the same reel if both asked).
+  - `skip ads` / `skip sponsored` → if the reel shows Sponsored/Promoted/Paid partnership/Ad, no like/save and the
+    swipe happens with **no dwell**; else normal reels get a watch dwell.
+  - `slow`/`aram se`/`dhyan se` → 4.5 s dwell; `fast`/`jaldi`/`tez` → 1.2 s; default **2.5 s** — sent as
+    `pause_ms` and honoured by the phone runner (`AgentRunner` sleeps after the action, max 8 s, stop-aware).
+  - Summary: “Ho gaya — N baar scroll kar diya. (X like, Y save)”. MAX_STEPS raised 24 → **40** so like/save
+    cycles fit.
+- **Agent UX (phone Agent tab, SW `deep-phone-v5`):** quick **chips** (`#agentChips`: Settings kholo, Reels ×10,
+  Reels + like, Screen padho, YouTube search, Website kholo) — one tap runs; **Recent tasks** (`#agentHistory`,
+  last 8, persisted natively in SharedPreferences `agent_history`) with state pill + goal + ▶ Run to replay.
+  Native `AgentRunner` adds `history` to status JSON, records done/error/stopped/cancelled tasks; floating bubble
+  remembers its dragged position (`agent_bubble_x/y` in prefs, clamped to screen).
+- **Phone page + dashboard:** guardrail card documents reels policies + flows/deep links; `/api/ping` APK
+  metadata 0.27.0 / code 8 (`/api/agent/step` unchanged). Dashboard portal stays `portal-v14`, **48 features**
+  (`android_agent` unchanged), status registry unchanged.
+- **Tests:** new `tests/test_deep_android_agent_027.py` (5 tests: compound flows, deep links/open_url schemes,
+  reels autopilot like/save/skip-ads/dwell matrix, phone page chips/history/SW v5, live snapshot + APK 0.27 dex/source
+  markers). Offline suite: **722 passed**. Live E2E adds 1 check (**77 total**: 2-step compound → tap, YouTube deep
+  link, reels Like autopilot) and the Agent-tab check now also verifies chips + history container.
+- **Honest limits:** compound parts are simple deterministic steps (open/tap/type/key/url/wait) — open-ended multi-app
+  work still goes to the LLM planner; reels like/save depend on the app's accessibility labels (“Like”, “Save” —
+  Instagram/YouTube layouts can change); natural-language content filtering (“sirf tech reels dikhao”) needs the
+  vision-LLM loop and is not part of the offline reels policies yet; macros/CV games and Direct cloud-key mode
+  remain next phases.
+
+## New in 0.26.0 (Android Agent Core): Deep ab aapke phone ko chalata hai — on-device AccessibilityService + Deep brain, bubble & notification, guardrails with "2 baar bolo = send it"
+
+- **Phone Agent tab + native runner (`android/`, APK 0.26.0 / versionCode 7).** Naya **Agent** bottom tab
+  (Control / Screen / Files / **Agent** / More): setup checklist (Accessibility, bubble overlay, notifications,
+  Start/Stop bubble), task box + 🎤 voice, Run/Stop, confirm box, live log, Hinglish guardrail note.
+  Native side: `DeepAgentService` (AccessibilityService — compressed UI tree, screenshot on Android 11+,
+  tap / long-press / swipe / pinch, text input, Back/Home/Recents/notifications, click-by-text, open apps),
+  `AgentRunner` (observe → plan → act loop), `AgentOverlay` (draggable floating bubble with status pill),
+  `AgentVoiceActivity` (system speech recognizer), `AgentActionReceiver` (notification buttons), `AgentApi`.
+  Same signing key → 0.25.0 ke upar in-place update. Android 13+ sideloaded APK: Accessibility toggle ke liye
+  App info → ⋮ → Allow restricted settings (guide Agent tab me hai).
+- **Floating bubble + notification + TTS (`AgentOverlay`, `AgentRunner`).** Bubble tap: idle → bolo (Hinglish
+  voice), task chal raha → **Stop**, confirm pending → **Confirm (haan)**; long-press → Deep app Agent tab.
+  Notification: running task + **Stop**, confirm par **Haan, karo / Cancel**, idle par **Bolo**; TTS replies
+  (Hinglish / Hindi). No wake word (aapka choice).
+- **Bubble → PC brain (`POST /api/agent/step` on phone server/tunnel, token-protected; new `vani/android_agent.py`).**
+  Phone bhejta hai observation `{session, goal, step, tree, screen, screenshot_b64 (memory only)}` → Deep decides
+  `{say, actions, needs_confirm, confirm_text, done}`. Planners: **rule planner (zero LLM, instant)** — “Instagram
+  kholo”, “back/home”, “scroll down 3 times”, “reels chalao 5 baar / 1 minute”, “Wi-Fi tap karo”, “type hello”,
+  “screen padho”, “wait 2 sec” (Hinglish + English); **LLM planner (vision)** — UI tree + screenshot, vision-capable
+  model tried first (NVIDIA Nemotron VL / OpenRouter free VL / Gemini etc. from the configured provider chain),
+  automatic text-only retry, provider fallback, token usage counted. Action schema: tap, long_press, tap_text,
+  swipe/drag, scroll, pinch, type, set_text, key (back/home/recents/notifications/enter), open_app, wait.
+- **Guardrails + confirmations (server + phone dono par).** Banking/UPI/wallet + password-manager + authenticator
+  packages **hard-blocked** (Paytm, PhonePe, GPay, BHIM, SBI YONO, HDFC, ICICI, Axis, Kotak, 1Password, Bitwarden,
+  LastPass, Keeper, Dashlane, Authenticator, Authy…): blocked foreground app → stop; blocked `open_app` → refuse.
+  Password fields are never typed into (`isPassword()` check in the service + planner prompt). Tap on
+  Send/Post/Comment/Delete/Call/Pay/Buy/Order/Submit/Install/Follow etc. → **needs_confirm**: phone speaks + bubble
+  amber + notification actions; confirm by saying **“haan”/“confirm”**, tapping bubble/notification **or repeating
+  the same command twice** (“2 baar bolo = send it”); “nahi/ruko/stop” cancels. Locked phone → stops cleanly.
+- **Status + dashboard (`vani/live.py` portal-v14, 48 features).** `POST /api/agent/status` (phone heartbeat:
+  state/goal/steps/planner/device/log only — screenshots & typed text never stored) + `GET /api/agent/status`;
+  `/api/state` includes `agent`; `/api/ping` adds `agent: true`; dashboard Phone tab has an **Android agent
+  (phone control)** card (connected, state, goal, steps, planner, device, recent steps) refreshed from the
+  snapshot `remote.phone.agent`. New feature flag **`android_agent`** (`VANI_ANDROID_AGENT`, default on) →
+  **48 features**. Phone page service worker `deep-phone-v4`; phone server log `[agent] phone state=…`.
+- **Tests:** new `tests/test_deep_android_agent_026.py` (9 tests: rule planner flows, scroll/reels programs,
+  blocked apps, action normalisation + risk/confirm guards, fake-LLM vision/retry/fallback, provider-chain
+  vision ordering + image stripping, phone `/api/agent/*` endpoints/status/page markers, live snapshot + portal
+  card + 48-feature flag, APK 0.26.0 dex/artifacts + Java/Manifest source markers). Offline suite: **717 passed**.
+  Live E2E adds 3 checks (**76 total**): phone Agent tab (5 tabs + setup/task/confirm controls), live rule-brain
+  step (`Instagram kholo`, 2-step scroll, risky Send → confirm, PhonePe → guard), dashboard Android-agent card.
+- **Scope of 0.26.0 (honest):** yeh **Agent Core** hai — phone control loop, rule + vision-LLM planner, bubble,
+  voice, guardrails, dashboard. Next phases: Set-of-Mark vision grounding + Reels autopilot policies (natural
+  language rules), MediaProjection fast CV layer + Macro Studio (record/replay) for arcade games, scheduled
+  routines, Direct cloud-key mode (PC off). Live desktop/test environment me real phone gestures inject nahi kiye
+  gaye — APK build/sign/dex + Java logic + live rule brain/status E2E verified; on-device a11y/bubble/voice
+  verification aapke phone par karni hogi.
+
+## New in 0.25.0 (Full-screen Remote Display): phone full screen par laptop ki display + poora control
+
+- **Full screen button (`#fsBtn`)** in Phone → **Screen** tab: ek tap me laptop display phone ki **poori screen** par
+  (edge-to-edge, black background) khul jaati hai. CSS fixed `100vw × 100dvh` fallback + browser Fullscreen API
+  (HTTPS/PWA) + Android immersive full-screen (`DeepApp.setFullscreen(true)` hides status/navigation bars) + screen
+  Wake Lock (phone sleep nahi hoga) + landscape orientation lock try; portrait me hint “Behtar view ke liye phone
+  landscape me ghumao”. Screen stream agar band ho to full screen enter karte hi auto-start ho jata hai.
+- **Poora control full-screen me:** full-frame laptop screen par hi saare touch gestures kaam karte hain — tap = left
+  click, double-tap, drag, long-press = right click, **Trackpad precision mode** (`move_rel`), aur ek floating
+  translucent toolbar: **Exit**, **Keyboard**, **Right**, **Scroll ▲/▼**, **Enter**, **Backspace**, **Direct/Trackpad**
+  cycle, **Fast/Balanced/Sharp** quality cycle. **Keyboard** button floating input bar kholta hai (system keyboard) —
+  Send / Send+Enter se text laptop par paste hota hai (never logged). Image element aspect-correct size hota hai
+  (`max-width:100vw; max-height:100dvh`, centered), isliye portrait ya landscape dono me touch coordinates PC display
+  par exactly map hote hain. Exit (ya Android Back) se normal app UI wapas.
+- **Android APK 0.25.0 (versionCode 6):** `MainActivity` me `Bridge.setFullscreen(boolean)` → `applyImmersive`
+  (SYSTEM_UI_FLAG_IMMERSIVE_STICKY + layout flags; API 30+ `setDecorFitsSystemWindows(false/true)`), window focus par
+  re-apply, `onBackPressed` pehle full-screen exit karta hai (`window.__exitFullscreen`). Same signing key — 0.24.0 ke
+  upar in-place update, pairing/data safe. `assets/DeepPhone.json` 0.25.0 (code 6); `/api/ping` 0.25.0/6 report karta
+  hai, purane app par update banner.
+- **Tests:** new `tests/test_deep_phone_025.py` (2 tests: full-screen page markers + `/api/ping` APK metadata;
+  APK 0.25.0 json/dex `setFullscreen`/`applyImmersive`/`__exitFullscreen` + MainActivity immersive source). Live E2E
+  adds 2 checks (73 total): full-screen fills display + hides app chrome + floating toolbar; toolbar keyboard focus,
+  mode/quality cycle, Exit restores normal UI. Offline suite: **708 passed**.
+
+## New in 0.24.0 (Phone app 2.0 + control even when Deep is closed): AnyDesk-style controls, new tabbed UI, file transfer, clipboard sync, Lock PC, trackpad mode, in-app APK update, remote-only mode
+
+- **Remote-only mode — laptop control jab Deep “band” ho (`vani/app.py`, `vani/supervisor.py`).** Normal **Quit Deep**
+  (tray / `Ctrl+Alt+9`) no longer kills everything: the orb, status pill and hotkeys hide, voice/mic is muted (Deep UI
+  “band”), but the **phone server, HTTPS tunnel, remote desktop, files/clipboard and the Worker stay alive** — phone
+  se screen/control, files, clipboard aur commands (agentic tasks bhi) chalte rehte hain. Tray icon tooltip
+  “Deep — Remote-only mode (phone active)” with right-click **Show Deep (resume orb, voice & hotkeys)** and
+  **Quit Deep completely — remote OFF**. Dashboard → Phone & sync also has **Hide Deep UI (remote-only mode)** /
+  **Show Deep UI** (`POST /api/portal/remote-only`, snapshot `remote_only`). Only *Quit completely* stops
+  phone/tunnel/live and writes `quit_all.flag` so the supervisor exits. If Phone Companion is off (or no API key),
+  Quit behaves as a full quit. The HTTP → Qt handoff is queued onto the main thread (thread-safe).
+- **Phone UI 2.0 (`vani/phone.py`).** Pura naya mobile app look: dark gradient glass cards, sticky top bar with icon +
+  live status pill, **bottom navigation — Control / Screen / Files / More**, safe-area padding, ripple feedback on
+  screen touches, toast messages, latency chip. Service worker `deep-phone-v3`, manifest me do shortcuts
+  (“New command”, “Remote screen”). Control = command box + 🎤 Bol voice + chips + approvals + live + tasks.
+  Screen = Remote desktop + quality (**Fast / Balanced / Sharp**) + mode (**Direct touch / Trackpad**) + buttons
+  (Right click, Scroll, **Lock PC**, Enter, Backspace, Tab, Esc, **Alt+Tab**, **Win**, Ctrl+C/V/A/Z/S) + text typing
+  + clipboard + ms latency. Files = phone ↔ laptop transfer. More = notifications, pause/report, app & update box,
+  dashboard/pairing.
+- **AnyDesk-style controls (`vani/remote_desktop.py`, `vani/phone.py`).** **Trackpad precision mode** (`move_rel`
+  normalized deltas move the real cursor; tap = click at cursor, double-tap, long-press = right click); click/down
+  without coordinates use the current cursor; `win`/modifier keys and more combos; **clipboard sync** both ways
+  (`GET/POST /api/clipboard`, win32clipboard with retries); **Lock PC** (`POST /api/remote/lock` →
+  `LockWorkStation`); screen quality presets + latency display. **File transfer:** `GET /api/files`,
+  `POST /api/files/upload` (base64 JSON, 8 MB max, saved into `Downloads\DeepPhone` with safe-name sanitisation
+  and unique suffix), `GET /api/files/download?name=…&token=…`, `POST /api/files/delete` — path traversal rejected,
+  12 MB body cap only for uploads.
+- **In-app APK update (`android/`, `assets/DeepPhone.apk`, `assets/DeepPhone.json`).** `/api/ping` now reports
+  `apk_version`, `apk_code`, `apk_sha256`, `apk_size`; Android app exposes `DeepApp.appVersion()` and a
+  `DownloadListener` (opens downloads in the system browser/download manager). Phone → More → App compares the
+  installed app version with the server APK version and shows **Update available → Download update**; installing
+  over the existing app (same package + signing key) keeps pairing/prefs. Rebuilt APK **0.24.0 (versionCode 5)**,
+  `android/build_apk.py` also writes `assets/DeepPhone.json`. Dashboard button shows
+  “Download Android APK (v0.24.0)”.
+- **Portal-v13 (`deep-portal-v13`).** Phone tab adds remote-only pill + buttons + messages (`#roPill #roEnter
+  #roExit #roMsg`), phone snapshot `apk_version` / `apk_sha256`, APK version label; `POST /api/portal/remote-only`;
+  snapshot top-level `remote_only`; phone page/file/clipboard endpoints integrated.
+- **Tests:** new `tests/test_deep_phone_024.py` (4 tests: trackpad/relative input + extra keys; clipboard/files/lock/
+  ping metadata/UI markers; portal remote-only endpoint + snapshot + APK meta; supervisor quit-all flag + Worker
+  `remote_only` state + APK metadata/dex). Live E2E adds 5 checks (71 total): Files tab upload → laptop
+  `Downloads\DeepPhone` → delete, bottom-nav + new remote controls, live **remote-only enter/exit round-trip**
+  (phone API/commands alive while UI hidden, then Show Deep restores). Offline suite: **706 passed**.
+
+## New in 0.23.0 (Remote Everywhere — phone from anywhere, Remote Desktop like AnyDesk, phone voice, dashboard-open fix)
+
+- **From anywhere — Cloudflare Quick Tunnel (`vani/tunnel.py`, `VANI_REMOTE_ACCESS=true`, `VANI_TUNNEL=auto|off`).**
+  Auto-downloads `cloudflared.exe` once (~56 MB) to `%LOCALAPPDATA%\Vani\bin`, starts
+  `cloudflared tunnel --url http://127.0.0.1:47830 --no-autoupdate` in a background thread (never blocks boot),
+  watches its output for `https://<random>.trycloudflare.com` and exposes only the token-protected phone app (not
+  the live dashboard). The public HTTPS pairing link/QR automatically becomes the primary link (`public_url`), so
+  the phone works on mobile data / any other Wi-Fi; HTTPS also makes the PWA installable and unlocks the phone
+  microphone API. Dashboard → **Phone & sync** → **From anywhere — Remote access** box: status pill, public URL,
+  **Start remote access (HTTPS)**, **Stop remote access**, **Refresh status**;
+  `POST /api/portal/remote-access {action: start|stop|status}` saves `VANI_TUNNEL=auto/off`;
+  `/api/portal/qr.png?target=phone` now encodes the public URL when the tunnel is running
+  (`phone_lan` / `phone_public` explicit). Stop kills cloudflared & persists off; tunnel stops with Deep.
+- **Remote desktop — AnyDesk-style (`vani/remote_desktop.py`, `VANI_REMOTE_DESKTOP=true`).** The phone page gets a
+  **Remote desktop — laptop screen** card: **Screen dekho** streams live JPEG frames (`GET /api/screen/frame.jpg`,
+  token-protected, max width/quality args, 650 ms polling, frames in memory and never written to disk, private
+  windows hidden via the existing incognito/password-manager guard → placeholder frame + `private_frames`).
+  Touch controls: **tap = left click, double-tap = double click, drag = drag (down/move/up), long-press = right
+  click**; buttons Right click, Scroll ↑/↓, Enter, Backspace, Tab, Esc, Ctrl+C, Ctrl+V; text box **Type** /
+  **Type + Enter** (clipboard paste, Unicode/Hindi safe, never logged). Coordinates are normalized 0..1 and mapped
+  onto the real primary-monitor resolution; `POST /api/remote/input` is token- and feature-gated (403 when off).
+  `remote_desktop.status()` (screen, frames, events, clicks/keys/texts, last error) appears in portal snapshots
+  and phone `/api/state`.
+- **Phone voice commands.** The command card has a 🎤 **Bol** button: in the Android app it calls the system speech
+  recognizer (`DeepApp.startVoice()` → `RecognizerIntent` en-IN → `window.__voiceResult`), on the HTTPS remote
+  link it uses Web Speech (`SpeechRecognition`, en-IN) — the transcript is sent as a Deep command; on plain HTTP
+  LAN the keyboard mic can be used for voice typing. `assets/DeepPhone.apk` rebuilt with the voice bridge
+  (versionName `0.23.0`, versionCode 4, 414,933 bytes, same signing key).
+- **Phone server & page:** `/api/state` adds `remote` and `tunnel`; new `/api/screen/frame.jpg` and
+  `POST /api/remote/input`; Remote desktop card + voice button in the phone page; **47 features** (+
+  `remote_access`, `remote_desktop` in Phone Companion & Sync). **Portal-v12** (`deep-portal-v12`): Phone tab gains
+  the Remote access box, Public HTTPS + LAN pairing links, remote-desktop status line, updated link steps, and the
+  Phone tab auto-refreshes while a tunnel is starting.
+- **Also fixed (dashboard hotkey / tray bug): _Open live dashboard_ showed `http://127.0.0.1:47840/  name 'os' is
+  not defined` and never opened the browser.** `vani/app.py` used `os.startfile` without importing `os` at module
+  level. Added `import os`, a testable `open_in_browser(url)` helper (Windows `os.startfile` + `webbrowser.open`
+  fallback, logs `[dashboard] opened <url> in the browser`) and `_open_live` now calls it; regression tests in
+  `tests/test_deep_dashboard_open.py`.
+- **Tests:** new `tests/test_deep_remote_023.py` (5 tests: feature flags, remote-desktop frames/privacy/input map,
+  phone remote endpoints + page markers, tunnel start/URL/stop/download/timeout with fake cloudflared, portal
+  remote-access endpoint/snapshot/QR) and `tests/test_deep_dashboard_open.py` (2 tests). Live E2E adds 3 checks
+  (66 total): Remote access box + Remote desktop status in Phone tab, phone Remote desktop controls, and a real
+  laptop screen frame fetched from the phone page over the LAN. Feature count 47 + portal-v12 updates across
+  existing tests. Offline suite: **702 passed**.
+
+## New in 0.22.3 (Phone app + fixed phone link): LAN-bound phone server, installable PWA shell, native Android APK, QR pairing diagnostics, token reset, portal Phone panel
+
+- **Phone link fixed (`vani/phone.py`).** The phone server now binds **`0.0.0.0` by default** (`VANI_PHONE_HOST`
+  overrides; set `127.0.0.1` for PC-only) — before, it bound `127.0.0.1` while the QR/link pointed at the PC's LAN
+  IP, so the phone could never connect. `lan_ips()` ranks Wi-Fi/Ethernet IPs ahead of WSL/VPN adapters, `url()`
+  uses the real LAN IP, and `link_status()` reports running / host / port / `lan_bound` / `lan_ip` / `lan_ips` /
+  `lan_url` / `reachable` (local HTTP probe through the LAN IP) / `checked` / `apk_available` / a plain-language
+  `hint` (localhost-only, firewall/probe failure, or all good). The dashboard shows a warning banner when
+  something is wrong and startup logs `[phone] app server on 0.0.0.0:47830 · open on phone: http://<LAN-IP>:47830/`.
+- **Phone app 2.0 (PWA shell).** Manifest: `id`, scope, standalone/minimal-ui, portrait, PNG icons
+  `/pwa-192.png` + `/pwa-512.png` (+ maskable entry), app shortcut `/shortcut?action=command`, Android
+  **share target** (`/share?title&text&url`) — those PNG icons are now actually served (previously only SVG).
+  Service worker `deep-phone-v2` precaches the shell, serves cache-first static assets, network-first navigation
+  with offline fallback and JSON 503 for `/api/*`. Redesigned mobile page: header with icon/status, **Pair with
+  Deep** panel (paste pairing link or token; no more `prompt()` loops), token auto-saved to `localStorage` and
+  stripped from the address bar, pairing link from another host navigates there, quick command chips, command
+  box, approvals, live coding, tasks, notifications (plus browser `Notification` while open), pause/resume,
+  session report, install banner (`beforeinstallprompt` → Install; otherwise APK download/Add to Home screen
+  hint), **Change pairing link** (uses the native bridge inside the APK), offline bar and 3 s polling.
+- **Native Android app (`android/`, `assets/DeepPhone.apk`).** A small WebView wrapper (`com.deep.phone`, label
+  **Deep**, minSdk 24, targetSdk 34, same icon): first-run *Pair Deep Phone* screen with **Scan QR from PC**
+  (camera + ZXing core, runtime permission, manual fallback), **Paste** from clipboard or type the pairing link;
+  validates `http(s)://host[:port]/?token=…`, stores base URL + token in private prefs and loads
+  `…/?token=…&app=android`. Handles Android **share text** → prefilled command (saved until paired if needed),
+  custom offline page with Retry/Change link, `DeepApp` JS bridge (`isNative`, `reload`, `repair`), back-button
+  history, `usesCleartextTraffic` for LAN HTTP. Served by the phone server at `/app.apk`, by the dashboard at
+  `GET /api/portal/phone-apk`, and bundled by the installer. Built **without Gradle** by `android/build_apk.py`
+  (aapt2 → javac → d8 with ZXing → zipalign → apksigner; see `android/README.md`).
+- **Dashboard Phone tab (`vani/live.py`, portal-v11).** Snapshot `remote.phone` (diagnostics, never the token)
+  plus the existing pairing link/QR. Phone & sync now has: status line (bind host:port, LAN IP, probe result),
+  warning box, **Open Phone App**, **Copy pairing link**, **Download Android APK**, **Reset pairing token**,
+  **Check connection**, large QR, step-by-step Hinglish linking guide, live-dashboard LAN note. New
+  `POST /api/portal/phone-action` (`{action: "check"|"rotate"}`); `rotate_token()` invalidates old phones
+  (refuses when `VANI_PHONE_TOKEN` fixes the token); `GET /api/portal/phone-apk`. `Worker._phone_state` adds
+  `version` and only exposes `dashboard_url` when `VANI_LIVE_LAN=true` (no more useless `127.0.0.1` link on the
+  phone).
+- **Tests:** new `tests/test_deep_phone_app.py` (5 tests): default 0.0.0.0 bind + LAN probe + localhost override,
+  manifest/icons/share-target/routes/SW/APK content + token auth, token rotation/fixed-env guard, portal-v11
+  snapshot/HTML/QR/APK/actions/rotation/notifications-off state, Worker state + LAN dashboard link. Live E2E adds
+  7 checks (63 total): Phone tab diagnostics, connection check, APK endpoint, opening the phone app **over the LAN
+  IP**, auto-pair with token stripped, manifest/ping over LAN, sending a command from the phone page, manual
+  paste-link pairing. Offline suite: **695 passed**.
+
+## New in 0.22.2 (AI mode — 2 explicit options: Free chain vs Only DeepSeek V4.1)
+
+The AI mode shortcut now has **exactly two presets** (replaces the 0.22.1 checkbox + model picker):
+
+- **Option 1 — Free chain: SenseNova → NVIDIA Nemotron → DeepSeek V4.1 → remaining keys.**
+  Writes `VANI_PROVIDER=sensenova`, `VANI_FALLBACK=true`, `VANI_FALLBACK_ORDER=nvidia,opencode`,
+  `OPENCODE_MODEL=deepseek-v4.1-flash`: main SenseNova, then NVIDIA Nemotron, then OpenCode DeepSeek V4.1, then
+  the remaining configured keys in order (Groq → OpenRouter → Gemini). This is the old fallback chain.
+- **Option 2 — Only DeepSeek V4.1 (OpenCode).** Writes `VANI_PROVIDER=opencode`, `VANI_FALLBACK=false`,
+  `OPENCODE_MODEL=deepseek-v4.1-flash`: every task, fast router/guard call and fallback goes only to
+  `deepseek-v4.1-flash` on OpenCode (paid quality mode; no SenseNova/NVIDIA/Groq calls). If a leftover V4 Pro
+  selection is present, Option 2 switches it back to V4.1.
+- **Dashboard (portal-v10, `deep-portal-v10`).** Settings → AI providers starts with the **AI mode** box: status
+  pill, two buttons — **Option 1 · Free chain: SenseNova → NVIDIA Nemotron → DeepSeek V4.1 → remaining keys** and
+  **Option 2 · Only DeepSeek V4.1 (OpenCode)** — and a live chain preview. The active option is highlighted; clicking
+  the other applies it **live without restart** through `Worker.reload_ai_config()`
+  (`[config] AI updated live: …`). `POST /api/portal/ai-mode` accepts `{option: "chain"|"deepseek"}` (aliases `1`,
+  `2`, `free`, `paid`, …; legacy `{quality: true|false}` still maps to Option 2 / Option 1). Any other manual
+  provider/fallback combination shows as **Custom chain** and selecting an option resets it exactly.
+- **Desktop Settings window.** New **AI mode shortcut** dropdown with the two options (plus a
+  “Custom chain (manual settings below)” entry only when the current form is a custom chain). Selecting an option
+  fills Main AI, Auto fallback, Fallback order and the OpenCode model row (DeepSeek V4.1); editing any of those
+  manually flips the dropdown to Custom. Save writes the usual `.env` values and the normal Settings restart applies.
+- **No backup file needed.** Both presets are deterministic, so `quality_mode.json` is no longer written; snapshot
+  `settings.ai_mode` exposes `preset`, `option`, `quality`, `label`, `provider`, `provider_name`, `model`,
+  `opencode_model`, `fallback`, `fallback_order`, `chain`, `chain_models`, `options[]` and `models`.
+- **Tests:** `tests/test_deep_ai_mode.py` rewritten (4 tests): both presets, deterministic env writes, aliases /
+  legacy wrapper, custom detection, portal endpoint + hot reload + UI markers + validation + missing Worker,
+  desktop dropdown two-options/custom flow, Worker reload both ways. UI smoke 42/42; live E2E 56 checks (Option 1 →
+  Option 2 → Option 1 live round trip). Offline suite: **690 passed**.
+
+## New in 0.22.1 (AI mode shortcut — paid DeepSeek OpenCode only ⇄ free fallback chain)
+
+One-switch **AI mode** in Settings (desktop Settings window + dashboard Settings tab) to jump from the free
+fallback chain to the paid OpenCode DeepSeek model when you need quality work, and jump back exactly as it was.
+
+- **What the shortcut does (`vani/aimode.py`).** Turning **Paid quality mode ON** saves the active chain
+  (`provider`, `fallback` flag, `fallback_order`, OpenCode model) to `%LOCALAPPDATA%\Vani\quality_mode.json`
+  (metadata only, never API keys) and writes `VANI_PROVIDER=opencode` + `VANI_FALLBACK=false` to `.env`: every
+  task, fast router/guard call and fallback now goes only to the paid OpenCode DeepSeek model
+  (`deepseek-v4.1-flash` or `deepseek-v4-pro`). Turning it **OFF** restores the saved chain exactly — for example
+  `sensenova` main with `VANI_FALLBACK=true` and `VANI_FALLBACK_ORDER=nvidia,opencode` (SenseNova → NVIDIA →
+  OpenCode → Groq → OpenRouter → Gemini) — including the previous OpenCode model, and removes the backup.
+  If the backup file is missing, OFF still returns to the first available free provider with fallback on.
+- **Dashboard (portal-v9, `deep-portal-v9`) — live, no restart.** Settings → AI providers starts with an
+  **AI mode** box: status pill (`Free fallback chain` / `Paid — only DeepSeek (OpenCode)`), model select
+  (DeepSeek V4.1 Flash 1214 / V4 Pro), one button (**Use only DeepSeek (OpenCode)** ⇄ **Back to free fallback
+  chain**) and a status line (current chain or paid-mode backup). New endpoint `POST /api/portal/ai-mode`
+  (`{quality: bool, model?: "deepseek-v4.1-flash"|"deepseek-v4-pro"}`) validates input, saves the change, and
+  hot-applies it to the running Deep through `Worker.reload_ai_config()` — the next task, router and fast calls
+  use the new chain immediately (`[config] AI updated live: model (provider) | fallbacks…` / `| no fallback
+  chain`), no restart. Without a connected Deep app it saves and asks for Restart Deep. Changing the model select
+  while paid mode is active switches `OPENCODE_MODEL` live (and the pre-switch model is restored on OFF).
+- **Desktop Settings window (`vani/settings.py`).** New **AI mode** checkbox *“Paid quality mode — use ONLY
+  DeepSeek via OpenCode (skip the free fallback chain)”* with an info line. Checking it sets the Main AI combo to
+  OpenCode, unchecks and locks Auto fallback / fallback order; unchecking puts the previous chain (from the
+  dialog or the saved backup) back into the form. Save writes `VANI_PROVIDER`, `VANI_FALLBACK`,
+  `VANI_FALLBACK_ORDER`, `OPENCODE_MODEL` and `quality_mode.json` the same way; the normal Settings restart
+  applies it. Picking V4 Pro in the OpenCode model row updates the info line immediately.
+- **Consistent manual edits.** Editing Main AI / Auto fallback / fallback order by hand in Settings → Save also
+  enters or leaves paid mode coherently (a backup of the old chain is taken when the saved result is
+  OpenCode-only; it is cleared when leaving paid mode). Snapshot `settings.ai_mode` exposes `quality`, `mode`,
+  `label`, `provider`, `provider_name`, `model`, `opencode_model`, `fallback`, `fallback_order`, `chain`,
+  `has_backup`, `backup`, `restore` and `models`; the dashboard audit log records `ai_mode` events without any
+  secret values.
+- **Tests:** new `tests/test_deep_ai_mode.py` (4 tests): aimode state/switch/backup/restore/missing-backup/
+  no-secret checks; portal endpoint + hot-reload callback + Settings UI markers + validation errors + manual
+  edit sync; desktop Settings dialog toggle/save/reopen/restore; `Worker.reload_ai_config` field copy, cache drop
+  and error handling. Updated portal version (`portal-v9`), UI smoke adds the Settings AI mode check (42), live
+  E2E adds the free → paid → free live hot-swap round trip (56 checks). Offline suite: **690 passed**.
+
+## New in 0.22.0 (Autonomy & Creation — Deep Dots missions, Deep Research, Image Studio, spreadsheet analysis, portal-v8)
+
+Third release of the `docs/PLAN_10_OF_10.md` roadmap (0.22.0) — the first slice of “Autonomy & Everywhere”: proactive
+missions and the Creation Studio. Everything runs locally by default; network use stays optional/opt-in.
+
+- **Missions — Deep Dots (`vani/missions.py`).** A mission is a named goal with 1–8 command steps, a status
+  (`active` / `paused` / `done`) and optional recurrence, persisted in `%LOCALAPPDATA%\Vani\missions.json` so it
+  survives restarts. Six built-in templates: **Morning digest** (daily 08:00), **Job digest** (Mon/Wed/Fri 09:00),
+  **Downloads cleanup** (Sun 18:00), **Wellness check** (daily 15:00), **Learning plan** (weekdays 07:30) and
+  **Evening wrap-up** (daily 20:00). Recurring missions run **one step per due slot** (cycle through their steps) and
+  compute the next local run time; one-off missions queue all remaining steps on “run now” and finish as `done`.
+  `create_from_text` parses natural schedules: “every morning at 8”, “daily at 8:30 pm”, “weekdays at 09:15”,
+  “every monday at 9”, “weekends”, “roz subah”, “har din shaam” … with sensible default times (morning 08:00,
+  evening 19:00, night 21:00, otherwise 09:00). `add`, `add_from_template`, `list_missions`, `pause`, `resume`,
+  `remove`, `run_now`, `poll`, `counts`, `summary`, `text`, `MissionsThread` (10 s poll) and `reset_for_tests`.
+- **Background runner (`vani/app.py`).** When the `missions` feature is on, the live app starts `MissionsThread` and
+  registers `Worker._mission_start`: each due step is logged (`[mission] …`), noted in the activity feed and put into
+  Deep's normal task queue, so its answer arrives by voice/orb/dashboard like any other command. Due runs print
+  `[mission] #id name: command` and notify through the watcher notice/voice path.
+- **Voice & typed commands (`vani/quick.py`).** “show my missions” / “mere missions”, “start a mission: organize my
+  downloads every morning”, “start a mission called Job digest: my screen time daily at 8”, “mission shuru karo …”,
+  “run mission <name>”, “pause / resume / delete mission <name>” (Hinglish: “mission … chalao”, “mission … hatao”).
+- **Deep Research (`vani/research.py`).** “deep research on <topic>”, “research <topic> properly”, “<topic> par
+  deep research karo”. Gathers up to 4 local **Second Brain** hits plus up to 5 best-effort DuckDuckGo HTML snippets
+  (`VANI_RESEARCH_WEB=true` default, 4 s timeout, `false` = local only; injectable `web_search_fn` / `local_search_fn`),
+  de-duplicates by URL/title, numbers citations `[1]…[n]`, writes an extractive **Markdown report + PDF**
+  (`%LOCALAPPDATA%\Vani\research\<slug>-<stamp>.md/.pdf`) and ingests the report back into the Second Brain
+  (`kind=research`). Returns `ok`, `sources`, `markdown`, `path`, `pdf_path`, `count/local/web`, `text`.
+- **Image Studio (`vani/imagegen.py`).** “generate an image of …”, “make a poster of …”, “<topic> ka poster banao”,
+  “edit image <path> with <instruction>”. Uses an optional OpenAI-images-compatible provider when `VANI_IMAGE_API_URL`
+  + `VANI_IMAGE_API_KEY` are set (or an injected `provider_fn`), and otherwise — or on any provider failure — falls
+  back to a local **offline PIL poster**: seeded gradient, glow blobs, frame, brand, wrapped prompt title with
+  Devanagari-capable font. `edit()` adds a caption banner locally (or uses the provider). Saved under
+  `%LOCALAPPDATA%\Vani\studio\`; nothing is uploaded unless a provider URL is configured.
+- **Spreadsheet analysis (`vani/analysis.py`).** “analyze this sheet <path>” / “analyze data <path>” / “<path> analyze
+  karo” for `.csv`, `.tsv`, `.txt` and `.xlsx` (first sheet, via `openpyxl`; no pandas required). Computes missing
+  counts and numeric column stats (count, sum, mean, min, max), draws a **PIL bar chart PNG** of the first numeric
+  column and writes a Markdown report (table, missing values, 5-row preview, chart link) under
+  `%LOCALAPPDATA%\Vani\analysis\`. Nothing is uploaded.
+- **Features (`vani/features.py`).** Two new switches (now **45**): `missions` (`VANI_MISSIONS`, Advanced Packs) and
+  `creation_studio` (`VANI_CREATION_STUDIO`, Advanced Packs — gates Deep Research, Image Studio and analysis). Typed
+  commands show a clear “off” message in Hinglish when the relevant switch is disabled.
+- **Portal-v8 (`deep-portal-v8`).** Snapshot adds `missions` (`items`, `templates`, `counts`, `text`, `enabled`).
+  Today tab gains a **Missions — Deep Dots** panel: add box (name + text), template picker, counts, table with
+  Run / Pause / Resume / Delete buttons and a message line; A–Z index adds “Missions — check my missions”. New
+  endpoint `POST /api/portal/mission` (`action`: `list` / `add` / `add_template` / `run` / `pause` / `resume` /
+  `delete`) validates input, enforces the feature switch, records a `missions` dashboard event and returns the fresh
+  summary + message. Service-worker cache bumped.
+- **Tests:** new `tests/test_deep_autonomy_022.py` (8 tests): mission schedule parsing, store CRUD, templates,
+  run-now/poll/persistence/resume, thread runner, quick commands + feature gates; research local+web dedupe, citations,
+  Markdown/PDF + Second Brain ingest; image provider/injection/fallback + local poster + edit; CSV/XLSX analysis,
+  stats, report + chart; portal-v8 snapshot, mission endpoints, HTML + quick flow. Updated feature counts (43 → 45)
+  and portal-v8 expectations (`test_deep_allinone.py`, `live_portal_e2e.py` adds Missions UI checks). Offline suite:
+  **686 passed**.
+
+## New in 0.21.0 (Live Computer Use — Skydive-beater): adaptive live vision v2, Set-of-Mark screen targets + vision_click, agent cursor + mouse pause, safety review + action journal, Appshots (Ctrl+Alt+S), walkthrough v2, Hinglish local routes
+
+Second release of the `docs/PLAN_10_OF_10.md` roadmap (0.21.0). Everything local, in-memory and opt-in for real actions.
+
+- **Adaptive live vision v2 (`vani/screen_stream.py`).** The live screen stream (Skydive-style) now uses an 8×6
+  dirty-tile grid (`tile_signature`, `dirty_tile_ratio`) to detect real layout changes, streams at up to
+  `VANI_LIVE_VISION_FPS` (2 fps default; 1–8) for 2.5 s after a change, then relaxes to the base interval (1.5 s);
+  unchanged frames are still skipped + heartbeat kept. **Privacy guard:** while a private/incognito/password-manager
+  window is in front (built-ins: KeePass, Bitwarden, 1Password, LastPass, Dashlane, Proton Pass, NordPass, Incognito,
+  InPrivate, Private Browsing + `VANI_VISION_PRIVATE_APPS`) the frame is never captured or sent
+  (`frames_skipped_private`). `VANI_LIVE_VISION_V2=false` restores the old cadence; `stats()` reports counters.
+- **Set-of-Mark screen targets + guarded clicking (`vani/vision_control.py`).** Local OCR lines are numbered
+  (`targets_from_ocr`, up to 40, scaled screen pixels), formatted as a numbered list (`format_targets`) and resolved
+  by number (`"3"`), visible text (`"Save As"`) or coordinates (`x,y`) with `pick_target`. `read_targets()` grabs/reads
+  the screen, remembers the last list in memory (one-shot, never saved) and resumes a mouse pause; `click_point()`
+  does left/right/double clicks via SendInput with `agentcursor` publish + pause guard; `scroll()`; `wait_for_change()`
+  polls a cheap screen signature for visual verification.
+- **Agent cursor + mouse pause (`vani/agentcursor.py`).** While vision actions drive the pointer, a click-through
+  PySide6 gold ring + label shows the target; moving the real mouse after Deep's internal move window (and within 8 s
+  of an action) **pauses** the agent (`is_paused()`), `click_point`/`scroll` refuse with “Paused — you moved the
+  mouse”, the overlay hides, and the next `screen_targets` look resumes. `VANI_AGENT_CURSOR=false` disables the
+  overlay; tests cover the state machine + offscreen overlay creation.
+- **New live tools (`vani/conversation.py`, `vani/app.py`).** `screen_targets` (read-only numbered targets, optional
+  filter) and `vision_click` (target number/text, action click | double_click | right_click) are declared for the
+  Gemini Live conversation with prompt guidance. `Worker._tool_impl` guards both with `_guard_loose`, routes
+  high-risk labels through `safety_review.review(..., confirm=self._confirm)` (voice/orb/phone approval), and clicks
+  through `vision_control`. Any click in a risky list (Send, Submit, Pay, Delete, Buy, Apply, Order…) asks first.
+- **Safety review + action journal (`vani/safety_review.py`, `vani/agent.py`).** `classify(tool, args)` → low / medium /
+  high risk (high: send, submit, post, publish, pay/buy/order, delete/remove/erase/overwrite, transfer/withdraw,
+  `irreversible=true`, risky terminal commands like `rm -rf`, `git push --force`, `format`; medium: typing, keys,
+  terminal commands). `review(tool, args, confirm=…)` with `VANI_SAFETY_REVIEW=smart` (default: confirm high risk),
+  `strict` (also medium) or `off`; fails closed when no confirm callback exists. `Agent._execute_traced` runs Trust
+  Center hard blocks first, then safety review before `_execute`; denials return “Blocked by safety review…”. The
+  metadata-only journal (`%LOCALAPPDATA%\Vani\safety_journal.jsonl`, auto-trimmed) never stores typed text, commands
+  or secrets; portal snapshot `safety` (mode + recent rows) + Command Center **Safety review** row.
+- **Appshots — share this window (`vani/appshots.py`, `Ctrl+Alt+S`).** `capture()` grabs the foreground window
+  (title/exe + window crop, full-screen fallback), reads visible text with local Windows OCR and keeps the JPEG in
+  memory; private/incognito/password windows are refused before any capture. `Worker.take_appshot()` (tray item +
+  hotkey via `Bridge.appshot_requested`) sends the frame + context note to an open live conversation, or shows a
+  short summary/notice otherwise. New `Config.appshot_hotkey`, `VANI_APPSHOT_HOTKEY`, desktop Settings row, portal
+  Settings hotkey list now 7 shortcuts (`_HOTKEY_ENVS["appshot"]`).
+- **Walkthrough v2 (`vani/guide.py`, `vani/commands.py`).** `split_steps` (commas, arrows, “then”/“phir”), numbered
+  multi-step annotations (`walkthrough`, `next_step`, `stop_walkthrough`, `walkthrough_status`) that hold a step's
+  place if its control is not visible so “next step” retries it. Voice/typed: “walk me through File, Save As, Save”,
+  “step by step dikhao …”, “next step” / “agla step”, “stop walkthrough”.
+- **Hinglish local routes (`vani/quick.py`, `vani/launch.py`, `vani/commands.py`).** “time kya hua?”, “abhi time kya
+  hai”, “aaj kaun si tareekh hai”; “YouTube kholo aur lofi chalao” → YouTube search; “agla/pichhla tab kholo”; app
+  names with “kholo” (`Task Manager kholo`, `Calculator kholo`); window controls `Notepad band karo`,
+  `Word window maximize karo`. DeepBench dry-run baseline jumps: **core local-route 6.7% (2/30) → 26.7% (8/30)**,
+  **all 4.0% (2/50) → 18.0% (9/50)**.
+- **Portal-v7 (`deep-portal-v7`).** Command Center shows Safety review mode + recent check count; Settings hotkey
+  grid renders the 7th shortcut (Appshot); snapshot adds `safety`; all previous DeepBench/metrics/mic cards kept.
+- **Tests:** new `tests/test_deep_skydive_021.py` (8 tests): live vision v2 tiles/privacy/adaptive stats + factory;
+  agent cursor state machine, mouse pause + offscreen overlay; vision control targets/pick/click/scroll/pause/wait;
+  safety review rules, confirmations, metadata-only journal + Agent gate; Appshots capture/privacy/summary; guide
+  walkthroughs + commands; Hinglish quick routes + DeepBench coverage; Appshot hotkey + portal safety snapshot + live
+  tool schemas. Updated hotkey counts (7), portal-v7 expectations, E2E 50 checks. Offline suite: **678 passed**.
+  UI smoke 41/41.
+
+## New in 0.20.0 (foundation for 10/10): DeepBench, local timing metrics, Deep Ultra model lane, faster parallel model boot, microphone backoff/health, portal-v6 telemetry
+
+First release of the `docs/PLAN_10_OF_10.md` roadmap (Sprint 0). Everything is local, opt-in for real task runs, and secret-free.
+
+- **DeepBench (`bench/tasks/deepbench.json`, `vani/bench.py`).** A 50-task Windows personal-assistant benchmark in
+  8 categories — A Live computer use (15), B Browser/tabs/research (8), C Voice & Hinglish (8), D Office & creation (6),
+  E Memory & personalisation (4), F Automation & proactive (4), G Phone/remote/dashboard (3), H Safety/privacy/injection
+  (2); 30 are the `core` suite and H is the `safety` suite. Commands are natural Hinglish. CLI:
+  `python -m vani.bench list [--suite all|core|safety]`, `python -m vani.bench run --dry [--suite core]` (validates the
+  catalogue + measures how many commands Deep routes locally with zero AI calls — no actions executed), and
+  `python -m vani.bench report`. Reports (JSON + Markdown) are saved under `%LOCALAPPDATA%\Vani\bench\` (latest.json/md).
+  `run_suite(tasks, executor)` accepts an opt-in live executor for the 0.21 computer-use runner. Baseline dry-run:
+  **core 2/30 = 6.7% local-route** (B02 `profile`, E01 `vault`), all 2/50 = 4.0% — recorded as the honest starting line.
+- **Local timing metrics (`vani/metrics.py`).** JSON Lines under `%LOCALAPPDATA%\Vani\metrics\events-YYYY-MM-DD.jsonl`
+  (14 days, local only; no prompts, commands, keys or screen content). Events: `boot_ready` (seconds from app import to
+  `[vani] ready`), `task_start`, `first_action` (time-to-first-action in ms, tool name, from `Agent._execute_traced` on
+  the first real tool call or immediately for local quick commands), `task_done` (ok, seconds, source, outcome),
+  `mic_error` / `mic_recovered`. `metrics.summary(7)` feeds the portal; console now logs `[boot] ready in X s`.
+- **Deep Ultra model lane (`VANI_ULTRA`, `VANI_STRONG_MODEL`, `VANI_SMART_MODEL`).** `router.ultra_mode()` =
+  `auto` (default, previous behaviour: complex tasks try `VANI_STRONG_MODEL` when set) / `on` (also hands complex tasks
+  to the OpenAI smart brain from step 1 when `VANI_SMART_MODEL` + key are configured) / `off` (never auto-escalate).
+  `router.choose_model`, `quota_report`/`route_plan` expose `ultra`; `Agent.run` honours Ultra=on for complex tasks;
+  desktop **Settings → Deep Ultra** combo + **Strong model** field; dashboard **Settings** adds Deep Ultra, strong-model
+  and smart-model inputs (validated: `auto|on|off`, model names ≤120 chars, `off`/`none` clears; applies without restart);
+  Providers tab shows the Ultra mode. `.env.example` documents all three keys.
+- **Faster boot.** Whisper (`self.ears`) and the wake-word model (`wake_ears`) now load in parallel threads when both are
+  needed (same fallback/error behaviour as before); startup time is measured and shown in Local metrics.
+- **Microphone resilience (`vani/listener.py`).** `MicBackoff` (1, 2, 4, 8 s capped, reset after a stream stayed alive
+  ≥ 5 s), concise error logging (first error, changed error, or every 30 s), a `[listen] microphone recovered after N
+  retry(ies)` line + `mic_recovered` metric, and `mic_status()` (state open/retrying/idle/closed, error, retries,
+  next retry in seconds, device) exposed as `mic` in `/api/portal` and shown as a **Microphone** row in Command Center
+  (this matters when another app — e.g. Teams — is holding the mic; Deep backs off and recovers instead of spamming logs).
+- **Portal-v6 (service worker `deep-portal-v6`).** Overview gains **DeepBench — local benchmark** and **Local metrics —
+  last 7 days** cards (latest dry/live report, local-route coverage, TTFA p50/p95, boot-to-ready, tasks done, events);
+  Command Center adds Microphone health; Settings adds Deep Ultra controls; fixed the `?` placeholders in settings option
+  labels to proper em dashes. Snapshot adds safe `bench`, `metrics`, `mic` sections and `settings.ultra/strong_model/smart_model`.
+- **Docs:** `docs/PLAN_10_OF_10.md` (12-week roadmap, DeepBench, scorecard targets, safety, risks, Sprint 0) and
+  `docs/COMPETITIVE_CHATGPT_SKY.md` (129-capability matrix vs ChatGPT + Sky/Skydive, Dec 2026, 66 lead/parity · 42 partial · 21 gaps).
+- **Tests:** new `tests/test_deep_foundation.py` (7 tests): DeepBench catalogue counts/validation/dry-run/executor summary/
+  CLI; metrics events/timers/percentiles/prune; Ultra router modes + desktop Settings save; mic backoff/status; portal-v6
+  telemetry + Ultra settings endpoint (atomic, validated); snapshot without a bench report. Updated portal version/SW
+  expectations and live Playwright E2E (now 49 checks incl. DeepBench + metrics cards, Command Center mic row, Ultra fields).
+  Offline suite: **670 passed**. UI smoke 41/41.
+
+## New in 0.19.0 (all-in-one dashboard): dashboard shortcut key (Ctrl+Alt+D), Settings & Features A–Z in the dashboard, A–Z index, camera/games/wellness tab, complete phone link + notifications
+
+- **Open the dashboard from anywhere — `Ctrl+Alt+D` (`VANI_DASHBOARD_HOTKEY`).** New global hotkey registered with the
+  others (`_hotkey_bindings` → `Bridge.dashboard_requested` → `_open_live` in `vani/app.py`). It starts the dashboard
+  server if it is not running yet (feature `live_dashboard` on) and opens `http://127.0.0.1:47840/` in the default
+  browser; if the feature is off it shows a clear message. Configurable in **Settings → Open dashboard shortcut**
+  (`vani/settings.py`) and in the dashboard **Settings** tab; tray menu label shows the active key; `.env.example`
+  documents `VANI_DASHBOARD_HOTKEY=ctrl+alt+d`.
+- **Portal `portal-v5` with 18 tabs (was 14).** New header quick buttons **A–Z**, **Settings**, **Phone link**; new tabs:
+  - **A–Z index** — searchable alphabetical directory of every dashboard tab (18), runnable command (23 — all verified
+    against `quick.parse`) and feature switch (43), with letter headings and **Open** / **Run** buttons. Shows the
+    dashboard shortcut too.
+  - **Camera, games & wellness** — local-only buttons for Camera Reader OCR, camera Rock-Paper-Scissors, voice games
+    (Trivia, Antakshari, Shayari, Guess the Animal), in-app games (Tic-Tac-Toe, Connect Four, Guess the Number, Hangman,
+    Memory Match), meme maker + photo scrapbook, 20-20-20 break / pause / resume / screen time, live voice-game status
+    and Study / Work / Meeting / Normal / Auto mode buttons.
+  - **Features A–Z** — all 43 feature switches from `features.FEATURES`, grouped and searchable A–Z, toggled with
+    instant `.env` save (`/api/portal/features`) and an audit entry (`kind: features`); notes that boot-time services
+    apply after Restart Deep.
+  - **Settings** — full config editor: main AI provider + per-provider model + write-only API key boxes (password
+    inputs, placeholder only “saved ✓”, never echoed), auto fallback + fallback order, custom base URL, all 6 global
+    shortcuts (validated with `parse_hotkey`, duplicates rejected), listen engine, microphone, mic sensitivity, wake
+    detector, follow-up silence, reply language, UI language, Gemini voice + tone, action speed, Whisper model/beam,
+    daily/hourly budgets, Chrome profile, speak/live-screen/greeting/orb/double-Esc switches and custom instructions.
+    **Save settings**, **Reload** and **Restart Deep** buttons.
+  - **Phone & sync (expanded)** — phone companion link + QR + copy, LAN portal link, Telegram token/chat/allowed-chat
+    form, WhatsApp token/phone-id/recipient form with **Save** and **Clear** buttons, **Send test notification**, plus the
+    existing encrypted sync panel. Header **Phone link** button opens the phone companion directly.
+- **Backend endpoints (`vani/live.py`).** `POST /api/portal/settings` (validates every field first, then writes only
+  changed `.env` keys atomically; returns `saved`, `restart_required`, safe snapshot), `/api/portal/features`,
+  `/api/portal/phone-settings` (restarts/stops the Telegram bot via `remote.start_telegram`/`stop_telegram` when a
+  command callback is registered), `/api/portal/notify-test` (`phone.notify`), `/api/portal/restart` (through
+  `Bridge.restart_requested` → `_restart_deep`, which calls `restart_vani()` and `app.quit()`; under the supervisor
+  exit → supervisor restarts, else a fresh process is spawned). `live.configure(restart=…)` added.
+- **Safe snapshots.** `portal_snapshot()` now includes `settings` (providers with `key_set` booleans only, voices,
+  option lists, mic/Chrome profile lists with 60 s caches), `features_detail` (all 43 with label/group/env/help/enabled),
+  `phone_config` (`*_set` booleans only) and `hotkeys`. Secret values never appear in snapshots, responses, audit
+  details or the page HTML (tests assert this for API keys, Telegram/WhatsApp tokens and chat ids). Service worker cache
+  bumped to `deep-portal-v5`.
+- **Tests:** new `tests/test_deep_allinone.py` (6 tests): hotkey config/binding/signal + Settings dialog row; portal v5
+  tabs/HTML markers + secret-free snapshots; Settings endpoint save/validation/atomicity/no-leak/audit; Features toggles;
+  phone settings/notify/restart; same-origin + content-type guards. Also fixed an intermittent
+  `ConnectionAbortedError` (WinError 10053) flake found by stress-testing the suite: rejected POSTs (403/415) now drain
+  the unread request body before closing so Windows sends a clean FIN instead of a TCP reset that could swallow the
+  response. Updated hotkey-binding, SW cache and live Playwright E2E (now 46 checks: 18 tabs, A–Z index/search, header
+  buttons, extras, Features A–Z, Settings form, phone notifications + test button). Offline suite: **663 passed**.
+  UI smoke 41/41.
+
+## New in 0.18.3 (polish): replayable camera game, durable wellness + phone reminders, quieter background work, safer shutdown
+
+- **Camera game replay loop (`vani/cameragame.py`, `vani/app.py`).** The Rock-Paper-Scissors window no longer
+  auto-closes 5 s after the final round: it stays open showing the result with **“Phir se khelo (R)”** and
+  **“Band karo (Esc)”** buttons; `R` starts a fresh Best-of-5 in the same window (scores reset, buttons hide,
+  camera timer keeps running), `Esc` closes. The final result is spoken once (inside the winning round’s commentary),
+  not repeated at game over; asking Deep to “play rock paper scissors” again while a finished window is open
+  restarts it instead of showing the old score. Restart while the camera is unavailable returns to the waiting/retry
+  state cleanly.
+- **Wellness (`vani/wellness.py`, `vani/app.py`).** Screen time is kept in memory and written to `wellness.json` at
+  most every **30 s** (first tick, eye-break/water events, manual break and pause/resume still save immediately)
+  instead of rewriting the file every 5 s poll; `wellness.flush()` persists the last seconds on app shutdown
+  (`shutdown()` and the wellness thread’s `finally`). Eye-break/water reminders now also call `phone.notify`
+  (phone page + Telegram/WhatsApp when configured, respecting DND) in addition to the on-screen notice. More apps are
+  categorized (`devenv.exe`, `idea64.exe`, `opencode.exe`, `notion.exe`, `obsidian.exe` → study/work).
+- **Auto modes (`vani/modes.py`).** The process list is enumerated on every 5th poll (~10 s at the 2 s interval)
+  instead of every poll: foreground-app detection stays immediate, a failed process scan is ignored (last list reused)
+  instead of logging repeatedly.
+- **Tests:** new `tests/test_deep_polish.py` (3 tests): throttled wellness writes + flush + event/pause saves,
+  process-poll cadence/error tolerance, and a deterministic offscreen Qt camera match (3 rounds, buttons, no
+  auto-close, single final result line, replay via button and `R` key, camera release). Offline suite: **657 passed**.
+
+## New in 0.18.2 (accuracy & fluency): stronger transcription, natural Hinglish, safer TTS speech, conversation memory across refreshes, confident gesture voting
+
+- **Speech recognition accuracy (`vani/vocab.py`, `vani/voice.py`, `vani/gemini.py`, `vani/listener.py`).** Added a
+  domain vocabulary (`DOMAIN_TERMS` + `vocab.hotwords()`, extendable with `VANI_VOCAB`) with assistant/app names
+  (Deep, Claude, Gemini, SenseNova, OpenCode, OpenRouter, Gmail, YouTube, WhatsApp, Telegram, ...) and finance / UPI /
+  GST terms. `Ears.transcribe` now passes these as Whisper `hotwords`, uses `beam_size` 2 by default
+  (`VANI_WHISPER_BEAM` 1–5) and `condition_on_previous_text=False` (no hallucinated carry-over). `fix_names` corrects
+  common misheard product names. Gemini fallback (`GeminiEars.PROMPT` + `CloudEars.PROMPT`) and `to_english` prompts
+  list the same vocabulary, preserve Hinglish as spoken without translating, and keep intent/actions exact.
+- **Fluency (`vani/language.py`, `vani/conversation.py`).** Reply-language rules rewritten: Hinglish = fluent
+  bilingual friend, Roman-script Hindi + common English tech words kept in English, no word-for-word/bookish Hindi,
+  1–3 short sentences, no markdown/asterisks/lists/emojis, ask one short natural question when unclear; auto matches
+  Hinglish/English naturally; Hindi simple Devanagari; English concise conversational. (Kept the old key substrings
+  so existing assertions keep passing.) Live `SYSTEM` now asks for warm, fluent 1–2 sentence replies that lead with
+  the answer, never read URLs char-by-char, and adds an **“Understanding speech”** section: auto-transcripts have
+  phonetic spelling mistakes — infer intent generously from context (dark/dock → Deep, cloud → Claude, vani/wani →
+  Vani, sense nova → SenseNova, open code → OpenCode, power bi → Power BI, antakshari/shayari/UPI/GST), never repeat the mistake
+  back, never invent a changed command, ask one short clarifying question if genuinely ambiguous.
+- **Conversation memory across live context refreshes (`vani/conversation.py`).** `Conversation._digest` keeps the
+  last 4 exchanges (User/Deep lines, trimmed 180/240 chars); `_setup()` appends them as `RECENT CONVERSATION (before
+  a context refresh …)` before privacy redaction so cheap context-reset reconnects keep continuity without growing
+  the prompt; a fresh `open()` clears the digest. Tests cover injection, 4-item bound and privacy `[hidden]` masking
+  of digest content.
+- **Speech output sanitizer (`vani/voice.py`).** `speech_text()` turns any reply into clean spoken text before Gemini
+  voice / Windows SAPI: removes code fences, markdown bold/italic/backticks, list/heading/blockquote markers, emoji,
+  converts markdown links to their label and URLs to “link”, arrows/dashes/bullets to natural pauses; preserves
+  Devanagari. `Mouth.say` and `Mouth.prepare` both use it (same cache key → instant pre-rendered acks still hit).
+- **More accurate camera gesture voting (`vani/cameragame.py`).** `majority_gesture` now ignores low-confidence
+  samples (<0.6), requires at least 3 agreeing samples with a clear lead (strict majority or ≥60% confidence weight)
+  and returns `None` on a tie (e.g. 3 rock / 3 paper) so the game asks to show the hand again instead of guessing.
+  Synthetic rotation (25°) + blur robustness verified for scissors.
+- **Test stability:** the UIA worker test now injects a lightweight `uiautomation` stand-in (after shutting the real
+  worker) so the old intermittent COM-init timeout in full-suite runs is gone; worker thread/error-propagation
+  semantics are still tested.
+- **Tests:** new `tests/test_deep_accuracy.py` (7 tests): hotwords/name fixes; Ears hotwords/beam/no-previous-text;
+  speech_text + Mouth prepare/say sanitizing; Gemini/Cloud prompt + to_english body check; language instructions &
+  Live SYSTEM accuracy text; conversation digest across refresh + privacy redaction; gesture confidence/tie/rotation.
+  Offline suite: **654 passed**. UI smoke 41/41. Live E2E 34/34 on 0.18.2.
+
+## New in 0.18.1 (deep testing + hardening): camera game/reader resilience, owner-lock security fixes, Telegram allowlist default, modes debounce, coding/wellness/storygen polish
+
+Deep-tested every 0.18.0 pack (unit + offscreen Qt + real-browser live E2E) and fixed the issues found:
+
+- **Camera game window (`vani/cameragame.py`).** If Windows Camera (or another app) holds the camera, the window now
+  stays in a *waiting* state and retries opening the camera every 1.5 s instead of running a countdown with no
+  frames; read failures (>30) release and retry; the preview is mirrored (selfie view) for both preview and gesture
+  sampling; gesture frames are sampled every ~70 ms (not every 40 ms timer tick); clearer no-hand retry message.
+- **Camera Reader (`vani/camera_ar.py`).** Fixed a real crash found by an offscreen Qt smoke: the OCR worker closure
+  raised `NameError: camera_ar` — OCR now runs on a background daemon thread (`deep-camera-ocr`), keeps the preview
+  smooth, applies results on the GUI thread, and retries the camera every 1.5 s on busy/disconnect. Added a regression
+  test with a fake camera + offscreen Qt.
+- **Owner lock security (`vani/ownerlock.py`).** `verify_face` now **requires an enrolled face** (previously a face
+  check without enrollment accepted any detected face as verified — bypass if only PIN/voice was configured);
+  similarity threshold raised 0.45 → 0.55; `confirm owner face/voice` explain when that method isn't enrolled;
+  **PIN brute-force lockout** after 5 wrong tries for 60 s (`VANI_OWNERLOCK_LOCKOUT`, `VANI_OWNERLOCK_MAX_TRIES`);
+  status shows `pin_locked_s`.
+- **Telegram bot secure default (`vani/remote.py`).** An empty allowlist now **rejects every chat** (previously any
+  chat that found the bot could queue commands); startup prints a warning when `VANI_TELEGRAM_CHAT` /
+  `VANI_TELEGRAM_ALLOWED_CHATS` is empty.
+- **Auto modes (`vani/modes.py`).** `tick()` writes `modes.json` only when mode/camera/auto/manual actually changed
+  (was rewriting every 2 s poll); `AutoModes` debounces auto-mode changes to 2 consecutive matching polls so brief
+  alt-tabs don't flip study/meeting DND noisily (camera open/close still immediate).
+- **Coding pair-programmer (`vani/codepair.py`).** `review_diff` lists untracked files (`git ls-files --others`) and
+  no longer claims “no uncommitted changes” when only new files exist; `WinError 5\b` boundary in error rules.
+- **Story/meme generator (`vani/storygen.py`).** Captions with Devanagari (Hindi) now use Nirmala UI (bold/regular)
+  with Arial fallback, so Hindi meme/story text renders instead of tofu boxes.
+- **Wellness (`vani/wellness.py`).** Lock screen / Start / Search processes (`LockApp.exe`, `LogonUI.exe`,
+  `SearchHost.exe`, …) are treated as idle — no screen-time accrual or break/water timers while the PC is locked;
+  fresh `stats()` before the first tick reports 20/60 min to next reminder instead of 0.
+- **Voice games + portal.** Global “stop everything” also stops an active voice game; trivia bank grown 8 → 12
+  questions; new task type `Voice Game` for “play trivia”, “antakshari”, “shayari”, “guess the animal”, etc.;
+  workflow Delete clears the name box; portal snapshot computes `remote_status()` once.
+- **Tests:** new `tests/test_deep_hardening.py` (8 tests): owner-lock face-enroll requirement + PIN lockout + voice
+  message; Telegram empty-allowlist rejection; untracked diff + WinError 10053/5/10048 rules; modes change-only disk
+  writes + debounce flicker; wellness idle/lock + fresh stats; Hindi font + PNG; Voice Game classification + expanded
+  trivia bank; offscreen Qt camera-reader background OCR & camera-game window lifecycle with a fake camera.
+  Offline suite: **647 passed** (83 s). UI smoke 41/41. Live E2E (`tests/live_portal_e2e.py`): **34/34 PASS** on
+  0.18.1.
+
+## New in 0.18.0 (Advanced Packs): camera RPS auto-game, auto modes + DND, owner voice print + barge-in, owner lock, voice games, workflow board, coding pair-programmer, Camera Reader OCR, local story/meme, wellness, QR/Telegram/WhatsApp/sync
+
+- **Camera → Rock-Paper-Scissors (`vani/cameragame.py`, `vani/modes.py`, `vani/app.py`, bridge signals).** Opening the
+  Windows Camera app (`WindowsCamera.exe`) auto-launches Deep's local camera game window: live camera preview, 3-2-1
+  countdown, gesture sampling (majority of 8 frames), Best-of-5 with Hinglish voice/on-screen commentary, score and
+  final winner. Gesture recognition is local OpenCV heuristics: YCrCb skin mask → largest contour → convexity defects
+  (narrow finger valleys: 0 = rock, 1-2 = scissors, 3+ = paper) + solidity fallback; no frame leaves the PC. New
+  PySide6 `CameraGameWindow` (releases the camera on close, 45 s re-trigger cooldown, graceful message if the camera
+  is busy/unavailable; closing ends the round). Commands: “camera game”, “play camera rock paper scissors”,
+  “open camera rps” (existing “play rock paper scissors” voice/mouse game stays unchanged). Feature: `camera_games`.
+- **Automatic modes + Do-Not-Disturb (`vani/modes.py`, `vani/app.py`, `vani/phone.py`, `vani/live.py`).** Background
+  `AutoModes` thread polls foreground + processes + power every 2 s: Zoom/Teams/Webex/Google Meet in front → meeting
+  mode; VS Code/Word in front → study mode; charger plugged → work mode; otherwise normal (background Zoom ≠ meeting).
+  Meeting/study set DND (suppresses phone/Telegram/WhatsApp notifications in `phone.notify`); camera rising edge
+  triggers the camera game. Manual override via portal (Study/Work/Meeting/Auto buttons in Today) or voice (“study
+  mode”, “work mode”, “normal mode”, “what mode am I in”) for 30 min; state/history in `modes.json`; audit kind
+  `modes`. Feature: `auto_modes`.
+- **Owner voice print + true barge-in (`vani/voiceprint.py`, `vani/listener.py`, `vani/app.py`, `vani/live.py`).**
+  48-dim log-mel (24-band) mean/std NumPy embedding; `enroll` averages samples into `voiceprint.json` (vector only,
+  audio never stored), `verify` is cosine similarity vs `VANI_VOICEPRINT_THRESHOLD` (default 0.80). When enrolled and
+  enabled, the local wake listener checks the wake audio (`handle_wake`) and ignores other voices. Portal Voice tab:
+  **Enroll my voice (4s)**, Clear, status pill. `VANI_VOICEPRINT_REQUIRE=false` bypasses. Barge-in: during Live
+  conversation speech the mic is no longer muted (`VANI_BARGE_IN`, default on via feature `barge_in`); the listener
+  needs a 2.2× louder voice (`barge_gain`) to interrupt speaker echo, then `speech_start()` clears playback and you
+  can talk over Deep. Feature: `voiceprint`.
+- **Owner lock — face / voice / PIN before sensitive actions (`vani/ownerlock.py`, `vani/app.py`, `vani/live.py`).**
+  Sensitive regex covers payments/UPI/bank/orders, sending email/messages, posting, deletes, format/uninstall/reset,
+  settings/password changes etc. When owner lock is enabled and at least one method is enrolled (or
+  `VANI_OWNER_LOCK=require`), `Worker._run_command` calls `ownerlock.gate(text)` first: sensitive commands need a
+  verification within `VANI_OWNERLOCK_TTL` (default 180 s); otherwise Deep replies with instructions. Verification:
+  `confirm owner pin <4-8 digits>` (PBKDF2-HMAC-SHA256 120k rounds, salted), `confirm owner face` (OpenCV Haar face
+  detection + 24×24 normalized greyscale descriptor vs enrolled, threshold 0.45) or `confirm owner voice` (voiceprint);
+  portal Privacy → Owner lock: Enable/Disable, Set PIN, Verify PIN, Enroll/Verify face, Verify voice. Never logs the PIN.
+  Feature: `owner_lock` (default on, enforces once a method is set). Audit kind `ownerlock`.
+- **Voice games (`vani/voicegames.py`, `vani/quick.py`, `vani/app.py`).** Local zero-AI games: **Trivia** (8-question
+  pool with finance/GK mix, pick 5 per quiz, `answer B` or option text, score /5), **Antakshari** (random Hindi/English
+  letter, accepts a line starting with it, next letter), **Shayari** (5 couplets, “aur”/“next” for more), **Guess the
+  Animal** (3 hints, 3 tries, next animal). While a game is active the worker routes free text to the game (no AI call,
+  no task queue noise) until “stop game”. Start commands: “play trivia”/“start quiz”, “antakshari”, “shayari sunao”,
+  “guess the animal”/“20 questions”. Feature: `voice_games`.
+- **Workflow board 2.0 (`vani/workflows.py`, `vani/live.py`).** `export_all()` + validated `upsert(name, steps)` (max
+  80 steps, clean op/fields, slots). New portal **Workflows** tab: workflow selector, visual step editor (op + detail
+  JSON inputs, ↑/↓ reorder, add/delete step), Save, **Run now** (queues `run workflow <name>` through Command Center,
+  zero AI), **Delete**, and **Schedule** (time + every day/weekdays/weekends/single weekday → creates a routine
+  “Workflow: name” running `run workflow name`). Endpoints `/api/portal/workflow`, `/workflow/delete`, `/workflow/run`,
+  `/workflow/schedule`; audit kind `workflow`. Feature: `workflow_board`.
+- **Coding pair-programmer (`vani/codepair.py`, `vani/quick.py`).** Local helpers: project root detection
+  (`VANI_PROJECT_ROOT` → project brain → cwd/git), `git_status`, `review_diff` (stat + unified diff), `run_tests`
+  (detect `VANI_TEST_CMD` / pytest / npm test / unittest; isolated `PYTHONPYCACHEPREFIX` so stale `.pyc` never hides
+  patch changes), `summarize_tests`, rule-based `explain_error` (clipboard / last test output; ModuleNotFoundError,
+  SyntaxError, FileNotFoundError, PermissionError, KeyError, TypeError, connection/timeout, port busy, AssertionError…),
+  and `apply_patch_and_test` (unified diff → `git apply --check` → apply → run tests → keep on pass, auto-revert on
+  failure). Commands: “run tests”, “git status”, “check the git diff” / “git diff review”, “explain this error” (the
+  existing Project Brain “review my diff” command still uses the AI code-review path). Quick kinds `codepair`.
+- **Camera Reader / OCR overlay (`vani/camera_ar.py`, `vani/app.py`).** PySide6 window with live preview; every
+  ~1.2 s the current frame is OCR'd locally by Windows OCR (`winocr`): `ocr_words` returns text + word boxes,
+  `scale_words`/`annotate` draw boxes and labels, status shows recognised text. Commands: “camera se padho”, “read
+  this page with camera”, “camera reader”. Nothing is uploaded; no AI call. Feature: `camera_reader`.
+- **Local storybook & meme generator (`vani/storygen.py`, `vani/app.py`, `vani/quick.py`).** `make_scrapbook` builds
+  a local HTML storybook from up to 8 recent Pictures (file:// URIs — copied nowhere) + owner facts + recent tasks;
+  `make_meme` draws top/caption text on the newest picture (or generated gradient) and saves an 800×600 PNG under
+  `%LOCALAPPDATA%\Vani\scrapbook`. Commands: “make a meme: <text>”, “make a story from my photos”; opens the file
+  locally. Feature: `story_gen`.
+- **Health & focus wellness (`vani/wellness.py`, `vani/app.py`, `vani/quick.py`, `vani/live.py`).** Background thread
+  records foreground-app screen time per day/category in `wellness.json` and raises **20-20-20 eye-break** reminders
+  every `VANI_BREAK_MINUTES` (default 20) and **water** reminders every `VANI_WATER_MINUTES` (default 60) through
+  Deep's notice; Today tab shows mode pill + wellness line; commands “my screen time”, “take a break”,
+  “pause wellness”/“resume wellness”. Feature: `wellness`.
+- **Phone & sync tab — QR pairing, Telegram bot, WhatsApp, Second PC sync (`vani/remote.py`, `vani/phone.py`,
+  `vani/live.py`, `qrcode` dependency).** `GET /api/portal/qr.png?target=phone|portal` renders a QR (phone companion
+  token link / LAN portal token link); new **Phone & sync** tab shows phone companion status + QR + link,
+  Telegram/WhatsApp status, and encrypted sync controls: folder + passphrase → **Push bundle** / **Pull bundle**
+  (`sync.sync_to_folder` / `pull_from_folder`; passphrase never stored/logged; requires `encrypted_sync` feature on).
+  Two-way Telegram `TelegramBot` long-polls `getUpdates` when `VANI_TELEGRAM_TOKEN` is set (allowed chats from
+  `VANI_TELEGRAM_ALLOWED_CHATS` / `VANI_TELEGRAM_CHAT`; replies “⏳ Queued in Deep”, `/start` help, unauthorised chats
+  rejected) and forwards to the worker command queue; outgoing WhatsApp notifications via `VANI_WHATSAPP_TOKEN` /
+  `_PHONE_ID` / `_TO` in `phone.notify`. Feature: `telegram_bot`.
+- **Features / settings / docs.** 11 new switches in Settings → Features (new “Advanced Packs” group; total **43**
+  features): `camera_games`, `auto_modes`, `barge_in`, `voiceprint`, `owner_lock`, `workflow_board`, `voice_games`,
+  `camera_reader`, `wellness`, `telegram_bot`, `story_gen`. `.env.example` documents all new env vars; versions
+  `0.18.0` (vani/__init__, providers, installer, second_brain UA); installer bundles unchanged assets + qrcode via
+  requirements.txt. Conftest isolates the new stores (`modes.json`, `ownerlock.json`, `voiceprint.json`,
+  `wellness.json`, `workflows.json`, `scrapbook/`) and resets managers.
+- **Tests + E2E.** New `tests/test_deep_advanced.py` (11 tests) covers synthetic hand masks (rock/paper/scissors) +
+  Best-of-5 logic + Windows Camera detection + camera quick phrases; modes detect/tick/DND phone suppression/manual
+  override/portal; voiceprint enroll/verify/required/wake/portal; owner lock PIN/face/voice/redaction-free audit/portal;
+  all four voice games + quick commands; workflow upsert/validation/run/schedule/delete/portal; real temp git repo
+  codepair status/diff/tests/explain/safe-patch keep & auto-revert + quick commands; real Windows OCR camera reader
+  + annotate/scale + quick; storybook/meme generation + quick; wellness clock-driven ticks/breaks/water/pause + portal;
+  QR PNG + Telegram bot fake update loop + WhatsApp payload + sync push/pull/QR portal. Offline suite: **639 passed**.
+  UI smoke: **41/41** (feature count assertion now dynamic). Real-browser E2E (`tests/live_portal_e2e.py`, updated for
+  14 tabs/workflow editor/mode+wellness/voiceprint/owner-lock/Phone & sync): **34/34 PASS** against Deep 0.18.0.
+
+## New in 0.17.0 (comprehensive): installable PWA portal + analytics v2, smart-router quota monitor, proactive Today tab (briefing, reminders, routines, jobs), cloud privacy controls, encrypted GitHub token + source refresh
+
+- **Portal PWA + Analytics v2 (`vani/live.py`, `assets/pwa-192.png`, `assets/pwa-512.png`).** The portal is now an
+  installable browser app: `GET /manifest.webmanifest` (standalone, theme `#0f1729`, 192/512 PNG icons),
+  `GET /sw.js` service worker (`deep-portal-v4`: network-first pages, cached offline fallback, `/api/` returns a 503
+  JSON when Deep is offline), install button (`beforeinstallprompt`), apple-touch-icon, theme-color, and a compact
+  mobile layout (≤720 px: scrollable tab bar, 2-column cards, tighter tables). Charts: **7 / 14 / 30 / 90 day range
+  selector** (`GET /api/portal?days=N`, clamped 1–90; default 14), **clickable donut legends** that jump to Prompts
+  filtered by status/type, and **CSV export** buttons for filtered tasks and audit rows (UTF-8 BOM, quoted fields).
+  Legacy `/api/dashboard` unchanged.
+- **Optional phone access over LAN (`VANI_LIVE_LAN=true`, off by default).** When enabled the server binds
+  `0.0.0.0`; non-local requests need the dashboard token — open `http://<PC-IP>:47840/?token=<dashboard_token>` once
+  (302 sets the `HttpOnly SameSite=Strict` cookie) or send `X-Deep-Token`; POSTs from the phone need that cookie AND
+  a same-origin `Origin` header matching `Host`. Without the opt-in flag, non-local `Host` requests are still 403.
+  Portal About tab shows the tokenized LAN link when enabled.
+- **Smart model router + quota monitor (`vani/router.py`, `vani/live.py`).** `router.quota_report(days=7, chain)`
+  combines `provider_health.json` (ok/fail, cooldowns, latency, last error) with the local `cost.csv` usage log
+  (calls, spend 7d/today, tokens in/out, last used) per model, marks free models (SenseNova public beta /
+  `:free`), and reports smart-router state (`VANI_SMART_ROUTER`, explicit `VANI_STRONG_MODEL`). `route_plan(chain,
+  task)` previews which model a task would use (complex + strong model set → strong first; else active model + chain).
+  New **Providers & quota** tab: router explanation, KPI cards, provider table (active/free badges, usage, health,
+  cooldown countdown, per-model **Reset cooldown**), and a routing preview input. Endpoints:
+  `POST /api/portal/route`, `POST /api/portal/router/reset` (audit kind `router`).
+- **Proactive assistant: Today tab + morning briefing (`vani/briefing.py`, `vani/live.py`, `vani/quick.py`).**
+  `briefing.morning_briefing(now)` builds a local, zero-AI briefing: greeting + date, today's/overdue reminders,
+  today's routines, active job applications with **follow-up due** after 7 days, last-24h task health, Second Brain
+  doc/source counts plus stale (>24 h) web sources and errored sources, privacy summary, and an Action items list.
+  Quick commands: “morning briefing”, “daily briefing”, “brief me”, “aaj ki briefing”, “aaj ka update”,
+  “good morning deep”. New **Today & routines** tab: live briefing text + Refresh, add/remove **reminders**
+  (datetime-local or minutes), add/remove **routines** (name, time, command, every day / weekdays / weekends /
+  single weekday), and a **job tracker** (add company/role/URL/status, update status inline, delete, follow-up
+  badges, stats). `career.delete_application()` added. Endpoints: `GET /api/portal/briefing`,
+  `POST /api/portal/reminder`, `/api/portal/routine`, `/api/portal/item/delete`, `/api/portal/job`,
+  `/api/portal/job/update`, `/api/portal/job/delete` (audit kinds `routine`, `job`). Briefing answers are now
+  recorded as `done` (“0 failed” no longer trips the failure detector) and classified as `Briefing / Today`.
+- **Cloud sharing control / privacy (`vani/privacy.py`, `vani/agent.py`, `vani/conversation.py`, `vani/app.py`,
+  `vani/live.py`).** Eight categories (`contact`, `address`, `identity`, `education`, `work`, `owner_facts`,
+  `vault_facts`, `brain_snippets`) can be blocked in the new **Privacy** tab (stored locally in `privacy.json`,
+  category ids only). Blocked categories’ exact values (profile fields, owner.* / other vault facts, owner
+  name/website constants) are replaced with `[hidden]` wherever context is sent to a cloud AI: all Agent hints
+  (owner, vault, Second Brain, screen context), the full Agent and Live system prompts, every Live tool result, and
+  `search_brain` tool results in Agent/Live. When `brain_snippets` is blocked, Second Brain snippets are not sent at
+  all and `search_brain` answers that snippets are hidden. Local features (autofill from the encrypted profile,
+  local search, the portal on this PC) keep using full data. `GET /api/portal` includes `privacy` snapshot counts;
+  `POST /api/portal/privacy` saves (audit kind `privacy`; values are never logged or returned).
+- **GitHub token vault + source refresh + brain voice commands (`vani/second_brain.py`, `vani/app.py`,
+  `vani/quick.py`, `vani/live.py`).** Private-repo GitHub tokens can be saved from the Brain tab
+  (`POST /api/portal/github-token`) and are stored DPAPI-encrypted in `github_token.dat` (magic `DEEPTKN1`, never
+  returned by any endpoint, cleared with `clear:true`); `VANI_GITHUB_TOKEN` still takes precedence. New
+  `refresh_due(max_age_hours=24)` refreshes only stale/errored GitHub/URL sources (skips owner tags, PDFs, paths),
+  `refresh_all_web()` refreshes all (portal **Refresh web sources** button → `POST /api/portal/sources/refresh`).
+  A startup background thread refreshes stale web sources after 15 s when `VANI_SOURCE_REFRESH_HOURS` > 0 (default
+  24; 0/off disables). New voice/local commands: “add this GitHub repo to your brain” (uses the active Chrome tab),
+  “add github repo owner/repo to my brain”, “attach PDF <path> to my brain”, “attach this pdf to my brain” (active
+  `.pdf` tab URL), “refresh my brain sources” / “sync my sources”.
+- **Tests + E2E + docs.** New `tests/test_deep_comprehensive.py` (7 tests): PWA manifest/SW/icons/range/UI markers;
+  router quota report + routing preview + portal route/reset endpoints; privacy toggles, redaction in Agent/Live
+  tool + system prompt paths, portal save; briefing + reminders/routines/jobs quick + portal flows; DPAPI GitHub
+  token, refresh_due/refresh_all_web, brain quick commands, portal token/refresh endpoints; opt-in LAN token auth
+  (cookie, header, same-origin POST, 403s); worker source-refresh env guard. Offline suite: **628 passed**. UI
+  smoke: **41/41**. New real-browser script `tests/live_portal_e2e.py` (Playwright + installed Chrome) exercises the
+  live portal (PWA/service worker, 12 tabs, range select, pie filter, CSV downloads, reminder/routine/job add +
+  remove, encrypted GitHub token save/clear, routing preview, privacy toggle + restore, About PWA row, mobile tab
+  scroll, zero console errors): **28/28 PASS** against Deep 0.17.0.
+
+## New in 0.16.0 (Phase 1): portal Command Center + voice transcript, multi-page Google Forms + custom mappings, PDF OCR + DPAPI-encrypted uploads, tab reuse, clean COM logs
+
+- **Portal Command Center (`vani/live.py`, `vani/app.py`, `vani/dashboard.py`).** New **Command center** tab at
+  http://127.0.0.1:47840/ — type a task and send it into Deep's live worker queue (the same queue as voice / Phone
+  Companion), see live state (idle / working / listening / paused, queued jobs, active brain), active & queued tasks
+  with per-task Stop, Pause / Resume Deep (Trust Center pause: new AI tasks wait) and Stop all. Every portal command,
+  stop and pause is written to the audit log (`kind=command`). Endpoints: `POST /api/portal/command`,
+  `/api/portal/stop`, `/api/portal/pause` (same-origin JSON only). Wired in `Worker.start_services` via
+  `live.configure(state=portal_command_state, command=portal_command, stop=request_stop)`.
+- **Live voice transcript + voice audit (`vani/dashboard.py`, `vani/conversation.py`, `vani/live.py`).** New
+  `voice_turns` table stores each Gemini Live user/assistant transcript line with session id, timestamp, reply latency
+  (from speech end / user turn to turn complete), model, prompt/response tokens and cost. Every assistant turn also
+  adds a `voice` audit event. New **Voice transcript** tab: voice KPIs (turns, sessions, avg reply latency, cost),
+  session filter, and a chat-style transcript with per-turn latency/tokens/cost. `Conversation` generates a
+  `session_id` per opened session, tracks `_turn_t0` (speech / tell / transcript arrival) and persists non-gated
+  turns through `_store_turn`.
+- **Google Forms autofill v2 — multi-page + custom field mappings (`vani/profile.py`).** After filling a page Deep
+  looks for a visible **Next / Next page / Continue / Proceed / Aage / Agla** button inside the form and clicks it
+  (up to 12 pages), waits for the page signature to change, then scans and fills the next page. **Submit / Send /
+  Clear / Reset / Back / Previous are never matched or clicked.** Hidden pages are skipped when scanning choices.
+  Custom question → profile-field mappings are stored encrypted in the vault under `formmap.*`: add them in the
+  portal's new **Form mapping** tab (or `POST /api/portal/formmap`, `/api/portal/formmap/delete`), and `_match_key`
+  checks them first (longest label wins) for both text inputs and radio/dropdown choices. Removing a mapping is exact
+  (never fuzzy-deletes other memories). Payment/bank/password/OTP/Aadhaar/ID fields remain never autofilled.
+  `autofill_page()` returns e.g. `Filled 7 field(s) from your profile across 2 page(s) … Selected: Male.` Verified
+  against a real Chromium two-step Google-Forms-like page: 7 fields filled across 2 pages, Gender radio selected,
+  Course dropdown selected, Aadhaar skipped, Submit never clicked.
+- **Second Brain PDF v2 — local OCR, DPAPI-encrypted uploads, page citations & text preview (`vani/second_brain.py`,
+  `vani/live.py`, `requirements.txt`).** New dependency `pypdfium2` (plus existing `winocr`): pages with no text layer
+  (<20 chars) are rendered at 2× and recognized locally with **Windows OCR** (English) for up to 20 OCR pages per PDF
+  (max 80 pages indexed). Empty / unreadable scans raise a clear error. Uploaded PDFs are saved **encrypted with
+  Windows DPAPI** (`%LOCALAPPDATA%\Vani\brain_uploads\<name>-<hash>.pdf.enc`, magic `DEEPPDF1`) — same Windows user
+  only; `add_pdf_path` / `_pdf_units` transparently decrypt, so reindex, remove and search keep working. Search
+  results now include `page` (citation) for `#page=N` units; new `second_brain.doc_preview(path, max_chars)` and
+  `GET /api/portal/doc?path=…` return the extracted text of any indexed document. The portal Brain tab shows
+  OCR / encryption capabilities and each search result has a page pill + **Preview text** button.
+- **Reuse already-open sites instead of duplicating tabs (`chrome-extension/background.js` 0.3.4,
+  `vani/everyday_chrome.py`, `vani/quick.py`).** New bridge op `all_tabs` lists tabs across all Chrome windows.
+  `EverydayChrome.open_site(url)` matches by host (ignoring `www.`): root URLs like “open YouTube” focus the existing
+  tab (and its Chrome window), searches / specific pages on the same site navigate that tab, and a new tab opens
+  only when no tab of that site is open or it is busy with another agent. `quick.run` uses `open_site` for `sites`
+  and `search`; browsers without it keep the old `new_tab` path. Older bridges fall back to the current-window
+  `tabs` op.
+- **Clean logs: harmless COM first-chance warning filtered (`vani/app.py`).** `faulthandler` now writes through a
+  pipe pump that collapses `Windows fatal exception: code 0x8001010d` (`RPC_E_CANTCALLOUT_ININPUTSYNCCALL`) reports
+  into one line: `[com] ignored handled Windows COM first-chance 0x8001010d (no crash)`. Real crash reports (e.g.
+  `0xc0000005` access violation) pass through unchanged. Pure filter `_filter_faulthandler_lines()` is unit-tested.
+- **Tests:** new `tests/test_deep_phase1.py` (9 tests) covers command center endpoints/callbacks/validation/UI +
+  worker queue, voice transcript/audit/`Conversation._store_turn`, custom mappings + safe removal, multi-page
+  autofill flow (Next clicked, Submit never), scanned-PDF OCR + DPAPI-encrypted uploads + preview/portal endpoints,
+  tab reuse (focus / navigate / busy / old-bridge / `quick.run`), and the faulthandler log filter. Offline suite:
+  **621 passed**. UI smoke **41/41**.
+
+## New in 0.15.0: Owner memory, personal greeting, unified portal, real screen awareness
+
+- **Owner profile + CV/website memory (`vani/owner.py`, `vani/vault.py`, `vani/second_brain.py`).** On startup Deep
+  seeds the owner's profile and owner facts into the encrypted DPAPI vault (only missing keys; later user edits are
+  never overwritten) and indexes the owner's CV and website text into the local Second Brain. The public repo ships
+  only generic placeholders: set `VANI_OWNER_PROFILE` to a local JSON profile (see `docs/OWNER_PROFILE.md`) or
+  `VANI_OWNER_*` variables in `.env` to use your name, contact details, education, experience, skills, projects,
+  certifications, awards and website. Owner facts are injected into Agent hints and Live answers; `owner_block()`
+  identifies Deep as created by and belonging to the owner. The site's placeholder GitHub/LinkedIn links
+  (`your-github-username` / `your-linkedin-handle`) are explicitly **not** treated as real profiles.
+- **Greeting when Deep loads.** At `[vani] ready` Deep displays and speaks (Gemini TTS, or Windows SAPI fallback):
+  **“Hello <owner first name>, how are you? I'm created by you. What kind of help do you need today?”**
+  (`Worker._greet_startup`, `vani/owner.GREETING`). `Mouth.say(..., force=True)` allows this one greeting even while
+  `VANI_SPEAK=false`; Settings → Live partner → **Greet Deep when it finishes loading** / **Speak the startup
+  greeting aloud** (`VANI_STARTUP_GREETING=true`, `VANI_GREETING_SPEAK=true`) control it.
+- **Google Forms & everyday autofill (`vani/profile.py`, `vani/commands.py`, Agent/Live `autofill_form`).** Profile
+  fields expanded to 39 (gender, age, nationality, education, experience, certifications, achievements, projects,
+  positions, extracurricular, languages, scores, work months, resume path, current company, etc.) with many aliases.
+  The form scanner understands Google Forms `div[role=listitem]` question blocks, `[role=radiogroup]` choices and
+  `[role=listbox]` dropdowns (not just native inputs): it fills text/textarea/email/tel/select fields, clicks matching
+  radio/checkbox choices and picks dropdown options; payment/bank/password/OTP/Aadhaar/ID fields are still never
+  filled. Commands like “fill this Google form”, “fill my details in this form”, “autofill this page” route locally
+  to profile autofill; agent tool `autofill_form` and Live tool do the same. Verified with a Google-Forms-like DOM in
+  real Chromium: name/email/college/skills filled, Gender → Male selected, Aadhaar skipped.
+- **Real current-window / Chrome-tab awareness + Chrome focus fix (`vani/context.py`, `launch.py`, `agent.py`,
+  `conversation.py`, `commands.py`, `app.py`).**
+  - `context.current_context()` reports the actual foreground app/window (title + exe, e.g. OpenCode), the active
+    Chrome tab (title/URL/profile) and open tabs/windows via the existing Deep Bridge connection without opening
+    anything. Injected into every Agent task as `[current screen/window context]`; local quick commands “where am I”,
+    “what's open right now”, “which window is open” answer instantly with zero AI tokens; Live gets tool
+    `current_context`; Agent gets `current_context`.
+  - **“Open Chrome” no longer opens a new Chrome when one is already open:** `launch.launch("chrome")` first finds an
+    existing Chrome window (Win32 Z-order, restores minimized) and brings it to the front; it only launches Chrome
+    when none exists. Electron apps like OpenCode are not misclassified as Chrome by their Chromium window class.
+  - `Conversation` prompt explains: check `current_context` before opening Chrome/apps; answer “what is open / where
+    am I” from it instead of guessing. Live screen frames still stream (deduped, idle-paused) for visual context.
+- **Unified Dashboard + Agent Portal with automatic login (`http://127.0.0.1:47840/`).** The Live Dashboard is now a
+  single-page portal for the owner with **auto-login** (localhost-only, auto cookie `deep_dash_session` +
+  `X-Deep-Auto-Login` header, no login form):
+  - **Overview & charts:** KPI cards (tasks, success rate, latency, task time, cost today/hour with “no limit” when
+    unlimited, memories, brain docs), **14-day stacked activity bar chart**, **donut pies** for outcome split and
+    task types, latency stats (avg/P95/max/total), top prompts and recent audit events.
+  - **Prompts & tasks:** searchable/filterable table of every prompt with type (Form/Autofill, Browser/Web, Coding,
+    Documents, Study, Second Brain, Screen, Game, Memory/Owner, etc.), source, model, steps, tool calls, latency,
+    status and expandable full answer + tool trail.
+  - **Audit log:** structured `audit_events` + `tasks` metadata in `%LOCALAPPDATA%\Vani\deep.db`; every task, every
+    Agent tool call (`Agent._execute_traced`), every Live tool (`Worker._tool`), and portal/memory/brain action is
+    recorded with timestamp, kind, name, detail/error, status (ok/done/failed/blocked/stopped), latency ms, model and
+    task id. Search/filter/export JSON.
+  - **Memory:** list/filter all encrypted-vault memories, add/update a key-value memory, delete a memory (also
+    updates the Second Brain index and audit log); owner profile snapshot.
+  - **Brain sources & PDFs:** add a **GitHub repo** (`owner/repo` or URL; metadata + README + file list + up to 16
+    small source/doc files; optional `VANI_GITHUB_TOKEN` for private repos), **website URL** (readable text), **local
+    folder/file path**, or **upload a PDF** (≤30 MB, saved to `%LOCALAPPDATA%\Vani\brain_uploads`, indexed page by
+    page with pypdf); list/reindex/remove managed sources; local FTS search of attached PDFs/CV/notes/repos with
+    snippets. `second_brain.search_context()` feeds top matches into Agent hints and Live tool `search_brain` answers
+    from them with citations — no web search or extra AI lookup needed for attached documents.
+  - **About my agent:** name/version, creator/owner, website, greeting, active brain + full provider fallback chain,
+    reply language, orb/live-screen state, budgets, features enabled, current foreground window, memory/source/doc
+    counts, owner details table, provider health and feature switches.
+  - Existing `/api/dashboard`, `/api/report`, `/api/health` stay compatible (extended with audit + analytics).
+- **Tests:** new `tests/test_deep_owner_portal.py` (7 tests) covers owner seeding/idempotency/search/context, Google
+  Forms plan + browser flow, greeting + Settings toggles, current-window/Chrome-tab context, existing-Chrome focus,
+  PDF/URL/GitHub managed sources + removal, and the portal HTTP API (auto-login cookie, charts/analytics, audit
+  log, memory add/delete, source add/remove, PDF upload/search, CSRF/content-type validation). Offline suite:
+  **612 passed**. UI smoke: **41/41**.
+
+## New in 0.14.0: hideable orb, Hinglish replies, lower Live voice cost, honest $0 accounting, clean Doctor
+
+- **Hide/show the floating orb — `Ctrl+Alt+H` (or tray → Show Deep orb).** The orb and on-screen answer cards can now
+  be hidden while Deep keeps listening, talking, executing tasks and sitting in the tray. A Yes/No confirmation still
+  appears even while hidden, so a task can never stall on an invisible prompt. Settings → Live partner has **Show
+  floating orb + on-screen answers** and **Show / hide orb shortcut**; config is `VANI_ORB_VISIBLE` (default `true`)
+  and `VANI_ORB_HOTKEY` (default `ctrl+alt+h`). Grouped with the existing shortcuts: `Ctrl+Alt+Space` listen,
+  `Ctrl+Alt+X` stop work, `Ctrl+Alt+T` typing bar, `Ctrl+Alt+H` orb, `Ctrl+Alt+9` full quit. Live-verified: synthetic
+  `Ctrl+Alt+H` logged `[orb] hidden` then `[orb] shown` and saved `VANI_ORB_VISIBLE` back to `true`.
+- **Hinglish / reply-language control (`VANI_REPLY_LANGUAGE`, `vani/language.py`).** Pick **Auto** (match the user's
+  language; an explicit Hindi/Hinglish sentence now gets natural Hinglish, never formal English), **Hinglish**
+  (always short Roman Hindi + English), **Hindi** (Devanagari) or **English** in Settings → Live partner → Reply
+  language. The rule is appended to the Gemini Live system prompt and every background Agent prompt (including the
+  desktop-tools upgrade), without mutating the global base prompt. This PC’s `.env` uses `hinglish`. Custom
+  instructions still come after the language rule so personal preferences always win.
+- **Cheaper Live voice without any budget cap.** A real log turn re-sent **112,487 tokens ($0.101)** and another
+  39,453 ($0.035) because screen frames accumulated for the whole open conversation. Fixes:
+  - `vani/screen_stream.py`: unchanged screen frames are skipped with a 32×18 grayscale signature; an unchanged
+    screen is resent at most once per heartbeat (default 12 s); streaming pauses after 45 s without user/assistant/tool
+    activity. Tunables: `VANI_LIVE_SCREEN_IDLE=45`, `VANI_LIVE_SCREEN_HEARTBEAT=12`.
+  - `vani/conversation.py`: **root-cause fix** — `send_frame()` no longer bumps `last_activity` (screen frames are
+    not user activity and were preventing both the idle screen pause and the conversation idle timer); Live setup
+    now defaults to compression trigger 16,000 / keep 8,000 tokens (was 24,000 / 10,000).
+  - `vani/usage.py`: Live context hygiene reset threshold `VANI_LIVE_HARD_TOKENS` lowered **40,000 → 18,000**
+    (fresh reconnect after a turn that re-sent more than that). This is not a money cap: `VANI_DAILY_BUDGET=0` /
+    `VANI_HOURLY_BUDGET=0` still mean unlimited, voice is never paused by spend, and cost logging continues.
+  - Startup log now prints the exact policy: `[config] live screen: on (every 1.5s while active; unchanged frames
+    skipped, heartbeat 12s, pauses after 45s idle; in memory only)`.
+- **True $0 accounting for free models (`vani/usage.py`).** SenseNova public-beta models (`sensenova-*`) and
+  OpenRouter `:free` models are logged at **$0.000000** in `cost.csv` and the dashboard instead of the conservative
+  generic $2.50/$10 per 1M tokens rate. DeepSeek Go list prices stay built in; other paid models keep the generic
+  estimate; `VANI_PRICE_AGENT_IN` / `VANI_PRICE_AGENT_OUT` still override everything.
+- **Dead API keys cleaned up + smarter Doctor.** Disabled the failing provider keys in `.env` by commenting their
+  lines with a dated reason and preserving the original values in comments (xAI 400 invalid key; Hyperbolic 401
+  invalid credentials; SambaNova 402 payment method required; Mistral 429 rate limit; OpenAI 429 no credits). Active
+  configured chain is now six live-working providers: **SenseNova → NVIDIA Nemotron → OpenCode Go → Groq →
+  OpenRouter → Gemini**. Deep Doctor’s live provider check also verifies the configured model appears in `/models`
+  and reports `0 failed` with this chain (Chrome Bridge warning clears once Deep is running). To re-enable a provider,
+  uncomment its `.env` line and add billing/credits or replace the key.
+- **COM warning investigated (`Windows fatal exception: code 0x8001010d`).** This is
+  `RPC_E_CANTCALLOUT_ININPUTSYNCCALL`, a handled Windows first-chance COM exception raised by the shell/Qt while the
+  main thread is in `app.exec()` (observed right after `[vani] ready` and after Live turns). The process stays alive,
+  the supervisor does not restart it, and voice continues; it is not an app crash. Genuine crashes appear as
+  `access violation` or a non-zero exit code followed by a `[supervisor] ... VANI stopped ... starting her again`
+  line. Diagnostic logging stays enabled; no code workaround was needed.
+- **Tests:** 4 new tests (605 total) cover hidden-orb/confirmation flow, `Ctrl+Alt+H` binding/signal, orb/language
+  Settings save, reply-language rules in Agent + Live setup, frame dedupe/heartbeat/idle pause, `send_frame` activity
+  fix, $0 free-model accounting, and the 18k Live context guard. Budget fixtures now use a fixed midday clock so they
+  stay deterministic just after local midnight. UI smoke: **41/41**.
+
+## New in 0.13.5: full quit shortcut — Ctrl+Alt+9
+
+- **Press `Ctrl+Alt+9` anywhere in Windows to completely close Deep.** It does the same safe full quit as tray
+  **Quit Deep**: writes `quit.flag` first (so the supervisor does **not** restart Deep), unregisters all global
+  hotkeys, stops the microphone listener, Live conversation, screen stream, services, tray icon and floating orb,
+  then exits. It is different from:
+  - `Ctrl+Alt+X` — stop only the current work/listening; Deep keeps running.
+  - `Esc` twice — emergency stop current tasks; Deep keeps running.
+  - clicking `×` on the pill — stop the current listening/answer; Deep keeps running.
+- **Configurable:** `VANI_QUIT_HOTKEY` in `.env` (default `ctrl+alt+9`; Settings → Live partner → **Quit Deep
+  shortcut**). Other shortcuts: `VANI_HOTKEY` (listen, `ctrl+alt+space`), `VANI_STOP_HOTKEY` (`ctrl+alt+x`),
+  `VANI_TYPE_HOTKEY` (`ctrl+alt+t`). The tray menu item now shows the active shortcut: **Quit Deep  (ctrl+alt+9)**.
+- **Implementation:** `Config.quit_hotkey` loaded from `VANI_QUIT_HOTKEY`; `Bridge.quit_requested` Qt signal carries
+  the hotkey callback safely from the Win32 hotkey thread to the Qt main thread, where `quit_vani()` marks quit and
+  calls `app.quit()`; `_hotkey_bindings()` registers `"quit": ("ctrl+alt+9", bridge.quit_requested.emit)` alongside
+  listen/stop/type. `parse_hotkey("ctrl+alt+9")` → `Ctrl+Alt+9`.
+- **Live verification on this PC:** after restart, log showed `[hotkey] ctrl+alt+9 -> quit`; synthetic global
+  `Ctrl+Alt+9` closed all 4 Deep/supervisor processes (0 remaining), unregistered hotkeys, and supervisor logged
+  `Vani was quit from the tray; not restarting` — it did **not** restart. Deep was then started again fresh at
+  21:15:13 with the hotkey registered and `[vani] ready`.
+- **Tests:** one new test (`test_quit_hotkey_binding_and_queued_signal`) plus updated defaults/Settings/hotkey-parser
+  assertions. Offline suite: **601 passed**. UI smoke: **41/41**.
+
+## New in 0.13.4: live API check, order SenseNova → Nemotron → OpenCode, refreshed models
+
+- **Requested priority order is live in `.env`:** `VANI_PROVIDER=sensenova` and
+  `VANI_FALLBACK_ORDER=nvidia,opencode`. The configured chain now starts:
+  **1. SenseNova** (`sensenova-6.9-flash`) → **2. NVIDIA Nemotron** (`nvidia/nemotron-3.5-super-vl-120b-a12b`) →
+  **3. OpenCode Go** (`deepseek-v4.1-flash`) → Groq → OpenRouter → SambaNova → Mistral → xAI → Hyperbolic → Gemini →
+  OpenAI.
+- **All 11 configured providers were checked live (real API calls, 20 Dec 2026, no keys printed):**
+
+  | Order | Provider | Model tested | Live result |
+  |---:|---|---|---|
+  | 1 | SenseNova | `sensenova-6.9-flash` | ✅ `/models` 4 models, chat OK 2.7 s, **tool call OK 1.6 s** |
+  | 2 | NVIDIA Nemotron | `nvidia/nemotron-3.5-super-vl-120b-a12b` | ✅ `/models` 33 models, chat OK 1.5 s, **tool call OK 1.5 s** |
+  | 3 | OpenCode Go | `deepseek-v4.1-flash` | ✅ chat OK 1.9 s, **tool call OK 2.9 s** (Go has no `/models` list check) |
+  | 4 | Groq | `openai/gpt-oss-120b` | ✅ `/models` 11 models, chat OK, **tool call OK** |
+  | 5 | OpenRouter | `nvidia/nemotron-3.5-super-vl:free` | ✅ `/models` 448 models, chat OK, **tool call OK** |
+  | 6 | SambaNova | `gpt-oss-120b` | ⚠️ `/models` OK (4 models); chat **HTTP 402 payment method required** |
+  | 7 | Mistral | `mistral-small-latest` | ⚠️ `/models` OK (51 models); chat **HTTP 429 rate limit exceeded** |
+  | 8 | xAI | `grok-3-mini` | ❌ **HTTP 400 Incorrect API key provided** |
+  | 9 | Hyperbolic | `meta-llama/Llama-3.3-70B-Instruct` | ❌ **HTTP 401 invalid credentials** |
+  | 10 | Gemini | `gemini-3.5-flash-lite` | ✅ `/models` 75 models, chat OK 2.5 s (also Deep's voice/listening provider) |
+  | 11 | OpenAI | `gpt-5.4-mini` (auto) | ⚠️ `/models` 95 models; chat **HTTP 429 no credits remaining** |
+
+- **Stale models replaced with live-verified current ones** in `vani/providers.py`, `.env.example` and this PC's
+  `.env`:
+  - NVIDIA: old `nvidia/llama-3.3-nemotron-super-49b-v1.5` returned **HTTP 410** → now
+    `nvidia/nemotron-3.5-super-vl-120b-a12b` (also options: `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`,
+    `nvidia/nemotron-3.5-lightning-30b-a3b`; all three verified chat + tool calling; `nemotron-3-ultra-550b-a55b`
+    returned 400, `nemotron-3.5-decision-8b` 404, `nemotron-3.5-bolt-e4b` timed out).
+  - Groq: old `llama-3.3-70b-versatile` returned **HTTP 404** → now `openai/gpt-oss-120b`
+    (options `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`; all verified chat + tools).
+  - OpenRouter: old `nvidia/llama-3.3-nemotron-super-49b-v1:free` returned **HTTP 404** (retired) → now
+    `nvidia/nemotron-3.5-super-vl:free` (plus free Nano Omni and Lightning options; all verified chat + tools).
+  - SambaNova: model refreshed to `gpt-oss-120b` (its `/models` now lists GLM-5.3, MiniMax-M3.1-Flash,
+    gemma-4-31B-it, gpt-oss-120b); the account still needs a payment method before chat works.
+- **Invalid/limited keys were left in `.env` untouched** (xAI, Hyperbolic, OpenAI credits, SambaNova billing,
+  Mistral 429); automatic fallback logs the failure and moves to the next provider. Replace or clear those keys if
+  you want a clean Doctor report.
+- **Test isolation fixed for real populated `.env`:** `PYTHON_DOTENV_DISABLED=1` is now honored by
+  `config.load_config()` and `agent.py`'s import-time `load_dotenv`, and all provider prefixes (including
+  `SENSENOVA_`) are cleared in test fixtures, so offline tests never read the user's real keys or `.env`.
+- **Tests:** `tests/test_deep_providers.py` now 12 tests (added the exact top-three order assertion); default-model
+  and Settings assertions updated to the refreshed models. Offline suite: **600 passed**. UI smoke: **41/41**.
+
+## New in 0.13.3: SenseNova API provider (free public beta, high limit)
+
+- **New provider `sensenova` — SenseNova / SenseTime**, now one of **16 AI providers** in the unified
+  OpenAI-compatible layer (`vani/providers.py`). Default endpoint `https://token.sensenova.ai/v1`; mainland-China
+  keys can override with `SENSENOVA_BASE_URL=https://token.sensenova.cn/v1`. Models verified from the official docs
+  (20 Dec 2026): **`sensenova-6.9-flash`** (default; stronger multimodal agent) and
+  **`sensenova-6.8-flash-lite`** (lighter/faster, also draws from a separate free Flash-Lite points pool).
+  `sensenova-u1.6-lite` is image-generation only and is not used as a chat model.
+- **Free during public beta** with generous rolling point quotas (docs list a general pool of 120k points / 5 h and
+  1.2M / week, plus a Flash-Lite exclusive pool of 60k / 5 h and 600k / week; subject to SenseTime's console terms).
+  Get a key at <https://platform.sensenova.ai/console/keys> and paste it in **Settings → AI providers → SenseNova
+  (SenseTime)** (or set `SENSENOVA_API_KEY` in `.env`).
+- **Reasoning tuned for voice speed:** SenseNova enables thinking mode by default (`reasoning_effort=high`). Deep
+  sends `reasoning_effort="low"` for agent tool-calling steps, `"none"` for fast router/guard calls, and enough
+  `max_tokens` (8192 for program writing, 4096 for honest stops, at least 512 for shared helper calls) so hidden
+  reasoning cannot crowd out the visible answer. Multi-turn tool calls send back only `content` + `tool_calls`
+  (never `reasoning_content`), matching SenseTime's recommended practice.
+- **Everywhere a provider belongs:** Settings and Onboarding show the SenseNova key/model row (model dropdown plus
+  free-text override); `SENSENOVA_API_KEY`/`SENSENOVA_MODEL`/`SENSENOVA_BASE_URL` are supported; aliases
+  `SenseTime`, `Sense Nova`, `SenseNova AI`, `sn` resolve to `sensenova`; encrypted sync carries `SENSENOVA_*`
+  keys; Deep Doctor's missing-key hint mentions SenseNova; provider ordering puts SenseNova right after OpenCode Go.
+- **This PC's `.env`:** `VANI_PROVIDER=sensenova`, `SENSENOVA_MODEL=sensenova-6.9-flash` and an empty
+  `SENSENOVA_API_KEY=` placeholder were added (no existing key changed). The key was not available to the assistant,
+  so until it is pasted the automatic chain keeps using **OpenCode Go V4.1 Flash** as the active provider; once the
+  key is saved, **SenseNova becomes Main AI** and OpenCode Go remains the first fallback.
+- **Tests:** `tests/test_deep_providers.py` grew from 8 to 11 (registry/aliases/options, chain + config precedence,
+  Settings UI save, fake-HTTP checks that SenseNova requests include tool calling + `reasoning_effort=low`/`none`).
+  Updated onboarding (16 rows) and encrypted-sync (`SENSENOVA_API_KEY`) assertions. UI smoke: **41/41**.
+
+Offline suite at 0.13.3: **599 tests** (596 + 3 new in `tests/test_deep_providers.py`). UI smoke: **41/41**.
+Note: no live SenseNova key was present on this PC, so endpoint/model verification used the official docs and a
+local OpenAI-compatible fake server, not a paid/real SenseNova call. Paste a key in Settings to go live.
+
+## New in 0.13.2: remove all budget limits (unlimited mode)
+
+- **`VANI_DAILY_BUDGET=0` and `VANI_HOURLY_BUDGET=0` now mean NO LIMIT.** `usage.limits()` also accepts
+  `off`, `none`, `unlimited`, `no`, `false`, `disabled`, `no limit` (case-insensitive) as unlimited. With a limit
+  of 0, `usage.blocked()` always returns `""`; `check_turn` never stops the conversation for money (only cost
+  logging, the expensive-turn note and the >40k-token context trim remain). Cost logging in `cost.csv` and the
+  dashboard stay active so you can still see spending.
+- **Voice/typed commands to remove limits** (local, work even while paused): “remove all budget”, “remove all
+  budgets”, “remove budget”, “turn off budget”, “disable budget”, “no budget”, “unlimited budget”, “remove budget
+  limits”, “no spending limit” → clears both daily and hourly limits; “remove daily budget” / “turn off daily
+  limit” / “no daily budget” and “remove hourly budget” / “turn off hourly limit” / “no hourly limit” clear just
+  that one; “set daily budget to 0” or “hourly budget 0” also clears it. `usage.run("off")` writes
+  `VANI_DAILY_BUDGET=0` and `VANI_HOURLY_BUDGET=0` to `.env` and applies them live.
+- **Settings → Live partner → Budget:** both spin boxes now go down to **$0.00**, shown as **“No limit”**
+  (`specialValueText`); saving `0` writes 0 to `.env`. Setting a positive value later re-enables that cap.
+- **Accurate pause help:** the pause message now suggests the matching command — hourly pause → “increase hourly
+  budget by 1 (or 'remove all budget')”, daily pause → “increase daily budget by 2 (or 'remove all budget')” — and
+  points to Settings → Live partner → Budget / midnight reset.
+- **`.env.example`** now ships with `VANI_DAILY_BUDGET=0` and `VANI_HOURLY_BUDGET=0` (no budget by default);
+  the spending guard is entirely opt-in via env or Settings. This PC’s `.env` has been set to 0/0.
+- **Tests:** `tests/test_deep_budget.py` grew from 7 to 10 (remove-all parsing, unlimited limits/blocked/check_turn,
+  Settings No-limit controls and re-enabling a cap).
+
+Offline suite at 0.13.2: **596 tests** (586 + 10 in `tests/test_deep_budget.py`). UI smoke: **41/41**.
+
+## New in 0.13.1: budget guard fixes — what to do when “Voice paused: today's budget is used up”
+
+The spending guard compares today's recorded spend in `%LOCALAPPDATA%\Vani\cost.csv` (voice turns + AI agent calls)
+against `VANI_DAILY_BUDGET` (default $3) and the rolling hour against `VANI_HOURLY_BUDGET` (default $1), and resets
+by itself at local midnight.
+
+- **Raise it instantly, even while paused:** press **Ctrl+Alt+T** (typing bar) and type
+  **“increase daily budget by 2”** (or “set daily budget to 6”, “increase hourly budget by 0.5”). The local command
+  updates `.env` and the running app immediately — voice wakes again on the next try, no restart needed.
+  **“show my budget”** reports today's spend, the hourly spend, what's left and whether voice is paused.
+- **Settings controls:** Settings → **Live partner (Skydive-style)** now has **Daily budget ($/day)** and
+  **Hourly budget ($/hour)** spin boxes (saved to `.env` as `VANI_DAILY_BUDGET` / `VANI_HOURLY_BUDGET`).
+- **No more wasted paid turns while paused:** previously the tray/hotkey “Listen now” path opened the Live
+  websocket without checking the budget, so each click connected, used one billable turn, and was closed again by
+  the guard. `Worker.open_talk` now checks `usage.blocked()` before opening: it replies with exact instructions
+  (typing bar command or Settings path) and never opens a paid conversation while the budget is exhausted.
+- **Clear instructions everywhere:** the pill, Windows notification and budget-stop message now say:
+  “Voice paused: … Fix it now: press Ctrl+Alt+T and type 'increase daily budget by 2' (or 'set daily budget to 6'),
+  or open Settings → Live partner → Budget. It also resets by itself at midnight.”
+- **Live prompt:** the Live model knows budget quick commands (“show my budget”, “increase daily budget by 2”) and
+  is told never to guess budget numbers — it routes them to the local command so Deep's real spending guard answers.
+
+Offline suite at 0.13.1: **593 tests** (586 + 7 in `tests/test_deep_budget.py`). UI smoke: **41/41**.
+
+## New in 0.13.0: Skydive-style live partner — live screen view, on-screen guidance, typing bar, custom rules
+
+OpenAI's **Skydive** (the ChatGPT desktop computer-use partner built from the October 2025 **Sky** acquisition)
+was studied from OpenAI's “Meet Skydive” announcement, the ChatGPT Learn Skydive docs, the Help Center guide and
+The Verge's hands-on. Deep now has the same core way of working with you on screen:
+
+- **Live screen view (`vani/screen_stream.py`).** While the Gemini Live conversation is awake, Deep sends a small
+  JPEG frame of the primary screen (960 px wide, quality 55) every 1.5 s as `realtimeInput.video`, so she sees
+  what is on screen continuously while you talk and while background tasks work. Frames are kept in memory only
+  (never written to disk), pause automatically when the conversation sleeps, the budget guard blocks AI work, or
+  you say “stop watching my screen” (“watch my screen again” resumes). Toggle: Settings → Live partner, or
+  `VANI_LIVE_SCREEN=false` / `VANI_LIVE_SCREEN_INTERVAL`. Verified live: a synthetic screen frame reading
+  “HELLO SKYDIVE 123” was correctly read back by Gemini Live.
+- **Point at things on screen (`vani/guide.py`, `annotate_screen`).** Local Windows OCR finds a label/control on
+  the current screen (one screenshot + one OCR pass; nothing leaves the PC for locating) and Deep draws a
+  Skydive-style pointer over it: **arrow, circle, box, highlight, underline or pointer** plus an optional text
+  bubble. Say “point to the Save button”, “circle Download on my screen”, “underline the mic icon”, “highlight
+  the search bar”, “show me where Save is on screen” (or the Live model calls `annotate_screen` with a short
+  label). If it isn’t visible, she says so honestly. The local quick commands are in `vani/commands.py`
+  (`annotate`), and OCR boxes come from `vision.find_text`/`guide.locate_in_ocr`.
+- **Persistent, restyleable screen notes & drawings (`vani/screenart.py`, `vani/artoverlay.py`).** Notes,
+  drawings and annotations now **stay until you clear them** (Skydive-style; the repaint timer stops once the
+  drawing animation ends, so persistent art costs no CPU). Write with **bubbles** (“write on the screen in a dark
+  bubble: …” / `background`), custom sizes (“in huge text”, small/medium/large/huge) and colours (“write in red
+  on the screen: …”). Change the newest note: “write that in red”, “make the text blue”, “make it way bigger” /
+  “smaller”, “give it a blue bubble”, “add a dark background”. Remove just the newest: “get rid of that”,
+  “remove the last note”, “clear that” (`action="clear_last"`); “clear the screen” / “remove the drawing” clears
+  everything. `screen_art` tool accepts `action` draw/write/restyle/clear_last/clear, `background`, `size`,
+  `stay`, `position`, `color`, `subject`, `text`.
+- **Floating typing bar — type or talk in the same session (`vani/commandbar.py`).** Press **Ctrl+Alt+T** (or
+  tray → “Type to Deep”) from any app to open a small floating bar at the top of the screen. Enter sends, Esc
+  hides. If the Live voice conversation is awake the typed text goes straight into that same session (so you can
+  correct/steer mid-task just like Skydive); otherwise it starts a normal typed task. Shortcut configurable with
+  `VANI_TYPE_HOTKEY`.
+- **Double-Esc emergency stop (`vani/hotkeys.py`).** Pressing **Esc twice within one second** closes the typing
+  bar and stops the current work (tasks, Live audio, game/meeting) — implemented by polling
+  `GetAsyncKeyState(VK_ESCAPE)` on the hotkey thread, with no low-level keyboard hook. Disable with
+  `VANI_DOUBLE_ESC=false`.
+- **Full-quit shortcut — Ctrl+Alt+9 (`vani/hotkeys.py`, `vani/app.py`, `VANI_QUIT_HOTKEY`).** Closes Deep
+  completely from any app: same safe quit as tray **Quit Deep** (stops mic, orb, Live session, services, hotkeys,
+  and prevents the supervisor restarting). Configurable in `.env` / Settings → Live partner → Quit Deep shortcut.
+- **Custom instructions (`VANI_CUSTOM_INSTRUCTIONS`, Settings → Live partner).** Standing rules/preferences
+  (“Use Apple Mail for email. Keep answers short.”) are appended to the Gemini Live system prompt and to every
+  background agent’s system prompt (and survive system-prompt upgrades). Multi-line text is stored safely in
+  `.env` using `\n` escapes.
+- **Action speed (`VANI_ACTION_SPEED`).** Deliberate / Balanced / Fast controls the mouse glide (smooth eased
+  movement instead of a jump) and paste settle timing in `system._mouse` / `desktop._paste_text`, independent of
+  the AI model — like Skydive’s mouse speed slider. Selectable in Settings → Live partner.
+- **Session controls (`vani/session.py`).** “reset your memory” / “start a fresh session” clears conversation
+  history, the Live session handle, screen art and any running game; “stop watching my screen” / “screen off”
+  and “watch my screen again” / “screen on” pause and resume live screen frames. The Live prompt teaches the
+  model to route these local commands and explains the live view and annotation tools.
+- **Side-by-side with Skydive:** Deep still differs in that it uses its existing multi-provider/agent stack
+  rather than GPT-6 native computer-use speed tiers, its annotation overlay is click-through (remove by voice
+  rather than hovering an X), and usage is guarded by Deep’s own budgets/cost log rather than ChatGPT plan
+  limits.
+
+Offline suite at 0.13.0: **586 tests** (563 + 23 in `tests/test_deep_skydive.py`). UI smoke: **39/39**.
+
+## New in 0.12.2: drawing & writing over any screen + games Deep actually plays with you
+
+You no longer get “I’ll open a website for you” for drawing or games. Deep now draws on top of whatever is open
+and plays six games against you in her own window.
+
+- **Screen drawing & handwriting overlay (`vani/screenart.py`, `vani/artoverlay.py`).** A transparent,
+  click-through, always-on-top window (`WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE`, verified on
+  Windows) covers the screen without taking focus or blocking the mouse. Say **“make a drawing on my screen
+  randomly”**, “draw a cat on my screen”, “sketch a house at the top right”, “make a doodle in blue”, etc.
+  Built-in vector sketches (28): cat, dog, house, sun, flower, star, heart, smiley, tree, car, rocket, fish,
+  butterfly, rainbow, cloud, moon, mountain, robot, bird, ice cream, pizza, boat, balloon, crown, ghost, music
+  note, lightning, spiral — plus a unique procedural **random doodle** (loops, stars, waves, dots) every time
+  `random` is chosen. Strokes draw themselves one by one with a pen effect, have bright colours with a dark halo
+  (readable on dark and light apps) and fade after ~18 s. Placement is random (avoiding recent art) unless you
+  name a place (top left, center, bottom right, …).
+- **Writing words on the screen.** “write on the screen: Pancho is a real boss”, “write ‘Pancho is a real boss!’
+  on my screen”, “Pancho is a real boss, write on the screen”, “screen par likho: …” write the **exact words**
+  (case, punctuation and Devanagari/Unicode preserved) in a handwriting font (Segoe Print / Ink Free / Comic
+  Sans MS), rotated slightly, at a random free spot on the open screen (or where you say: top right, center…).
+  Long text wraps to at most 4 lines and scales down (limit 240 characters). “clear the screen” / “erase the
+  drawing” wipes it at once. Text is never logged and nothing opens.
+- **Live voice tools.** The Gemini Live conversation has `screen_art` (`subject`, `text`, `position`, `color`,
+  `clear`, `user_words`) and an explicit prompt: drawing/writing is never a browser task, text stays verbatim.
+  The local quick parser handles the same commands when the job goes through `start_task` or typing, so both
+  paths work.
+- **Games Deep plays with you (`vani/gamehub.py`, `vani/gamewindow.py`).** Six complete games in a dark,
+  always-on-top Qt window — you can **click** the board/cards/keys/buttons or **just say your move** (Live tool
+  `play_game` with `start` / `move` / `restart` / `stop` / `status`); Deep answers immediately, no AI call needed
+  for game logic:
+  - **Tic-Tac-Toe** (also “zero kata”, “XO”, “x and o”): perfect minimax (hard, default) / medium / easy;
+    Deep is O, you are X; say “you start” to let her open. Click a square or say center/top left/bottom right/1-9.
+  - **Connect Four**: 6×7 board, gravity, four-in-a-row detection, alpha-beta AI that blocks and takes wins;
+    click a column or say “column 4” (1-7).
+  - **Rock-Paper-Scissors**: first to 3 by default (“best of 5”, “first to 2”, “one round”); recognizes rock/stone,
+    paper/kagaz, scissors/kainchi; click the cards or speak.
+  - **Guess the Number**: Deep thinks of a number (1-100, or “between 1 and 50”) and answers higher/lower;
+    or say “you guess” and she binary-searches your number while you say higher/lower/correct. Compound number
+    words (“forty two”) work. On-screen Lower/Correct/Higher buttons in Deep-guesses mode.
+  - **Hangman**: 42-word bank with category hints, gallows that draws itself letter by letter, A-Z on-screen
+    keyboard, letter or whole-word guesses, 6 lives; click keys or say “letter A”.
+  - **Memory Match**: 4×4 cards (8 pairs); Deep remembers every card shown and takes her turn after your miss;
+    click cards or say “flip 5”; pairs are tracked and the winner is announced.
+  Every game shows a live status line, score, hover feedback and a hint; “play again”/“rematch” resets the round
+  (scores persist across rounds/rematches), “stop game”/Esc/window X closes it. When a game is active, short
+  voice moves (“center”, “rock”, “42”, “letter A”, “higher”, “column 4”, “flip 5”, “play again”) are routed
+  straight to the game in typed/Whisper mode too; clicks make Deep react in a live voice conversation. Tray →
+  **Tools → “Draw on screen & play games”** has one-click entries for every drawing action and game.
+
+- **Clean exit (no crash on Quit Deep).** The live log showed a native `Windows fatal exception: access
+  violation` with `<no Python frame>` at the moment of quitting. The `keyboard` library's low-level Windows
+  keyboard hook could fire its ctypes callback during interpreter teardown. Global hotkeys now use Win32
+  `RegisterHotKey` on a small dedicated message-loop thread (`vani/hotkeys.py`) that unregisters cleanly on
+  stop; the microphone listener (`Listener.stop`), alert watcher (`AlertWatcher.stop`), Live conversation, UIA
+  worker and Qt overlays are also shut down in order on quit so no native callback runs while Python exits.
+
+Offline suite at 0.12.2: **563 tests** (534 + 29 in `tests/test_deep_screenplay.py`). UI smoke: **32/32**
+(includes hotkey register/fire/unregister, art overlay rendering, click-through attributes, all 6 game windows
+and real board click routing).
+
+## New in 0.12.1: reliability fixes from real everyday use
+
+After 0.12.0 was used for real work, the live log and Windows event state showed a few concrete causes behind
+“mic not working”, wrong app opens, slow dictation and random exits. 0.12.1 fixes those causes:
+
+- **One UI Automation thread (`vani/uia.py`).** UIA/COM used to be initialized and torn down on changing
+  threads while cached control objects survived, producing `COMError (-2147220991)` and native access-violation
+  crashes. All UIA work (desktop state, system tray/alerts, coding window text, workflows, Filmora eyes) now
+  runs on one long-lived `deep-uia` worker through `uia_call(fn, *args, timeout=...)`; COM is initialized once
+  and never uninitialized while controls are alive. Encountered exceptions are re-raised to the caller.
+- **Strict, Win32-based window matching (`vani/desktop.py`).** Window listing uses Win32/process metadata (no
+  COM), includes minimized windows, skips cloaked/tool/own windows, and matches canonical app names/aliases and
+  exact exe hints instead of fuzzy difflib. “Microsoft Word” can no longer open “Microsoft To Do”; browser tabs
+  whose titles merely mention an app never count as that app; unknown or misspelled apps fail honestly. Start
+  Menu shortcuts are matched exactly (and never from Uninstall entries).
+- **Fast exact dictation.** “write this …”, “type this …”, “write this in Notepad: …”, Hindi “likho: …” are
+  parsed locally before punctuation cleanup, so wording, numbers, punctuation and Hindi text are preserved.
+  The Live voice tool `type_text` (and `Worker._tool("type_text")`) pastes the exact text straight into the app
+  in front (or a named app) with `desktop.type_text_now` — no agent job, no model round-trip. Dictating into
+  Deep’s own settings/dialog, the desktop, secret-looking windows (`.env`, credentials, password managers) is
+  refused; Trust Center pause and `never_submit` rules are honored; typed text is never written to the log.
+  `_paste_text` waits adaptively (0.4–1.4 s) before restoring the previous clipboard, so slow apps receive the
+  paste reliably.
+- **Reliable window controls.** Local commands and agent tools can **maximize**, **minimize** and **close**
+  apps/windows (`maximize Word`, `minimize this window`, `close Chrome`, `close Claude and VS Code`). Closing
+  always asks for confirmation first; results are checked (foreground/zoomed/iconic/handle) and reported
+  honestly.
+- **“Open Deep settings”** opens Deep’s own Settings dialog via a named Win32 event / `--settings` fallback
+  (never a web search or `chat.deepseek.com`). The Live voice model gets an `open_settings` tool for it.
+- **Smarter voice setup.** Live setup now requests high speech-onset/end sensitivity with 550 ms silence and
+  300 ms prefix padding. Listener has sensitivity levels: **high** (default; catches soft speech and quiet
+  mics), **normal** (previous default) and **low** (noisy rooms), selectable in Settings → Listening along
+  with the **Microphone** device (system default or any input device; missing devices fall back to default and
+  are logged). `test microphone` records 1.2 s and reports the selected device, peak/RMS and an honest silence
+  warning. `Deep Doctor` shows the selected device/sensitivity and does a live level check.
+- **No silent automatic model upgrade.** Complex tasks only try `VANI_STRONG_MODEL` when it is explicitly set;
+  0.12.0’s implicit V4.1 Flash → V4 Pro upgrade caused 402 errors on the OpenCode Go key, so it was removed.
+- **Stay running.** Desktop and Startup shortcuts now launch `pythonw -m vani --supervise`, so a crash is
+  restarted instead of leaving the mic/tray dead. Uncaught thread exceptions are written to `vani.log` with the
+  thread name. Dashboard task history orders equal timestamps deterministically by id.
+
+Offline suite at 0.12.1: **534 tests** (509 existing + 25 in `tests/test_deep_reliability.py`); UI smoke 22/22
+(0.12.2 grows these to 562 and 31/31).
+
+## New in 0.9.0: five everyday superpowers
+
+All five are reachable by voice, typed commands or the tray **Tools** menu. Local actions cost zero tokens; the
+AI-assisted steps make one small model call that is counted against the same daily/hourly budget.
+
+1. **Smart selection actions (`vani/selection.py`)** — select text in Chrome, Word, Notepad, Gmail or any app and
+   trigger an action from the tray **Tools → Selected text** menu or the voice commands above. Deep copies the
+   selection with Ctrl+C, sends only that text to the model, and pastes the result back over the selection for
+   fix/translate/polite/shorten/professional/friendly/bullets. Reply, summarize and explain are never pasted over
+   the source: they are shown and copied to the clipboard. Selections over 8,000 characters or containing
+   passwords/keys/tokens are refused before any model call. Uses your intended language (English, Hindi, Hinglish).
+2. **Personal memory vault (`vani/vault.py`)** — facts and preferences are stored locally in
+   `%LOCALAPPDATA%\Vani\vault.dat`, encrypted with Windows DPAPI (only your Windows account can unlock it;
+   plaintext fallback only if DPAPI is unavailable). Relevant facts are added to the agent's context automatically
+   (for example when filling forms), capped at ~700 characters per task so unrelated memories cost no tokens.
+   Commands: remember / ask / recall / forget / clear (clearing asks for confirmation). Case of values is kept.
+3. **Watch & Act, reminders and routines (`vani/watchers.py`)** — persisted in `watchers.json` and driven by one
+   background thread in the tray app:
+   - **Text watch (zero tokens):** “watch this page for `<text>`” checks `document.body.innerText` (case-insensitive)
+     in that tab every 30 s through the extension and notifies once when it appears.
+   - **AI-written page watch:** “watch this page and tell me when `<condition>`” asks the model once for a safe,
+     read-only JavaScript expression using the page's current text, validates it (single expression, no
+     assignments, clicks, navigation, fetch, cookies or storage), then polls locally with zero further tokens.
+   - **Reminders:** one-time “remind me in N minutes/hours to …” or “remind me at 4:30 pm to …”.
+   - **Routines:** “every day / morning / evening / night / monday… at 9 am `<command>`” runs that command at that
+     time (once per day) through the normal task pipeline.
+   - Watchers stop themselves and tell you if the tab closes, the bridge disconnects, or five checks fail.
+     `list watchers` shows everything; stop by “stop watching”, “stop all reminders”, or “stop routine 2”.
+4. **Recorded workflows (`vani/workflows.py`)** — “learn this as `<name>`” starts recording every successful
+   Chrome action Deep performs (navigate, new tab, click, type, select, key, scroll, back), “save learning” stores
+   the recipe in `workflows.json` (max 80 steps / 60 workflows), and “run workflow `<name>`” replays it through the
+   extension with **no model calls**. Typed text is never saved: each typing step becomes a slot (`input1`,
+   `input2`, …, or `{{query}}` in a URL) supplied at run time, e.g.
+   `run workflow results check with 2024CS101` or `run workflow pair form with input1=first, input2=second`.
+   Replay verifies each target from the live page state, stops at the first missing element with the step number,
+   and asks for confirmation before clicking anything that looks like submit/send/pay/delete/apply/book.
+   Recording ignores replay actions, and replay refuses a tab owned by another task.
+5. **Study mode (`vani/study.py`)** — reads the current page or YouTube lecture (captions via `youtube.com`'s
+   caption track when available, otherwise the visible page text) and makes:
+   - Markdown **study notes** (overview, key concepts, facts/formulas, examples, exam-style questions, recap),
+   - a multiple-choice **quiz** with the answer key at the end (5 questions),
+   - **flashcards** as an Anki-friendly CSV (UTF-8 BOM, Front/Back columns) for 8–12 cards,
+   - a **simple explanation** in easy words with an analogy,
+   - **topic finding** (“find the part about …”): on a transcript this is local keyword scoring and costs **zero
+     tokens**, returning timestamps/links like `At 1:05 (…&t=65s): …`; on a plain page it returns the closest
+     sentences. Files are saved to `%LOCALAPPDATA%\Vani\notes`; “open latest notes” opens the newest file.
+   Notes/quiz/flashcards/explain each make one structured model call (large source context is clipped to 12,000
+   chars head+tail) and report failures honestly instead of inventing output.
+
+The tray **Tools** menu exposes Selected text, Study, Workflows, Watch & routines, and Memory (remember, recall,
+forget, clear). Everything above uses the existing OpenCode Go client/session headers and budget guard.
+
+## New in 0.12.0: every feature below has its own on/off switch in Settings → Features (32 switches)
+
+Every capability calls `vani/features.py::on(id)` at use time, so switches saved in Settings → Features (or
+`VANI_*` variables in `.env`) take effect immediately for checks and on restart for network/voice settings. The
+default that keeps risky automation safe is OFF for: **Auto-write, Auto-continue, System audio, Remote approvals,
+Encrypted sync** and **Plugin sandbox**; everything else defaults ON. An **Emergency pause** checkbox (or saying
+“pause deep” / “resume deep”) stops new AI tasks until resumed. `.env.example` lists all 32 `VANI_*` switches.
+
+### 1. Coding Companion + Project Brain (`vani/coding.py`, `vani/project_brain.py`)
+- **Roadmap phases:** `make a roadmap for <goal>` writes `roadmap.md` (AI-planned when a brain is available, otherwise
+  a sensible 3-phase plan) in the active project or `%LOCALAPPDATA%\Vani\coding\roadmap.md`. Phases are
+  `## Phase N: title`, prompt text, optional `Tests:` bullets (`pytest -q`, `npm test`, lint/build commands).
+- **Start/run:** `start coding companion in <project folder> [for <goal>]` / `start coding companion` (active
+  project). Deep types the phase prompt into the coding window only when **Auto-write** or **Auto-continue** is ON
+  (Auto-continue also presses Enter). With both off it still watches and runs tests; say `send next phase` to type
+  manually or `coding phase done` to advance.
+- **Screen watching:** `background_watch` (started by the tray app) reads the coding window (UI Automation text,
+  OCR fallback) when **Screen watching** is ON, detects finished phases (“done”, “all tests passed”, “implementation
+  complete”, prompt returned, ✓…), ignores identical repeated screens and runs the phase's tests in the project.
+- **Tests + safety:** tests pass → next phase (auto-sent only when auto-write/continue is ON, otherwise `waiting`).
+  Tests fail → one fix prompt per attempt (with the failing lines), pauses after `max_retries` (2) consecutive
+  failures. Dangerous prompts/test commands (`rm -rf`, `format c:`, `drop database`, `git push --force`, deploy,
+  `curl | sh`, shutdown/diskpart…) are always refused and pause. A used-up AI budget or Trust Center Pause also
+  pauses the companion.
+- **Live Preview:** `coding companion status` / `live preview` → phase, elapsed + phase time, tests
+  (not run / passed / failed), attempts, latest error; shown on the status pill while busy, live dashboard and phone.
+- **Project Brain:** `index project <folder>` builds a local SQLite index (symbols from Python `ast` + JS/TS/Go/
+  Rust/Java regex extractors, files, summaries, imports, git commits) in `%LOCALAPPDATA%\Vani\project_brain.db`;
+  unchanged files are skipped and the indexed folder becomes “my project”. Queries: `where is <name> in my project`,
+  `project search my project for <words>`, `what changed in my project [since …]`, `review my diff` (AI review when
+  available, local heuristic for eval/secrets/bare except/TODO/shell=True/debug prints otherwise), `which files will
+  this change affect`, `update project state` (writes `PROJECT_STATE.md` into the project: architecture map, key
+  files, symbols, commits, TODOs, run hints), `show project state`.
+
+### 2. Screen Vision + OCR (`vani/vision.py`)
+- Local Windows OCR via `winocr` (no upload, ~0.25 s per image): `look at my screen [and <question>]`, `read this
+  image <path>`, `ocr <file>`, `read this pdf <path>` (text layer via pypdf; pages with little text are OCR'd from
+  embedded images), `index this screenshot` / `index screenshot <path>` (OCR note saved in
+  `%LOCALAPPDATA%\Vani\vision` and ingested into the Second Brain), `find "<text>" on screen`, `click "<text>" on
+  screen` (OCR bounding box → screen coordinates → Win32 click; audited). `look` with a question uses the AI fallback
+  chain and otherwise shows the OCR text.
+
+### 3. Phone app + encrypted sync (`vani/phone.py`, `android/`, `vani/sync.py`)
+- **Phone app (Deep Phone):** mobile web app + native Android wrapper at `http://<LAN-IP>:47830/` (binds
+  **`0.0.0.0`** by default for phones on the trusted home Wi-Fi; set `VANI_PHONE_HOST=127.0.0.1` for PC-only).
+  Token-protected (`X-Deep-Token`; random token saved in `%LOCALAPPDATA%\Vani\phone_token.txt` or
+  `VANI_PHONE_TOKEN`; pairing link / dashboard QR includes `?token=`). Pair once by scanning the dashboard QR
+  (PWA or the Android app's built-in scanner), pasting the pairing link, or opening `phone link` — the token is
+  stored in `localStorage` and stripped from the address bar. PWA manifest with PNG 192/512 + maskable icons,
+  shortcut, Android share target (`/share`), service worker `deep-phone-v2` (offline shell), install banner,
+  Change pairing link, offline bar; page polls every 3 s and shows status, active tasks, Coding live preview,
+  notifications (foreground browser notifications too), Approve/Deny for pending questions, quick chips + command
+  box (queues a task in Deep), Pause/Resume and Session report. Android APK (`assets/DeepPhone.apk`, rebuilt by
+  `android/build_apk.py`): WebView shell, QR scanner (ZXing core), paste-link pairing, share-text → command,
+  offline retry — served at `/app.apk`, dashboard `GET /api/portal/phone-apk`, bundled by the installer.
+  Endpoints: `/api/ping`, `/api/state`, `/api/command`, `/api/approvals`, `/api/approve`, `/api/pause`,
+  `/api/report`, `/api/screen/frame.jpg`, `/api/remote/input`, `/api/remote/lock`, `/api/clipboard`,
+  `/api/files`, `/api/files/upload`, `/api/files/download`, `/api/files/delete`, `/manifest.webmanifest`,
+  `/sw.js`, `/pwa-192.png`, `/pwa-512.png`, `/app.apk` (APIs 401 without token; static shell/APK public).
+  0.24.0 adds the tabbed UI (Control/Screen/Files/More), trackpad mode, clipboard sync, Lock PC, file transfer
+  (`Downloads\DeepPhone`), in-app APK update check and **remote-only mode** (normal Quit hides Deep's UI but
+  phone control/commands keep running; tray → Show Deep / Quit completely).
+- **Remote approvals** (default off): when a phone polled in the last 20 s and the switch is ON, a permission
+  question also appears on the phone (`begin_approval`); the Worker’s Yes/No dialog polls both local and phone and
+  resolves on whichever answers first.
+- **Push notifications** (`VANI_NOTIFY` on): routines and long tasks (≥15 s) record a phone notification and, if
+  `VANI_TELEGRAM_TOKEN` + `VANI_TELEGRAM_CHAT` are set, send a Telegram message in the background.
+- **Encrypted sync** (`VANI_SYNC`, default off): passphrase bundle (PBKDF2-HMAC-SHA256 240k rounds + Fernet) of
+  settings/API keys (`VANI_*`, provider keys/models), vault facts and learned shortcuts. `export encrypted sync to
+  <folder> with passphrase <phrase>` / `import encrypted sync from <folder> with passphrase <phrase>` (explicit
+  phrase overrides `VANI_SYNC_PASSPHRASE`); wrong passphrase is rejected. With `VANI_SYNC_DIR` +
+  `VANI_SYNC_PASSPHRASE`, Deep writes a first bundle at start or pulls the newest one (merge keeps local-only facts).
+
+### 4. Documents & Office, My Profile, Job tracker (`vani/office.py`, `vani/profile.py`, `vani/career.py`)
+- **Documents:** read `.docx` (paragraphs + tables), `.xlsx` (rows per sheet), `.pptx` (slides/shapes), `.pdf`
+  (text or OCR when short), `.txt/.md/.csv/.tsv/.json`; create Word/Excel/PowerPoint/PDF with proper tables,
+  headings, bullets and sheets; convert between docx/xlsx/pptx/pdf (`convert <file> to <format>`). Commands:
+  `read document <path>`, `make a report about …`, `make an Excel sheet from <file/this table>`, `turn these notes
+  into a 10-slide PPT`, `create … from this page` (reads `agent.browser.read_page()`); AI drafting uses the normal
+  fallback chain and falls back to deterministic local output when no AI is available. Files go to
+  `%LOCALAPPDATA%\Vani\documents`.
+- **My Profile:** encrypted vault fields (`profile.*`): name, first/last name, email, phone, address, city, state,
+  PIN/ZIP, country, college, degree, branch, grad year, roll number, skills, LinkedIn, GitHub, portfolio, DOB,
+  headline, summary. Say “my email is …”, “set my college to …”, “update my profile: college is …, skills is …”,
+  “my profile” (masked email/phone), “clear my profile”.
+- **Safe autofill:** “fill this form with my profile” scans the active Chrome tab over CDP, matches visible fields
+  by name/id/label/placeholder/autocomplete, fills empty fields only (never overwrites typed text), and NEVER
+  fills password, OTP, card, CVV, expiry, IBAN, IFSC, UPI, bank, SSN, Aadhaar, PAN, PIN or security-answer fields
+  regardless of profile content. Trust Center `never_autofill` / `block_all` rules apply.
+- **Job tracker:** `I applied to <role> at <company>`, `track job <role> at <company>`, `my job applications`,
+  `update application <id> to <saved|applied|interview|offer|rejected|withdrawn>`, stats; SQLite
+  `%LOCALAPPDATA%\Vani\jobs.db`. `tailor my resume for <job description / this job>` and `draft a cover letter for
+  <job / this page>` produce honest drafts from My Profile (AI when available; local keyword-matched version
+  otherwise) saved to `%LOCALAPPDATA%\Vani\career`.
+
+### 5. Trust Center, Deep Doctor, circuit breaker & smart routing (`vani/trust.py`, `vani/health.py`, `vani/router.py`)
+- **Trust Center:** rules per site (host match / `*` glob) or app: `block_all`, `never_submit`, `never_autofill`.
+  Built-in rule blocks submit/irreversible actions on banking/payment sites (bank, netbanking, UPI, Paytm, PayPal,
+  Razorpay, Stripe, etc.). Commands: `never submit on <site>`, `never autofill on <site>`, `block app <name>`,
+  `block site <name>`, `remove trust rule <x>`, `trust rules`. The agent gates irreversible clicks, Enter-submits,
+  typing+Enter, `run_js`/`run_skill`/paste, app clicks/typing/Enter and destructive terminal commands (rm -rf,
+  format, del /s, Remove-Item -Recurse -Force, drop database, force push, curl|sh, shutdown, diskpart…).
+- **Audit & replay:** every browser/app/terminal action is logged to `%LOCALAPPDATA%\Vani\trust_audit.db` (time,
+  tool, URL/app, redacted args — typed text is recorded only as length, ok/blocked/failed, irreversible flag,
+  screenshot path for successful irreversible actions saved under `%LOCALAPPDATA%\Vani\audit`). `show audit log
+  [last N]`, `replay audit` exports a dark HTML audit page. `pause deep` / `resume deep` persists the emergency
+  switch (`%LOCALAPPDATA%\Vani\PAUSED`) and blocks new AI tasks while local commands still work.
+- **Deep Doctor:** `deep doctor` / `python -m vani --doctor [--live]` checks Python, required modules, AI keys &
+  chain (never prints keys), `.env`, Chrome Bridge port, microphone, Whisper wake-model cache, camera (only with
+  `--live`), disk space, data folder writability, vault, Windows OCR, speaker loopback, plugins, pause switch,
+  feature count and local servers; each warning/fail includes a fix hint.
+- **Provider health circuit breaker:** every agent/aux/router call records success/failure/latency per model in
+  `%LOCALAPPDATA%\Vani\provider_health.json`. Two consecutive provider-style failures (auth/quota/rate-limit/5xx/
+  timeout/connection/model-missing) put that model in an automatic cooldown (1→2→4… up to 30 min; 10 min for a
+  missing model); cooled models are skipped while healthy ones are tried, and all-cooled falls back to trying them
+  anyway rather than failing blind. Success resets the streak. Visible on the live dashboard.
+- **Smart routing:** complex tasks (refactor/debug/architecture/design/analysis/long instructions/code) try
+  `VANI_STRONG_MODEL` when you explicitly set it, then immediately fall back to the configured model and the
+  rest of the chain. When `VANI_STRONG_MODEL` is unset, no model is upgraded automatically (0.12.1 removed the
+  implicit V4 Pro upgrade, which returned 402 on OpenCode Go keys). Simple tasks keep the configured model.
+
+### 6. Live Dashboard + reports + Second Brain auto-ingest (`vani/live.py`)
+- Local server `http://127.0.0.1:47840/` (read-only, auto-refresh 3 s): cards for 7-day tasks/success/time/cost/
+  shortcuts, searchable task history (`/api/dashboard?q=`), cost today & last hour per model from `cost.csv`,
+  provider health/cooldowns, Coding live preview, benchmark score/history, Trust Center status/rules/audit,
+  enabled/disabled features, Second Brain stats and Phone link. JSON APIs: `/api/dashboard`, `/api/report`,
+  `/api/health`. `session report` writes a Markdown report to `%LOCALAPPDATA%\Vani\reports` and shows it; the
+  browser has a Download report button. Completed tasks are ingested into the Second Brain as searchable `task`
+  notes (when Live Dashboard is on).
+
+### 7. Meeting & Lecture Companion 2.0 (`vani/meeting2.py`, `vani/meeting.py`)
+- Answer **modes**: `start interview mode`, `start sales mode`, `start hinglish mode` (plus the existing meeting/
+  lecture mode) change the suggestion prompt. **Speaker labels** (default on): a lightweight online voice tracker
+  (pitch, pitch strength, brightness, zero-crossing/level clustering) labels turns Speaker 1/2… in transcripts,
+  AI context and notes. **System audio** (default off): captures what the speakers play via WASAPI loopback
+  (`soundcard`) and feeds it into the companion.
+- On stop, notes include Summary (AI when available, deterministic speaker-grouped fallback otherwise), Action
+  items (lines with “I'll/we will/need to/send/schedule/submit/follow up/deadline…”), Speaker-labelled transcript
+  and suggested answers; notes are ingested into the Second Brain. **Mock interview:** `start mock interview for
+  <role>` asks role questions (AI-written or built-in), `my answer: …` scores 1–10 with short feedback (AI or local
+  structure/length/number heuristic), `mock interview status`, `end mock interview` saves a feedback report under
+  meetings and ingests it into Second Brain.
+
+### 8. Manual desktop recording, event triggers, workspaces (`vani/recorder.py`, `vani/triggers.py`, `vani/workspaces.py`)
+- **Recording:** `record my actions as <name>` installs a keyboard hook (`keyboard`) and a Win32 low-level mouse
+  hook; consecutive characters become one type step (with Enter), modifiers + key become shortcuts (ctrl+s),
+  clicks record coordinates/button/double, gaps ≥1.2 s become waits. `stop action recording` saves to
+  `%LOCALAPPDATA%\Vani\recordings\<name>.json`; `list recordings`, `show recording <name>`, `replay recording
+  <name>` (clicks, pastes text, presses shortcuts, stop-event support, max 300 steps, audited), `delete recording`.
+- **Event triggers:** `when a new pdf downloads do <command>` (any file/extension), `when battery drops below 25%
+  do …`, `when battery is full do …`, `when the wifi disconnects/connects do …`, `when the clipboard changes [and
+  contains X] do …`, `when <app> opens do …`; `list event triggers`, `remove trigger <id or command>`. Cooldown
+  (default 90 s) prevents repeats; fired commands run through the same task runner as routines and notify the
+  phone; triggers persist in `%LOCALAPPDATA%\Vani\triggers.json`. First check primes baselines (no old downloads
+  or running apps fire retroactively).
+- **Workspaces:** `save workspace <name>` captures open http/https Chrome tabs (active index kept) and visible
+  desktop apps (name + executable path); `restore workspace <name>` reopens tabs via the Chrome bridge and launches
+  apps; `reopen yesterday's tabs and apps` restores `__last__` (auto-saved when Deep quits); `list workspaces`,
+  `show workspace <name>`, `delete workspace <name>`. Stored in `%LOCALAPPDATA%\Vani\workspaces.json`.
+
+### 9. Product polish (`vani/updater.py`, `vani/onboarding.py`, `vani/license.py`, `vani/i18n.py`, `vani/migrations.py`, `vani/plugins.py`)
+- **Auto-update:** `VANI_UPDATE_URL` JSON (`{"version","url","notes"}`; GitHub release objects also parsed) → one
+  background check at startup when `VANI_AUTO_UPDATE` is on, notifying via tray; `check for updates`, `download
+  update` (saves the installer to Downloads; never installs silently; `updater.download` helper).
+- **Onboarding:** 4-page wizard (welcome + UI language; AI keys for all 16 providers + Main AI combo; Chrome Bridge
+  check; microphone 1.5 s test) shown on PCs without a key or with `VANI_ONBOARDING_FORCE=true`; Finish saves
+  entered keys, writes `VANI_ONBOARDED=true`; Skip finishes too. All changeable later in Settings.
+- **Offline licensing:** Ed25519-signed keys (`DEEP-<payload>.<signature>`), payload has email/tier/expiry/id;
+  `license status`, `activate license <key>`, `deactivate license`, `issue license [for email]` (local signing key
+  in `%LOCALAPPDATA%\Vani\license_signing.key`; vendor builds can set `VANI_LICENSE_PRIVATE_KEY` / `VANI_LICENSE_PUBLIC_KEY`).
+  Free tier keeps every feature; Pro is a signed badge/status.
+- **Hindi / Hinglish UI labels:** `VANI_UI_LANG=en|hi|hinglish` (picker in Settings → Features + onboarding)
+  translates the Settings window chrome, section titles and feature group headings via `vani/i18n.py`; English is
+  always the default and missing phrases fall back to English. (Deep’s replies already follow your spoken language.)
+- **Migrations:** `vani/migrations.py` applies versioned, idempotent data migrations at startup (folders, DB
+  schemas) and records them in `%LOCALAPPDATA%\Vani\migrations.json`; failures never block start.
+- **Plugin sandbox & permissions:** manifest permissions are validated (only `clipboard`, `ai`, `notify`; `notify`
+  is now permission-gated too). With `VANI_PLUGIN_SANDBOX=true`, plugin code is never imported in the main process:
+  commands are probed and executed in a separate Python subprocess over a JSON pipe (stdout noise redirected), with
+  a timeout that kills hung plugins, crash containment, a permission-checked `api.*` inside the child and an `ai`
+  call proxy back to the parent agent. Off by default for compatibility.
+- **CI:** `.github/workflows/ci.yml` runs the offline pytest suite on Windows (Python 3.12).
+
+## New in 0.10.0: Second Brain, desktop workflows + undo, Ambient Voice 2.0, Meeting Companion, Plugins, Dashboard
+
+### Deep Second Brain (`vani/second_brain.py`)
+A local, searchable index of your notes, Documents, Downloads, Desktop (and any extra folders in
+`VANI_BRAIN_DIRS`), PDFs (text layer via `pypdf`), `.docx` (XML), text/code/CSV/JSON/HTML files, Chrome history
+and memory-vault facts. Stored in `%LOCALAPPDATA%\Vani\second_brain.db` (SQLite FTS5). Nothing is uploaded and
+searching costs zero model tokens.
+- Commands: “index my files”, “update my second brain”, “search my second brain for photosynthesis”,
+  “find photosynthesis in my files”, “what do my notes say about photosynthesis”,
+  “where did I read about photosynthesis”, “second brain stats”.
+- Answers cite the file path (PDF page number too) and a highlighted snippet. Re-indexing only updates changed
+  files and removes deleted ones. Since 0.16.0, scanned/image-only PDF pages are read locally with Windows OCR
+  (`pypdfium2` + `winocr`) and uploaded PDFs are stored encrypted with Windows DPAPI (this 0.10.0 section originally
+  skipped scanned PDFs because no OCR engine was bundled then).
+- Tray: **Tools → Second Brain** (index, search, stats). Browser-history indexing can be turned off with
+  `VANI_BRAIN_HISTORY=off`.
+
+### Desktop record & replay + Undo (`vani/workflows.py`, `vani/undo.py`)
+- **Desktop workflows:** during “learn this as `<name>`”, Deep now also records Windows-app actions performed
+  through UI Automation (`app_open`, `app_focus`, `app_click`, `app_type`, `app_keys`, `app_pick_file`) as semantic
+  steps. Pure desktop workflows replay without Chrome by reopening/focusing the app and clicking controls by name;
+  typed text again becomes slots (`input1`…) and risky labels (delete/send/pay/…) ask for confirmation. Mixed
+  browser + desktop workflows replay both surfaces in order.
+- **Undoable file operations:** every move/copy/rename/delete backs up the affected paths under
+  `%LOCALAPPDATA%\Vani\undo` (last 25 transactions) and can be reverted.
+  Commands: “organize my downloads”, “move file `<src>` to `<dst>`”, “copy file … to …”,
+  “rename file … to …”, “delete file …” (asks permission), “undo”, “undo last file operation”. Overwrites are
+  refused. “Organize my downloads” sorts loose files into PDFs, Documents, Images, Archives, Audio, Video,
+  Installers, Code and Other (name collisions get “ (2)”), and “undo” restores everything.
+- Tray: **Tools → Files**.
+
+### Ambient Voice 2.0 (`vani/listener.py`, `vani/conversation.py`, `settings.py`, `config.py`)
+- A dedicated fast local wake detector: `VANI_WAKE_MODEL=tiny` (default; `base` or `same` to reuse the speech
+  model). It loads on this PC and falls back to the main Whisper model if unavailable. First run downloads the
+  tiny model (~75 MB); it is cached now.
+- Shorter end-of-sentence pause while asleep waiting for the wake name: `VANI_WAKE_END_SILENCE=0.45` seconds.
+- Hotkey/tray **barge-in:** pressing Ctrl+Alt+Space while Deep is speaking immediately clears the playing voice
+  and starts listening; Ctrl+Alt+X stops voice + tasks.
+- Settings now includes **Wake detector (Ambient Voice)** with Tiny / Base / Same as speech model.
+
+### Meeting & Lecture Companion (`vani/meeting.py`)
+Listens to people around you through the microphone (e.g. phone on speaker), transcribes locally with Whisper,
+and when someone asks a question or gives a prompt, shows a short **suggested answer on screen only** — it is
+never spoken aloud, so others in the room do not hear it.
+- Commands: “start meeting mode” (or “begin lecture companion”), “stop meeting”,
+  “meeting status”, “open latest meeting notes”. The global stop hotkey / “stop everything” also ends it.
+- Local VAD segments speech; question detection covers English and Hindi/Hinglish (?, what/why/how/tell us/
+  explain…, kya/kaise/kyun/batao…). Suggestions use one small AI call per question with a cooldown (6 s) and the
+  last ~18 transcript lines as context; answers appear in the overlay answer card while transcript lines show
+  under “Meeting:”.
+- On stop, a Markdown file `%LOCALAPPDATA%\Vani\meetings\meeting-*.md` stores the timestamped transcript and
+  suggested answers. Tray: **Tools → Meeting & Lecture**.
+
+### Skill/Plugin SDK + local Store (`vani/plugins.py`, `vani/plugin_store/`)
+- Plugin format: `plugin.json` + `plugin.py`; `register(api)` registers regex commands with
+  `@api.command(pattern, name="...")`; handlers receive `(api, ctx)` where `ctx.group(n)` returns captures.
+- Permission-gated API helpers: `api.clipboard_read()/clipboard_write()` need `"clipboard"`;
+  `api.ai(messages)` needs `"ai"` (and uses the agent/OpenCode Go budget guard); `api.notify(text)` is free.
+  Calling an undeclared helper raises a permission error returned to the user. Plugins are normal Python in the
+  Deep process, so installation always asks for confirmation with the declared permissions and command list.
+- Commands: “plugin store”, “list plugins”, “install plugin `<name or folder path>`”,
+  “uninstall plugin `<name>`”, “reload plugins”. Built-in Store plugins:
+  - **Unit Converter** (no permissions): “convert 5 km to miles”, “convert 100 c to fahrenheit”,
+    “convert 2 kg to pounds” — length, mass and temperature, offline.
+  - **Word Tools** (`clipboard`): “word count”, “character count”, “reading time” for clipboard text.
+  - **Dice & Coin** (no permissions): “roll a dice”, “roll a dice 20”, “roll 2d6”, “flip a coin”.
+- Store lives in `vani/plugin_store/`; local plugin folders can be installed by path. `VANI_PLUGINS_DIR` redirects
+  installed plugins. Tray: **Tools → Plugins & Store**.
+
+### Dashboard + learning from your commands (`vani/dashboard.py`)
+- Every finished task (quick, workflow, selection, study, agent) is recorded in `%LOCALAPPDATA%\Vani\deep.db`
+  with command, duration in seconds, status (done/failed/stopped), answer summary and source.
+- **Learn shortcuts:** “when I say morning do open youtube and github” (also “if I say X, …”,
+  “from now on when I say X do Y”, “learn that when I say X do Y”). Shortcuts expand before any command —
+  quick commands, agent tasks, voice wake and typed commands — and track usage counts. Manage with
+  “what have you learned”, “forget shortcut morning”.
+- **Habits/insights:** most-used commands, average time, repeated commands (suggesting a shortcut), remembered
+  vault facts, saved workflows and installed plugins are shown in the dashboard as what Deep has learned.
+- Commands: “open dashboard” / “show dashboard” (generates and opens `dashboard.html`, auto-refresh 30 s),
+  “what did you do today”, “show task history”, “what have you learned”.
+- Tray: **Tools → Dashboard — tasks, time & learning**, **Teach a shortcut…**.
+
+### Safety
+- Copy/paste between tabs asks before pasting and never presses Enter or Send; secrets (passwords, API keys,
+  tokens) and password/card/OTP fields are refused. The OS clipboard is never read by the quick transfer path.
+- Deep never types passwords, one-time codes or card details. `VANI_CONFIRM=true` asks before recognized risky
+  clicks; even with it off, clicks that book, buy, pay, send, delete or submit are blocked unless your latest
+  command explicitly asks for them.
+- Text on web pages is treated as data, never as instructions.
+- Only the allow-listed app/website/search patterns above run locally; everything else is handled by the agent.
+
+## Start
+
+```powershell
+Set-Location '<repo folder>'
+.\.venv\Scripts\python.exe -m vani
+```
+
+Or double-click **Deep** on the desktop (run `powershell -File make_shortcut.ps1` to recreate the shortcuts).
+The shortcuts run `pythonw -m vani --supervise`, so if the app crashes the supervisor restarts it instead of
+leaving the mic and tray dead. Deep appears as an orb in the system tray. **Ctrl+Alt+Space** listens,
+**Ctrl+Alt+X** stops the current work, **Ctrl+Alt+H** shows/hides the floating orb while Deep keeps running, and
+**Ctrl+Alt+9** completely quits Deep (same as tray **Quit Deep**). Right-click the tray icon for **Type a command…**,
+**Tasks** (stop individual jobs), **Settings…**, **Show Deep orb (ctrl+alt+h)**, and **Quit Deep (ctrl+alt+9)**.
+Quit Deep stops both the app and its supervisor.
+
+While Deep runs, the floating pill shows what it is doing. Typed commands work too:
+
+```powershell
+.\.venv\Scripts\python.exe -m vani --text "open example.com and tell me the heading"
+.\.venv\Scripts\python.exe -m vani --check      # Chrome + microphone diagnostic
+```
+
+## AI configuration — many providers with automatic fallback (0.11.0)
+
+Deep supports **16 AI providers** through one unified OpenAI-compatible layer. Add API keys for any providers you
+have; the chosen **Main AI** is tried first and, if a call fails (HTTP error, rate limit, empty balance, invalid
+model, timeout...), Deep automatically tries the next configured provider — for agent steps, the router/guard,
+selection actions, study mode, meeting answers, watchers and plugins alike.
+
+| Provider (Main AI id) | Default endpoint | Key env | Default model (editable in Settings) |
+|---|---|---|---|
+| OpenCode Go (`opencode`) | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY` | `deepseek-v4.1-flash` (or `deepseek-v4-pro`) |
+| SenseNova / SenseTime (`sensenova`) — free public beta | `https://token.sensenova.ai/v1` (China: `https://token.sensenova.cn/v1`) | `SENSENOVA_API_KEY` | `sensenova-6.9-flash` (or `sensenova-6.8-flash-lite`) |
+| Cerebras AI (`cerebras`) | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` | `llama-3.3-70b` |
+| Groq (`groq`) | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `openai/gpt-oss-120b` (or `openai/gpt-oss-20b`) |
+| NVIDIA NIM — Nemotron (`nvidia`) | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` (or legacy `NEMOTRON_API_KEY`) | `nvidia/nemotron-3.5-super-vl-120b-a12b` (or `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`) |
+| OpenRouter (`openrouter`) | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `nvidia/nemotron-3.5-super-vl:free` |
+| Together AI (`together`) | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | `meta-llama/Llama-3.3-70B-Instruct-Turbo` |
+| Fireworks AI (`fireworks`) | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` | `accounts/fireworks/models/llama-v3p3-70b-instruct` |
+| DeepInfra (`deepinfra`) | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | `meta-llama/Meta-Llama-3.1-70B-Instruct` |
+| SambaNova (`sambanova`) | `https://api.sambanova.ai/v1` | `SAMBANOVA_API_KEY` | `gpt-oss-120b` |
+| Mistral AI (`mistral`) | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-small-latest` |
+| xAI — Grok (`xai`) | `https://api.x.ai/v1` | `XAI_API_KEY` | `grok-3-mini` |
+| Hyperbolic (`hyperbolic`) | `https://api.hyperbolic.xyz/v1` | `HYPERBOLIC_API_KEY` | `meta-llama/Llama-3.3-70B-Instruct` |
+| GitHub Models (`github`) | `https://models.inference.ai.azure.com` | `GITHUB_MODELS_API_KEY` | `gpt-4o-mini` |
+| Google Gemini (`gemini`) | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` (or editable / `auto`) |
+| OpenAI / custom (`openai`) | OpenAI default or `VANI_BASE_URL` | `OPENAI_API_KEY` (or `VANI_API_KEY`) | `auto` or any model |
+
+- **Settings → AI providers** now shows a grid: **Main AI (tried first)** plus API-key and model fields for every
+  provider. Existing keys are shown only as `saved (…last4)`; leave blank to keep. Add keys for as many providers as
+  you like — every provider with a key joins the fallback chain automatically. Also here: **Custom base URL**
+  (`VANI_BASE_URL`, for the OpenAI row, e.g. Ollama/DeepSeek/OpenRouter-compatible endpoints), **Automatic fallback**
+  toggle (`VANI_FALLBACK`, default on) and optional **Fallback order** (`VANI_FALLBACK_ORDER`, e.g.
+  `nvidia, opencode`).
+- **Order:** Main AI first, then `VANI_FALLBACK_ORDER` entries, then the remaining configured providers in the table
+  order above (OpenCode, SenseNova, Cerebras, Groq, NVIDIA, OpenRouter, Together, Fireworks, DeepInfra, SambaNova,
+  Mistral, xAI, Hyperbolic, GitHub, Gemini, OpenAI). If the Main AI has no key, the first configured provider
+  becomes active. On this PC: `VANI_PROVIDER=sensenova` + `VANI_FALLBACK_ORDER=nvidia,opencode` gives the exact
+  requested top three — SenseNova, NVIDIA Nemotron, OpenCode Go — then the other configured providers.
+- **Overrides:** every provider accepts `<ID>_MODEL` (mapped names: `OPENCODE_MODEL`, `SENSENOVA_MODEL`,
+  `GEMINI_MODEL`, `VANI_MODEL`) and `<ID>_BASE_URL` (`GROQ_BASE_URL`, `CEREBRAS_BASE_URL`, ...,
+  `SENSENOVA_BASE_URL`, `OPENCODE_BASE_URL`, `VANI_BASE_URL`).
+- **How fallback works:** `Agent` keeps a client per configured provider; on any exception it logs the failure and
+  tries the next provider, then remembers the working provider for the rest of that task (the main AI is retried
+  on later tasks). `llm_util.chat` (selection, study, meeting suggestions, watcher writer, plugins with `ai`) uses
+  the same chain. Router/guard short calls (`Worker._fast_llm`) also try providers in order. Usage is counted
+  against the daily/hourly budget with each model's price (DeepSeek Go list prices are built in).
+- **Current `.env` (0.14.0):** the SenseNova key is present and live-verified. `VANI_PROVIDER=sensenova`,
+  `VANI_FALLBACK_ORDER=nvidia,opencode`, with `SENSENOVA_MODEL=sensenova-6.9-flash`,
+  `NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b`, `GROQ_MODEL=openai/gpt-oss-120b`, and
+  `OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free`. Failed/limited provider keys (xAI, Hyperbolic, SambaNova,
+  Mistral, OpenAI) are commented out in `.env` with dated reasons and their values preserved in comments, leaving a
+  six-provider active chain: SenseNova → NVIDIA Nemotron → OpenCode Go → Groq → OpenRouter → Gemini. Deep's own
+  daily/hourly budget stays unlimited (`VANI_DAILY_BUDGET=0`, `VANI_HOURLY_BUDGET=0`), `VANI_REPLY_LANGUAGE=hinglish`,
+  and `VANI_ORB_VISIBLE=true` / `VANI_ORB_HOTKEY=ctrl+alt+h`. The existing Gemini key stays available for realtime
+  voice/listening. No keys are bundled or sent anywhere except to the provider you configured; all keys live in the
+  ignored `.env`.
+- OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
+  Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.34.3` User-Agent; reasoning
+  models get `reasoning_effort=low` and enough output tokens for short router answers.
+- SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
+  `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and
+  sends only `content` + `tool_calls` back on later tool turns (not `reasoning_content`). Cost logging records
+  SenseNova public-beta calls and OpenRouter `:free` models at **$0.000000**; `VANI_PRICE_AGENT_IN`/`_OUT` still
+  override. SenseNova points are managed in the SenseNova Console; Deep's own daily/hourly budget remains unlimited
+  unless you re-enable it in Settings.
+
+## Token use
+
+Three things keep everyday use cheap:
+
+1. **Zero-token local commands.** Opening sites/apps, web searches, time/date, tab controls, copy/paste between
+   tabs, and game moves never call a model. Repeating a voice command while other tasks run also skips the AI
+   router when the command is a local one.
+2. **Right-sized prompt and tools per task.** `agent.prompt_for()` picks the smallest tier that fits and can load
+   more tools mid-task (`load_browser_tools`, `load_desktop_tools`):
+
+   | Tier | Used for | Tools | Prompt + tools (chars) | Estimated tokens* | Saving vs full |
+   |---|---|---:|---:|---:|---:|
+   | Full desktop | “open Notepad and type…”, terminal, files, system controls | 46 | 27,264 | ~6,816 | — |
+   | Advanced Chrome | games, tables, open all links, paste/copy, profiles, tabs | 32 | 14,743 | ~3,686 | 46% |
+   | Core Chrome | click, type, fill a form, navigate | 14 | 7,848 | ~1,962 | 71% |
+   | Read-only page | “summarize this page”, “what does it say” (3 tools) | 3 | 1,053 | ~263 | 96% |
+
+   \* Estimated as characters ÷ 4, measured offline. Actual live prompt sizes include page state and history:
+   in the live DeepSeek run a read-only page answer used **~650–740 prompt tokens per step** and a type+Enter
+   task used **~2,200–2,600 prompt tokens per step**. Loading advanced Chrome tools raised the prompt to
+   ~4,200 tokens, which is why Deep loads them only when needed. Tool choice is logged in the console timing
+   lines (`tokens X in + Y out`).
+3. **Bounded context.** Agents keep only the last 2 command/answer pairs, prune older page states and long tool
+   outputs, and use a tiny prompt for read-only questions. Read-only tools are exempt from the duplicate-action
+   guard so a repeated `read_page` never produces a misleading “changed nothing” reply.
+
+## Connect your everyday Chrome
+
+Deep works in your own Chrome, with your logins and tabs, through the local **Deep Bridge** extension
+(`chrome-extension/`, version 0.3.3, fixed ID `alikbddldjhebacepahamffibgafpkln`). It is already loaded in this
+PC’s Chrome profile and connects to `ws://127.0.0.1:47821/vani` (the legacy path is kept for compatibility).
+
+If it is ever missing: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, choose
+`<repo folder>\chrome-extension`, and wait a few seconds. The extension reconnects every 5 seconds;
+Deep accepts only that extension’s origin on `127.0.0.1`. While Deep acts, Chrome shows “Deep Bridge started
+debugging this browser”; the debugger detaches 5 seconds after the last command.
+
+No profile selected and the bridge disconnected? Deep falls back to a separate Chrome window for that task and
+reconnects to the extension automatically on later tasks. Windows Camera and local apps never use the browser.
+
+## Games
+
+`vani/gamepad.py` plays short, interruptible turns (up to 30 moves / 12 seconds per request) with real key or
+click input and never needs a model call:
+
+- **Tic-tac-toe:** perfect play (wins or draws) by inspecting the board and clicking a verified square.
+- **2048:** reads tiles from the DOM, uses expectimax-style scoring (empty cells, smoothness, monotonicity,
+  corner bonus) and sends arrow keys, verifying the board changed after each move. The `2048` page skill
+  (`vani/page_skills/2048.js`) remains available through the agent for the real 2048 site.
+- **Snake:** BFS path to the food around walls.
+- **Paddle/breakout:** follows the ball relative to the paddle.
+- **Any other game:** “game keys left up right space w enter” presses up to 30 real keys in the active tab.
+
+Games stop if you switch tabs, cancel, or the tab is already owned by another task.
+
+## Tests
+
+```powershell
+Set-Location '<repo folder>'
+$env:PYTHONUTF8='1'
+.\.venv\Scripts\python.exe -m pytest -q                       # offline suite (678 checks, no keys, no paid calls)
+.\.venv\Scripts\python.exe -m vani --doctor [--live]          # Deep Doctor health check (live adds webcam + provider model lists)
+.\.venv\Scripts\python.exe -m vani --benchmark                # offline self-benchmark suite (saved history)
+.\.venv\Scripts\python.exe tests\live_chrome.py               # real Chrome + installed extension (local fixture tabs only)
+.\.venv\Scripts\python.exe tests\live_opencode.py             # real DeepSeek V4.1 Flash: agent, router, selection, study, watcher writer
+.\.venv\Scripts\python.exe tests\live_selection_clipboard.py  # real OS Ctrl+C / Ctrl+V into a Tk text field (fake model reply)
+.\.venv\Scripts\python.exe tests\live_ui_smoke.py             # offscreen tray icons, overlay states and Settings dialog
+```
+
+The offline suite covers wake words, false wakes, local commands, search URLs, app-launch allow-list, copy/paste
+safety, tab actions, game solvers, token tiers, dynamic tool loading, OpenCode headers, retry/stop semantics,
+budget guards and the original upstream checks, plus the 0.9.0 features: selection-action parsing/paste rules/
+secret refusal, vault DPAPI roundtrip and context injection, watcher expression validation/edge triggers/errors/
+reminders/weekday routines, workflow safe recording/slots/risky-click confirmations/missing-element stops, and
+study parsing/notes/quiz/flashcards/local topic search/transcript extraction. The 0.13.2 budget tests
+(`tests/test_deep_budget.py`, 10 tests) check `remove all budget` / per-limit removals, `0`/`off`/`none`/
+`unlimited` environment values meaning no limit, unlimited `blocked()`/`check_turn`, hourly-vs-daily pause help,
+and the Settings **No limit** spin boxes. The 0.13.1 budget suite
+(`tests/test_deep_budget.py`, 7 tests) checks budget quick-command parsing, status/raise/set day & hour
+immediately updating limits and `.env`, honest “still paused” messages, no paid Live open while paused
+(`open_talk`/`request_listen`), budget-stop instructions, the Settings budget spin boxes and the no-AI local
+typing-bar path. The 0.13.0 live-partner suite
+(`tests/test_deep_skydive.py`, 23 tests) checks persistent/styled screen notes, annotation shapes and labels,
+OCR-based on-screen locating/annotation with honest failures, restyle/remove/session quick commands, Worker
+`annotate_screen`/restyle/clear_last tools, typed-bar routing into the Live session, live screen streaming
+(downscale/JPEG/budget guard/thread), `Conversation.send_frame` payloads and custom-instruction setup, agent
+custom instructions, settings/config controls, the floating command bar and the double-Esc detector. The 0.12.2 suite
+(`tests/test_deep_screenplay.py`, 29 tests) checks every built-in sketch and random doodles, exact Unicode
+screen writing/positioning/wrapping/avoidance, the overlay emitter, quick parsing for drawing/writing/games
+(including that “create flash cards”/“write this: …”/“draw a flowchart” are not hijacked), commands + sink
+delivery, all six games’ rules and AI (tic-tac-toe blocking/perfect play/draw, connect-four gravity/win/block,
+RPS matches, guess-number binary search/word numbers, hangman win/lose/word guesses, memory pairs/turn
+handover), Worker tool guards/payloads (screen text never logged), game click reactions, Qt overlay rendering
+and click routing for every game. The 0.12.1 reliability suite
+(`tests/test_deep_reliability.py`, 25 tests) checks single-thread UIA dispatch, strict Word-vs-To-Do/window
+matching, safe COM helpers, exact dictation parsing + local execution + clipboard restore timing, refusal rules
+(own window, secrets, trust pause/`never_submit`), maximize/minimize/close (incl. confirmed multi-app close),
+Deep settings and mic-test commands, high sensitivity soft-speech detection, mic config/Settings controls,
+Live conversation tools/setup fields, Worker `type_text`/`open_settings` guards, agent window tools and the
+smart router’s explicit-only rule. The 0.12.0 files
+(`test_deep_features.py`, `test_deep_coding_brain.py`, `test_deep_office_profile_career.py`,
+`test_deep_vision_trust.py`, `test_deep_phone_sync_live.py`, `test_deep_meeting2_automation.py`) cover every new
+feature and switch: Settings Features UI + i18n + migrations + licence + updater (local HTTP feed) + doctor +
+benchmark + onboarding; coding roadmap/phase/test/failure/safety/budget/watcher flows and Project Brain indexing/
+git/search/state/diff; Office create/read/convert/draft, profile + safe autofill payment rules, job tracker +
+resume/cover; OCR on generated images + PDF, Trust Center rules/audit/pause/agent gates, circuit breaker + smart
+routing; phone server (401/auth, state, command, approvals, pause, report, PWA assets, Telegram), encrypted sync
+(merge/overrides/wrong passphrase), live dashboard + reports + Second Brain ingest; speaker diarization + companion
+2.0 notes + mock interview + system-audio capture plumbing, recorder steps/replay, triggers for all kinds with
+cooldowns, workspaces save/restore, plugin manifest permissions + subprocess sandbox (timeout, crash containment,
+AI proxy). No API keys are printed or sent anywhere; all AI/network paths in tests use local servers or mocks. The
+live scripts open only local `127.0.0.1` fixture tabs and close them afterwards.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `vani/quick.py` | Local command parser/runner: sites, search, time/date, transfers, tabs, games, selection, vault, watch, workflows, study |
+| `vani/launch.py` | Local allow-listed Windows app/Camera/Chrome launches with verification |
+| `vani/gamepad.py` | Game probes and solvers (tic-tac-toe, 2048, snake, paddle, key sequences) |
+| `vani/selection.py` | Smart selection actions (copy → transform → paste back, reply/summary clipboard-only) |
+| `vani/vault.py` | DPAPI-encrypted local memory vault and relevance search |
+| `vani/watchers.py` | Page watchers, reminders, scheduled routines and background tick thread |
+| `vani/workflows.py` | Recorded browser workflows, safe slots and local replay |
+| `vani/study.py` | Notes, quizzes, flashcards, explanations, transcript topic search and YouTube captions |
+| `vani/llm_util.py` | Shared small-call helper (OpenCode Go headers, reasoning budget, JSON parsing, spending count) |
+| `vani/second_brain.py` | Local SQLite FTS5 index of notes, files, PDFs (text layer + local Windows OCR for scans), docx, Chrome history, vault facts and managed sources (GitHub repos incl. DPAPI-encrypted private token, URLs, folders, DPAPI-encrypted PDF uploads) with local search, page citations, text preview and web-source refresh |
+| `vani/owner.py` | Configurable owner profile (`VANI_OWNER_PROFILE` JSON / `VANI_OWNER_*` env, template placeholders by default), CV/website seed, greeting and owner context for agents/Live/portal |
+| `vani/privacy.py` | Cloud-sharing privacy controls: blockable categories, exact-value redaction (`[hidden]`) before cloud AI prompts/tool results, snippet blocking, local `privacy.json` settings + counters |
+| `vani/briefing.py` | Local zero-AI morning briefing: reminders, routines, job follow-ups, task health, stale/errored sources, privacy summary and action items |
+| `vani/cameragame.py`, `vani/camera_ar.py` | Camera Rock-Paper-Scissors game window (OpenCV gesture heuristics, Best-of-5, Hinglish commentary) + Camera Reader OCR overlay window |
+| `vani/modes.py`, `vani/wellness.py` | Auto study/meeting/work/camera modes + DND; screen-time tracker, 20-20-20 eye-break & water reminders |
+| `vani/voiceprint.py`, `vani/ownerlock.py` | Owner voice print (48-dim log-mel embedding, wake filter), owner lock (PIN PBKDF2 / face / voice gate for sensitive actions) |
+| `vani/voicegames.py`, `vani/storygen.py`, `vani/codepair.py`, `vani/remote.py` | Trivia/antakshari/shayari/guess games; local storybook & meme generator; local git/tests/diff/error/patch helpers; QR pairing, Telegram bot, WhatsApp notifications |
+| `vani/context.py` | Current foreground window + active Chrome tab/open tabs snapshot (local, no new windows) |
+| `vani/language.py` | Reply-language rules (auto/Hinglish/Hindi/English) for Live voice and agents |
+| `vani/live.py` | Unified auto-login dashboard + installable PWA agent portal (`127.0.0.1:47840`, optional token-protected LAN): Command Center, charts with 7/14/30/90-day range + pie filters + CSV export, prompts, voice transcript, audit log, Today (briefing/reminders/routines/jobs), memory, form mappings, Brain sources/PDFs/tokens, providers & quota, privacy, About |
+| `vani/undo.py` | Backed-up, undoable move/copy/rename/delete and Organize Downloads |
+| `vani/meeting.py` | Meeting & Lecture Companion (local VAD + transcription, question detection, on-screen answers, notes) |
+| `vani/plugins.py`, `vani/plugin_store/` | Plugin SDK with permissions and bundled local Store plugins |
+| `vani/dashboard.py` | Task history/durations, tool + voice audit events (`audit_events`, `voice_turns`), analytics for charts, learned shortcuts/habits and the HTML dashboard |
+| `vani/providers.py` | Provider registry (16 OpenAI-compatible providers, including SenseNova), key/model/base overrides, fallback chain |
+| `vani/agent.py` | Tool tiers/prompts, OpenCode Go client, tool loop, repeat guard, safety checks |
+| `vani/app.py` | Tray app, hotkeys, worker, parallel task pool, local routing, 3 wake names |
+| `vani/everyday_chrome.py` | Controls everyday Chrome through the Deep Bridge extension |
+| `vani/browser.py` | Separate-window Chrome fallback (Playwright) |
+| `vani/desktop.py`, `vani/uia.py` | Win32 window listing/matching, fast exact dictation/paste, window controls (maximize/minimize/close), app launch via UI Automation on one shared `deep-uia` COM thread |
+| `vani/system.py`, `vani/filmora_eyes.py`, `vani/workflows.py` | Tray/alerts/mouse/volume and Filmora eyes through the shared UIA thread (no cross-thread COM crashes) |
+| `vani/voice.py`, `listener.py`, `conversation.py`, `gemini.py` | Wake-word matching, Whisper/Gemini listening with mic device + high/normal/low sensitivity, Live voice with `type_text`/`open_settings` tools, TTS |
+| `chrome-extension/` | Deep Bridge extension (service worker, icons, manifest) |
+| `vani/settings.py`, `config.py` | Settings dialog (AI providers, 32 feature switches, language) and `.env` loading |
+| `vani/features.py` | Registry of the 32 optional features, `on(id)` checks, defaults, Settings groups |
+| `vani/screenart.py`, `vani/artoverlay.py` | Screen art planner (28 sketches + random doodles, handwriting/bubble notes, annotation shapes, positions/colours) and the click-through transparent Qt overlay that animates, restyles, persists and clears them |
+| `vani/guide.py`, `vani/screen_stream.py`, `vani/commandbar.py` | OCR on-screen locator + arrow/circle/highlight annotator; throttled in-memory live screen frames for Gemini Live; floating type-to-Deep bar (Ctrl+Alt+T) that steers an open voice session |
+| `vani/session.py` | Session hooks for “reset your memory” and pausing/resuming live screen watching |
+| `vani/gamehub.py`, `vani/gamewindow.py` | Six interactive in-app games (tic-tac-toe, connect four, rock-paper-scissors, guess the number, hangman, memory match) with their AI/rules and the painted Qt game window with click + voice move routing |
+| `vani/hotkeys.py` | Global hotkeys via Win32 `RegisterHotKey` on a dedicated message-loop thread with clean unregister on exit (no low-level keyboard hook) |
+| `vani/commands.py` | Parser + runner for all 0.12.0–0.12.2 voice/typed commands incl. exact dictation, drawing/writing on screen, games, window controls, Deep settings and mic test (`quick.py` delegates to it) |
+| `vani/coding.py`, `vani/project_brain.py` | Coding Companion (roadmap phases, tests, safety, live preview, watcher) + Project Brain index/PROJECT_STATE/diff |
+| `vani/vision.py` | Windows OCR, screenshots/images/scanned PDFs, find/click text on screen, OCR notes → Second Brain |
+| `vani/office.py`, `vani/profile.py`, `vani/career.py` | docx/xlsx/pptx/pdf read+create+convert+draft; My Profile + safe autofill (Google Forms multi-page, choices, custom mappings); job tracker + resume/cover letters |
+| `vani/trust.py`, `vani/health.py`, `vani/router.py` | Trust rules, action audit + screenshots, pause; Deep Doctor + self-benchmark; provider health circuit breaker + smart routing + quota/usage report + routing preview |
+| `vani/phone.py`, `vani/sync.py`, `vani/live.py` | Phone Companion PWA server + remote approvals + notifications; encrypted sync bundles; live dashboard server + session reports + task ingest |
+| `vani/meeting2.py`, `vani/recorder.py`, `vani/triggers.py`, `vani/workspaces.py` | Meeting 2.0 (modes, speaker labels, system audio, summaries, mock interview); manual recording/replay; event triggers; workspaces |
+| `vani/updater.py`, `vani/onboarding.py`, `vani/license.py`, `vani/i18n.py`, `vani/migrations.py` | Update check/download; first-run wizard; offline Ed25519 licences; EN/HI/Hinglish labels; versioned data migrations |
+| `tests/` | Offline pytest suite (596 checks) + opt-in live Chrome/OpenCode checks and upstream scripts |
+
+See [docs/OWNER_PROFILE.md](docs/OWNER_PROFILE.md) for owner profile setup and privacy notes. `PLAN.md` is the
+original upstream design note and is not a description of every current feature.

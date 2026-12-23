@@ -1,8 +1,8 @@
-"""0.34.4 — No step-by-step chatter ("badbada") + fast local game auto-play: LLM planner keeps intermediate `say`
+"""0.35.0 — No step-by-step chatter ("badbada") + fast local game auto-play: LLM planner keeps intermediate `say`
 empty (phone only hears the final line), phone PC-loop no longer speaks intermediate `say`, "badbada mat/chup/quiet"
 silences routine speech, and "game khelo / Clash Royale khelo 1 ghanta / start kar ... game khel" runs the saved
 tap-picker macro as a silent on-device loop (no PC/LLM round-trips) until stopped; PC rule routes game intents to
-that local loop instead of slow LLM steps; APK 0.30.3 (code 13)."""
+that local loop instead of slow LLM steps; APK 0.31.0 (code 13)."""
 from __future__ import annotations
 
 import json
@@ -25,14 +25,14 @@ def _step(goal, sess, llm=None, screenshot=None):
 
 
 def test_version_0342_and_apk_0302_metadata():
-    assert vani.__version__ == "0.34.4" and providers.VERSION == "0.34.4"
-    assert providers.USER_AGENT == "Deep-Assistant/0.34.4"
-    assert '#define AppVersion "0.34.4"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.35.0" and providers.VERSION == "0.35.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.35.0"
+    assert '#define AppVersion "0.35.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"
-    assert meta["size"] == apk.stat().st_size == 472363 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.30.3" and phone.apk_meta()["versionCode"] == "14"
+    assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"
+    assert meta["size"] == apk.stat().st_size == 476459 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.31.0" and phone.apk_meta()["versionCode"] == "15"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"gameplay", b"parseGameplay", b"P_GAME_NOUN", b"P_NOT_GAME", b"runGameplay",
@@ -59,12 +59,13 @@ def test_runner_quiet_mode_and_gameplay_source():
                    '"gameplay".equals(plan.get(0).type)', '"loop: " + macro', "for \" + Math.max(1, gs.ms / 1000) + \" seconds\"",
                    "jab tak main na rokun", "openApp(ctx, gs.text)", "Game tap picker se buttons record karo"):
         assert marker in src, marker
-    # 0.34.4: the PC-brain loop never speaks intermediate `say` lines (log only); only the final line is spoken
+    # 0.35.0: the PC-brain loop never speaks intermediate `say` lines (log only); only the final line is spoken
     assert "speak(lastSay)" not in src
     assert 'log("Deep: " + lastSay);' in src
     assert "if (!say.isEmpty()) speak(say.length() > 200 ? say.substring(0, 200) : say);" in src
-    # quiet goals don't get the start acknowledgement
-    assert 'if (!quietGoal) speak(useGoal.length() > 48 ? "Theek hai, shuru karta hoon." : ("Theek hai. " + useGoal));' in src
+    # 0.35.0: no repeated "Theek hai..." spoken start acknowledgement on every task (final answer only)
+    assert 'if (!quietGoal) speak(useGoal.length() > 48 ? "Theek hai, shuru karta hoon." : ("Theek hai. " + useGoal));' not in src
+    assert '"Theek hai. " + useGoal' not in src and "shuru karta hoon" not in src
 
 
 def test_android_agent_silent_intermediate_and_game_rule():
@@ -125,7 +126,7 @@ def test_ping_reports_apk_0302(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.30.3" and pj["apk_code"] == "14" and pj["apk_size"] == 472363
+        assert pj["apk_version"] == "0.31.0" and pj["apk_code"] == "15" and pj["apk_size"] == 476459
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

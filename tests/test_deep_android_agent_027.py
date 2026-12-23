@@ -1,7 +1,7 @@
-"""0.30.3 Android agent — smart flows: compound multi-step commands, deep links (YouTube/Play Store/Maps/Google/
+"""0.31.0 Android agent — smart flows: compound multi-step commands, deep links (YouTube/Play Store/Maps/Google/
 websites, open_url), Reels Autopilot natural-language policies (like / save / skip ads / slow-fast dwell), phone
 Agent tab quick chips + recent-task history (SW deep-phone-v9), bubble position persistence + native task history,
-APK 0.30.3 (code 8)."""
+APK 0.31.0 (code 8)."""
 from __future__ import annotations
 
 import json
@@ -211,7 +211,7 @@ def test_phone_page_agent_v27_chips_history_sw5(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/ping")
         pj = json.loads(raw)
-        assert st == 200 and pj["apk_version"] == "0.30.3" and pj["apk_code"] == "14" and pj["agent"] is True
+        assert st == 200 and pj["apk_version"] == "0.31.0" and pj["apk_code"] == "15" and pj["agent"] is True
         st, raw, _ = _http(base, "/sw.js")
         assert st == 200 and "deep-phone-v9" in raw.decode() and "deep-phone-v4" not in raw.decode()
         st, raw, _ = _http(base, "/")
@@ -246,8 +246,8 @@ def test_live_portal_v027_and_apk_027_artifacts(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.34.4" and data["portal"] == "portal-v19"
-        assert data["remote"]["phone"]["apk_version"] == "0.30.3" and len(data["features_detail"]) == 52
+        assert st == 200 and data["version"] == "0.35.0" and data["portal"] == "portal-v19"
+        assert data["remote"]["phone"]["apk_version"] == "0.31.0" and len(data["features_detail"]) == 52
         assert data["remote"]["phone"]["agent"]["enabled"] is True
     finally:
         phone.stop()
@@ -255,7 +255,7 @@ def test_live_portal_v027_and_apk_027_artifacts(iso, monkeypatch):
 
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"
+    assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
@@ -272,5 +272,5 @@ def test_live_portal_v027_and_apk_027_artifacts(iso, monkeypatch):
     for marker in ("agent_bubble_x", "agent_bubble_y", "putInt(\"agent_bubble_x\"", "putInt(\"agent_bubble_y\""):
         assert marker in overlay, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.30.3"' in build and 'VERSION_CODE = "14"' in build
+    assert 'VERSION_NAME = "0.31.0"' in build and 'VERSION_CODE = "15"' in build
     assert aa.MAX_STEPS == 40

@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.34.4)
+# Deep: voice assistant for Windows (Chrome-first, v0.35.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -74,6 +74,9 @@ watch, remote control and self-update.
    **Display over other apps** and **Notifications** as prompted so the bubble, phone agent and quick panel work.
    (Phone controls run through Deep's Accessibility service; nothing is uploaded.) QR scan na ho to dashboard ka
    **Copy LAN link** dabao aur link phone par kholo ya Android app me paste karo.
+   **Phone voice (0.35.0):** pehli baar **Bol** dabane par Microphone permission allow karo — chhota in-app voice
+   card khulega (Google voice ka full-screen dialog nahi). Agent ka final jawab Deep ki PC wali natural Gemini voice
+   me sunai dega; PC unreachable ho to phone ka high-quality local voice fallback chalega.
 4. Outside home Wi-Fi: dashboard → **Phone** → **Start remote access (HTTPS)** (auto-downloads `cloudflared.exe`,
    gives a public `trycloudflare.com` URL; no Cloudflare account needed). The public QR/link is shown only after
    DNS + HTTPS health check passes; if a tunnel goes stale, tap **Restart remote access** for a fresh URL. For a
@@ -145,6 +148,43 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.35.0 (Phone voice & mic fix): baar-baar "Theek hai" bolna band, Google voice ka bada full-screen nahi — chhota in-app voice card, aur phone par Deep ki asli Gemini voice; APK 0.31.0 (code 15)
+
+- **Aapki shikayat:** “Yeh baar baar theek ho kyu bolta hai + Google voice pura bada khulta jab tap karta hoon aur
+  awaaz bhi bahut gandi hai iski.” Teen alag problems thi, teeno fix:
+  1. **“Theek hai” repeat** — `AgentRunner` har task ke start par `Theek hai. <goal>` / “Theek hai, shuru karta
+     hoon.” bolta tha. 0.35.0 me ye start announcement hata di gayi: agent kaam chupchap karta hai aur **sirf final
+     jawab ek baar** bolta hai (confirm/error/stop alag). “badbada mat” quiet mode pehle jaisa.
+  2. **Google voice full-screen** — bubble / quick panel / notification / phone page ke **Bol** button pehle system
+     `RecognizerIntent` (Google ka bada voice dialog) kholte the. Ab naya `AgentVoiceActivity` compact bottom voice
+     card hai: system `SpeechRecognizer` API direct, live partial text, mic dot pulse, “Rukne par apne aap bhej
+     dega”, **Cancel**; `singleTop` + `RECORD_AUDIO` runtime permission (pehli baar Allow), no Google full-screen
+     activity. Bubble/notification se aaya text seedha Agent command banta hai; phone page ke Bol buttons text
+     WebView ko wapas dete hain (cancel/error message bhi page par dikhta hai).
+  3. **Kharab awaaz** — phone ka default Android TTS robotic tha. Ab phone agent ka final jawab **PC ki Deep voice**
+     se aata hai: naya `GET /api/phone/tts?text=...` (token-protected) PC par wahi Gemini TTS model/voice/style use
+     karta hai jo Deep PC par bolti hai (memory cache ke saath; 600 chars cap; `X-Deep-Voice: gemini`). Phone
+     `AudioTrack` se 24 kHz WAV stream karta hai. PC unreachable / key missing / 429 ho to fallback: local TTS me
+     high-quality **network voice** (`TextToSpeech.getVoices()` se best en-IN/hi-IN voice, music stream, pitch/rate
+     tuned), 15–60 s backoff ke saath. Background threads + speech sequence se purani awaaz turant ruk jaati hai.
+- **Tests:** naya `tests/test_deep_039.py` (4 tests: 0.35.0 + APK 0.31.0/15/476459/dex+manifest markers incl. no
+  `Theek hai. ` start string + RECORD_AUDIO; voice card source markers + no system Recognizer launch; AgentRunner PC
+  voice/fallback markers; `tts_wav` Gemini voice + text cleaning + cache + auto model; `/api/phone/tts` 401/400/200
+  WAV/503 flow). Existing APK/version test literals bumped to 0.31.0 (15) / 0.35.0.
+- **APK 0.31.0 (code 15):** `assets/DeepPhone.apk` **476,459 bytes**, SHA-256
+  `9151d79cad470edbcc2519aea68f89937769fbaff06a0cbb5605fd6d8032cbde` (same signing key → 0.30.3 se in-place
+  self-update).
+- **Verified:** offline pytest **784 passed** · UI smoke **PASS** · live E2E **83/83** · live portal `0.35.0`, 0
+  fatal; live `/api/phone/tts` → 200 `audio/wav` (24 kHz mono, 183 KB, 3.8 s audio; bina token 401); phone server
+  `/api/ping` → APK **0.31.0 (15)** 476,459 bytes SHA `9151d79c…`. **Real-phone 0.31.0 self-update / voice card
+  real phone par abhi confirm nahi hua** — restart ke baad phone ne poll nahi kiya; Deep Phone app kholo (ya LAN QR se
+  re-pair karo) to PC-pushed update + naya voice test ho jayega.
+- **Honest limits:** PC voice ke liye PC on + paired hona chahiye (warna local TTS fallback, jo thoda robotic ho
+  sakta hai); Gemini TTS 429/network fail par bhi local fallback. Speech recognizer Google speech service use karta
+  hai (online recognition; net na ho to error message + keyboard mic). Keyboard ke apne mic key ka UI keyboard
+  control karta hai — Deep ke Bol buttons ab compact card kholte hain. OEM phones par speech service/voice availability
+  alag ho sakti hai; pehli baar mic permission allow karna hoga.
 
 ## New in 0.34.4 (QR pairing fix — dashboard ab dead public-tunnel QR nahi deta): LAN QR primary, public QR sirf verified healthy tunnel par, stale Cloudflare Quick Tunnel re-check + Restart
 
@@ -269,7 +309,7 @@ the change to the task it is about. Each agent works in its own tab.
   Clash Royale **17.456.261206** (XAPK: base 47.9 MB + arm64-v8a split + 903 MB asset pack) hamare Android 14 x86_64
   emulator par install kiye. Dono **emulator par launch nahi hote**: COC `System.loadLibrary` par crash (`xjsxw.r: 02`
   — Google-version COC emulator par block/crash karta hai), Clash Royale ke paas sirf arm64-v8a `libg.so` hai jo NDK
-  translation me SIGSEGV deta hai. Aapke Realme GT 7 par yeh games chalte hain, par test ke waqt phone PC se connected
+  translation me SIGSEGV deta hai. User ke phone par yeh games chalte hain, par test ke waqt phone PC se connected
   nahi tha (live portal: agent disconnected, screen_watch listening false) — isliye real-account par COC attack /
   Clash Royale battle abhi test nahi ho paya.
 - **Agent play verification (emulator, test-only “GameSim” app):** temp test APK `com.deep.gamesim` (do launcher
@@ -2201,7 +2241,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.34.4` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.35.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

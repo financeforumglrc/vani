@@ -243,9 +243,10 @@ public class MainActivity extends Activity {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
-    private void callVoiceResult(String text) {
+    private void callVoiceResult(String text, String error) {
         String arg = JSONObject.quote(text == null ? "" : text);
-        web.evaluateJavascript("window.__voiceResult && window.__voiceResult(" + arg + ")", null);
+        String err = JSONObject.quote(error == null ? "" : error);
+        web.evaluateJavascript("window.__voiceResult && window.__voiceResult(" + arg + "," + err + ")", null);
     }
 
     @Override
@@ -253,11 +254,24 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_VOICE) {
             String text = "";
-            if (resultCode == RESULT_OK && data != null) {
-                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                if (results != null && !results.isEmpty()) text = results.get(0);
+            String err = "";
+            if (data != null) {
+                try {
+                    String t = data.getStringExtra(AgentVoiceActivity.EXTRA_TEXT);
+                    if (t != null) text = t;
+                    String e = data.getStringExtra(AgentVoiceActivity.EXTRA_ERROR);
+                    if (e != null) err = e;
+                } catch (Throwable ignored) {
+                }
+                if (text.isEmpty() && resultCode == RESULT_OK) {
+                    try {
+                        ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                        if (results != null && !results.isEmpty() && results.get(0) != null) text = results.get(0);
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
-            callVoiceResult(text);
+            callVoiceResult(text, err);
         }
     }
 
@@ -366,15 +380,14 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 public void run() {
                     try {
-                        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-                        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Deep — bolo…");
+                        // 0.35.0: small in-app voice card (SpeechRecognizer), not Google's full-screen dialog
+                        Intent i = new Intent(MainActivity.this, AgentVoiceActivity.class);
+                        i.putExtra(AgentVoiceActivity.EXTRA_RETURN, true);
                         startActivityForResult(i, REQ_VOICE);
                     } catch (Exception e) {
-                        Toast.makeText(MainActivity.this, "Phone par speech recognizer nahi mila — keyboard mic use karo.",
+                        Toast.makeText(MainActivity.this, "Voice card start nahi hua — keyboard mic use karo.",
                                 Toast.LENGTH_LONG).show();
-                        callVoiceResult("");
+                        callVoiceResult("", "Voice card start nahi hua — keyboard mic use karo.");
                     }
                 }
             });

@@ -413,6 +413,72 @@ def apk_meta() -> dict:
     return meta
 
 
+# ---------------- 0.35.0 phone voice: Deep's natural Gemini voice for the Android agent (cached) ----------------
+_TTS_CACHE: dict = {}
+_TTS_LOCK = threading.Lock()
+_TTS_MODEL = {"model": "", "at": 0.0, "key": ""}
+
+
+def _tts_model(cfg) -> str:
+    """The Gemini TTS model Deep uses on the PC (or the newest one this key can use when set to auto)."""
+    model = str(getattr(cfg, "gemini_tts_model", "") or "").strip()
+    if model and model.lower() != "auto":
+        return model
+    key = str(getattr(cfg, "gemini_key", "") or "")
+    now = time.time()
+    with _TTS_LOCK:
+        if _TTS_MODEL["model"] and _TTS_MODEL["key"] == key[-6:] and now - float(_TTS_MODEL["at"]) < 1800:
+            return _TTS_MODEL["model"]
+    try:
+        from .gemini import list_models, pick_latest
+        model = pick_latest(list_models(key), "tts") or "gemini-3.8-flash-tts"
+    except Exception:
+        model = "gemini-3.8-flash-tts"
+    with _TTS_LOCK:
+        _TTS_MODEL.update(model=model, at=now, key=key[-6:])
+    return model
+
+
+def _wav_bytes(pcm, rate: int = 24000) -> bytes:
+    import io
+    import wave
+    raw = pcm.tobytes() if hasattr(pcm, "tobytes") else bytes(pcm or b"")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(rate))
+        w.writeframes(raw[: len(raw) // 2 * 2])
+    return buf.getvalue()
+
+
+def tts_wav(text: str) -> bytes:
+    """Natural Deep voice for the phone (same Gemini voice/style as the PC). Cached in memory; raises on failure."""
+    from . import config, gemini, voice as _voice
+    clean = _voice.speech_text(str(text or ""))[:600].strip()
+    if not clean:
+        raise ValueError("text khali hai")
+    cfg = config.load_config()
+    if not str(getattr(cfg, "gemini_key", "") or "").strip():
+        raise RuntimeError("GEMINI_API_KEY set nahi hai — phone voice ke liye PC .env me Gemini key daalo")
+    model = _tts_model(cfg)
+    voice_name = str(getattr(cfg, "gemini_voice", "") or "Kore")
+    style = str(getattr(cfg, "voice_style", "") or "")
+    cache_key = (model, voice_name, style, clean)
+    with _TTS_LOCK:
+        hit = _TTS_CACHE.get(cache_key)
+    if hit is not None:
+        return hit
+    pcm = gemini.GeminiVoice(str(cfg.gemini_key), model, voice_name, style).synth(clean)
+    wav = _wav_bytes(pcm, gemini.TTS_RATE)
+    with _TTS_LOCK:
+        if len(_TTS_CACHE) >= 24:
+            for old in list(_TTS_CACHE)[:6]:
+                _TTS_CACHE.pop(old, None)
+        _TTS_CACHE[cache_key] = wav
+    return wav
+
+
 def _safe_filename(name: str) -> str:
     base = os.path.basename(str(name or "").replace("\\", "/")).strip().strip(".")
     base = re.sub(r"[^A-Za-z0-9._ ()\-\u0900-\u097F]+", "_", base)
@@ -1046,7 +1112,7 @@ function setVoiceUi(){
  const b=$('voiceBtn');if(!b)return;
  const native=window.DeepApp&&window.DeepApp.startVoice;
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(native){b.style.display='inline-flex';b.onclick=()=>{voiceFor='cmd';say('cmdmsg','Sun raha hoon… bolo.',true);try{window.DeepApp.startVoice()}catch(e){say('cmdmsg','Mic start nahi hua: '+e,false)}};window.__voiceResult=function(text){text=String(text||'').trim();if(!text)return;if(voiceFor==='agent'){voiceFor='cmd';say('agentMsg','Suna: '+text,true);$('agentGoal').value=text;agentRunTask();return}say('cmdmsg','Suna: '+text,true);$('cmd').value=text;sendCmd(text)};return}
+ if(native){b.style.display='inline-flex';b.onclick=()=>{voiceFor='cmd';say('cmdmsg','Sun raha hoon… bolo.',true);try{window.DeepApp.startVoice()}catch(e){say('cmdmsg','Mic start nahi hua: '+e,false)}};window.__voiceResult=function(text,err){text=String(text||'').trim();if(!text){say(voiceFor==='agent'?'agentMsg':'cmdmsg',String(err||'Voice cancel ho gaya — phir tap karo.'),false);voiceFor='cmd';return}if(voiceFor==='agent'){voiceFor='cmd';say('agentMsg','Suna: '+text,true);$('agentGoal').value=text;agentRunTask();return}say('cmdmsg','Suna: '+text,true);$('cmd').value=text;sendCmd(text)};return}
  if(SR){b.style.display='inline-flex';let rec=null,active=false,finalText='';
   const start=()=>{try{rec=new SR();rec.lang='en-IN';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;finalText='';
    rec.onresult=(ev)=>{let interim='';finalText='';for(let i=ev.resultIndex;i<ev.results.length;i++){const t=ev.results[i][0].transcript;if(ev.results[i].isFinal)finalText+=t;else interim+=t}$('cmd').value=(finalText||interim).trim();};
@@ -1319,6 +1385,21 @@ class _Handler(BaseHTTPRequestHandler):
                                     "apk_sha256": str(_m.get("sha256") or "")[:16],
                                     "apk_size": int(_m.get("size") or 0),
                                     "agent": bool(features.on("android_agent"))})
+        if path == "/api/phone/tts":
+            if not self._token_ok():
+                return self._send(401, {"ok": False, "error": "unauthorized"})
+            qs = parse_qs(urlsplit(self.path).query)
+            text = (qs.get("text") or [""])[0]
+            if not str(text).strip():
+                return self._send(400, {"ok": False, "error": "text chahiye"})
+            try:
+                wav = tts_wav(text)
+            except ValueError as e:
+                return self._send(400, {"ok": False, "error": str(e)[:160]})
+            except Exception as e:
+                return self._send(503, {"ok": False,
+                                        "error": "PC voice abhi available nahi: " + (str(e)[:140] or type(e).__name__)})
+            return self._send(200, wav, "audio/wav", headers={"X-Deep-Voice": "gemini"}, cache="no-store")
         if path == "/api/state":
             if not self._token_ok():
                 return self._send(401, {"ok": False, "error": "unauthorized"})

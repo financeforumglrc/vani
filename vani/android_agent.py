@@ -111,7 +111,8 @@ Allowed actions:
 Rules:
 - Be QUIET while working: leave "say" as "" on every intermediate step ("done": false) — the phone logs steps but
   never reads them out. Only when "done": true put ONE short sentence (max ~15 words) in "say"; when
-  "needs_confirm": true keep "say" empty and use only a short "confirm_text".
+  "needs_confirm": true keep "say" empty and use only a short "confirm_text". Never start "say" with filler like
+  "Theek hai", "Okay" or "Ho gaya" — go straight to the answer/result.
 - Coordinates are pixels in the SCREEN size given (x right, y down). Prefer tap_text with a visible label over
   guessed coordinates. Use 1-4 actions per step. Scroll down = finger swipes up (use type "scroll").
 - Only tap things you can actually see in the UI tree or screenshot (exact visible labels/positions). Never invent

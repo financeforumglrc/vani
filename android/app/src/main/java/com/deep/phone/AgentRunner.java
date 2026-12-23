@@ -10,17 +10,27 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -96,6 +106,11 @@ final class AgentRunner {
     private static TextToSpeech tts = null;
     private static volatile boolean ttsReady = false;
     private static volatile boolean quietGoal = false;   // 0.34.2: "badbada mat" -> no routine speech for this task
+    // 0.35.0: phone voice = Deep's natural Gemini voice from the paired PC (/api/phone/tts), local TTS fallback
+    private static final Object TTS_LOCK = new Object();
+    private static volatile int speechSeq = 0;
+    private static volatile long pcTtsBackoffUntil = 0L;
+    private static volatile String pendingLocalText = null;
     private static final Pattern QUIET_RE = Pattern.compile(
             "\\b(?:badbada\\w*|bakwas|bakwaas|chup|shant|quiet|mat\\s+bol|bolna\\s+mat|no\\s+talk|don'?t\\s+talk|stop\\s+talking)\\b",
             Pattern.CASE_INSENSITIVE);
@@ -455,7 +470,8 @@ final class AgentRunner {
         Log.i(TAG, "Task start: " + useGoal);
         quietGoal = QUIET_RE.matcher(useGoal).find();   // "badbada mat" / "chup raho" -> silent run
         refreshUi();
-        if (!quietGoal) speak(useGoal.length() > 48 ? "Theek hai, shuru karta hoon." : ("Theek hai. " + useGoal));
+        // 0.35.0: no repeated "Theek hai..." spoken acknowledgement on every task — the final answer is spoken once.
+        stopSpeaking();
         final int useGen = gen;
         Thread t = new Thread(new Runnable() {
             public void run() {
@@ -491,6 +507,7 @@ final class AgentRunner {
         if (had) {
             recordHistory(ctx, g, "stopped", st);
             refreshUi();
+            stopSpeaking();
             if (!wasQuiet) speak("Rok diya.");
         }
         return ok(had ? "Stopped." : "Koi task nahi chal raha.");
@@ -1311,20 +1328,173 @@ final class AgentRunner {
         if (t.isEmpty()) return;
         final Context ctx = appCtx;
         if (ctx == null) return;
+        final int seq;
+        synchronized (TTS_LOCK) {
+            speechSeq++;
+            seq = speechSeq;
+        }
+        Thread th = new Thread(new Runnable() {
+            public void run() {
+                // 1) Deep's own natural Gemini voice from the paired PC (same voice/style as the PC app)
+                byte[] wav = fetchPcTts(ctx, t);
+                if (seq != speechSeq) return;
+                if (wav != null && playPcmWav(wav, seq)) return;
+                if (seq != speechSeq) return;
+                // 2) Fallback: high-quality local TTS voice (only when the PC voice is unavailable)
+                speakLocal(ctx, t, seq);
+            }
+        }, "deep-agent-tts");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private static void stopSpeaking() {
+        synchronized (TTS_LOCK) {
+            speechSeq++;
+        }
+        pendingLocalText = null;
         MAIN.post(new Runnable() {
             public void run() {
                 try {
+                    if (tts != null && ttsReady) tts.stop();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static byte[] fetchPcTts(Context ctx, String text) {
+        if (System.currentTimeMillis() < pcTtsBackoffUntil) return null;
+        HttpURLConnection c = null;
+        try {
+            String base = AgentApi.baseUrl(ctx);
+            String tok = AgentApi.token(ctx);
+            if (base == null || base.isEmpty() || tok == null || tok.isEmpty()) return null;
+            String url = base.replaceAll("/+$", "") + "/api/phone/tts?text=" + URLEncoder.encode(text, "UTF-8");
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(20000);
+            c.setRequestMethod("GET");
+            c.setUseCaches(false);
+            c.setRequestProperty("X-Deep-Token", tok);
+            c.setRequestProperty("Accept", "audio/wav");
+            int code = c.getResponseCode();
+            String ctype = c.getContentType() == null ? "" : c.getContentType();
+            if (code != 200 || !ctype.startsWith("audio/")) {
+                if (code == 503 || code == 401 || code == 404) {
+                    pcTtsBackoffUntil = System.currentTimeMillis() + 60000L;
+                }
+                return null;
+            }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                if (bos.size() > 4_000_000) break;
+            }
+            in.close();
+            byte[] wav = bos.toByteArray();
+            if (wav.length < 100 || wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F') return null;
+            return wav;
+        } catch (Throwable e) {
+            pcTtsBackoffUntil = System.currentTimeMillis() + 15000L;
+            return null;
+        } finally {
+            if (c != null) {
+                try {
+                    c.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static int le32(byte[] b, int o) {
+        return (b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24);
+    }
+
+    private static int le16(byte[] b, int o) {
+        return (b[o] & 0xff) | ((b[o + 1] & 0xff) << 8);
+    }
+
+    private static boolean playPcmWav(byte[] wav, int seq) {
+        AudioTrack track = null;
+        try {
+            int rate = 24000, ch = 1, bits = 16, off = -1, len = 0;
+            int pos = 12;
+            while (pos + 8 <= wav.length) {
+                String id = new String(wav, pos, 4, "ISO-8859-1");
+                int size = le32(wav, pos + 4);
+                if (id.equals("fmt ") && pos + 8 + 16 <= wav.length) {
+                    ch = le16(wav, pos + 10);
+                    rate = le32(wav, pos + 12);
+                    bits = le16(wav, pos + 22);
+                } else if (id.equals("data")) {
+                    off = pos + 8;
+                    int avail = wav.length - off;
+                    len = Math.min(size > 0 ? Math.min(size, avail) : avail, avail);
+                    break;
+                }
+                pos += 8 + Math.max(0, size) + (Math.max(0, size) & 1);
+            }
+            if (off < 0 || len <= 1 || bits != 16 || ch < 1 || ch > 2 || rate < 8000 || rate > 96000) return false;
+            int mask = ch == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+            int min = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT);
+            int bufSize = Math.max(min > 0 ? min : 4096, 8192);
+            track = new AudioTrack(AudioManager.STREAM_MUSIC, rate, mask, AudioFormat.ENCODING_PCM_16BIT,
+                    bufSize, AudioTrack.MODE_STREAM);
+            track.play();
+            int chunk = 4096;
+            for (int p = off; p + 1 < off + len; p += chunk) {
+                if (seq != speechSeq) break;
+                int n = Math.min(chunk, off + len - p);
+                if ((n & 1) == 1) n--;
+                if (n <= 0) break;
+                track.write(wav, p, n);
+            }
+            try {
+                track.stop();
+            } catch (Throwable ignored) {
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
+        } finally {
+            if (track != null) {
+                try {
+                    track.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static void speakLocal(final Context ctx, final String t, final int seq) {
+        MAIN.post(new Runnable() {
+            public void run() {
+                try {
+                    if (seq != speechSeq) return;
                     if (tts == null) {
-                        tts = new TextToSpeech(ctx, new TextToSpeech.OnInitListener() {
+                        pendingLocalText = t;
+                        tts = new TextToSpeech(ctx.getApplicationContext(), new TextToSpeech.OnInitListener() {
                             public void onInit(int status) {
                                 ttsReady = status == TextToSpeech.SUCCESS;
-                                if (ttsReady) setTtsLang(hasDevanagari(t) ? "hi" : "en");
+                                if (!ttsReady) return;
+                                String p = pendingLocalText;
+                                pendingLocalText = null;
+                                if (p != null && !p.isEmpty()) {
+                                    applyTtsVoice(tts, p);
+                                    tts.speak(p, TextToSpeech.QUEUE_FLUSH, ttsBundle(), "deep-agent");
+                                }
                             }
                         });
-                    }
-                    if (ttsReady) {
-                        setTtsLang(hasDevanagari(t) ? "hi" : "en");
-                        tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "deep-agent");
+                    } else if (ttsReady) {
+                        applyTtsVoice(tts, t);
+                        tts.speak(t, TextToSpeech.QUEUE_FLUSH, ttsBundle(), "deep-agent");
+                    } else {
+                        pendingLocalText = t;
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1332,14 +1502,47 @@ final class AgentRunner {
         });
     }
 
-    private static void setTtsLang(String lang) {
+    private static Bundle ttsBundle() {
+        Bundle b = new Bundle();
+        b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+        return b;
+    }
+
+    private static void applyTtsVoice(TextToSpeech t, String text) {
         try {
-            if (tts == null) return;
-            Locale loc = "hi".equals(lang) ? new Locale("hi", "IN") : new Locale("en", "IN");
-            int r = tts.setLanguage(loc);
+            Locale want = hasDevanagari(text) ? new Locale("hi", "IN") : new Locale("en", "IN");
+            int r = t.setLanguage(want);
             if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts.setLanguage("hi".equals(lang) ? Locale.US : Locale.US);
+                want = new Locale("en", "IN");
+                r = t.setLanguage(want);
+                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    want = Locale.US;
+                    t.setLanguage(want);
+                }
             }
+            Voice best = null;
+            int bestScore = Integer.MIN_VALUE;
+            try {
+                for (Voice v : t.getVoices()) {
+                    if (v == null || v.getLocale() == null) continue;
+                    if (!want.getLanguage().equals(v.getLocale().getLanguage())) continue;
+                    String cc = v.getLocale().getCountry();
+                    if (cc != null && !cc.isEmpty() && !"IN".equals(cc)) continue;
+                    int score = v.getQuality();  // higher is better (VERY_LOW=100 .. VERY_HIGH=500)
+                    String nm = v.getName() == null ? "" : v.getName().toLowerCase(Locale.US);
+                    if (nm.contains("network")) score += 300;
+                    if (v.isNetworkConnectionRequired()) score += 100;
+                    if (nm.contains("local")) score -= 50;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = v;
+                    }
+                }
+                if (best != null) t.setVoice(best);
+            } catch (Throwable ignored) {
+            }
+            t.setPitch(1.0f);
+            t.setSpeechRate(0.97f);
         } catch (Throwable ignored) {
         }
     }

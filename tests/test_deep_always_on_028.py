@@ -1,4 +1,4 @@
-"""0.30.3 Always-on background agent: Startup shortcut status/repair (starts with Windows, no OpenCode needed),
+"""0.31.0 Always-on background agent: Startup shortcut status/repair (starts with Windows, no OpenCode needed),
 detached WMI launch, portal-v19 snapshot + `POST /api/portal/always-on` + dashboard card."""
 from __future__ import annotations
 
@@ -122,13 +122,13 @@ def test_launch_detached_builds_wmi_command_and_reports_result(monkeypatch, tmp_
 
 
 def test_version_bumped_028():
-    assert vani.__version__ == "0.34.4" and providers.VERSION == "0.34.4"
-    assert providers.USER_AGENT == "Deep-Assistant/0.34.4"
+    assert vani.__version__ == "0.35.0" and providers.VERSION == "0.35.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.35.0"
     iss = Path("installer/vani.iss").read_text(encoding="utf-8")
-    assert '#define AppVersion "0.34.4"' in iss
-    # APK stays 0.30.3 (code 8) — phone app unchanged in this release
+    assert '#define AppVersion "0.35.0"' in iss
+    # APK stays 0.31.0 (code 8) — phone app unchanged in this release
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"
+    assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"
 
 
 def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, monkeypatch):
@@ -146,7 +146,7 @@ def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, mon
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.34.4" and data["portal"] == "portal-v19"
+        assert st == 200 and data["version"] == "0.35.0" and data["portal"] == "portal-v19"
         ao = data["always_on"]
         assert ao["autostart"] is False and ao["matches_current"] is False and ao["expected_args"] == "-m vani --supervise"
         assert "background" in ao["method"].lower() or "startup" in ao["method"].lower()

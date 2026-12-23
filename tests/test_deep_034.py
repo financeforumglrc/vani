@@ -1,6 +1,6 @@
-"""0.34.4 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
+"""0.35.0 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
 watching when the user asks ("phone ki screen dekhta raho") until stopped, live viewer card on the dashboard Phone tab
-(portal-v19) with auto-switch, phone voice/quick-panel/Agent-tab start-stop, APK 0.30.3 (code 11)."""
+(portal-v19) with auto-switch, phone voice/quick-panel/Agent-tab start-stop, APK 0.31.0 (code 11)."""
 from __future__ import annotations
 
 import base64
@@ -60,14 +60,14 @@ def _http(base, path, method="GET", data=None, token=None, timeout=15):
 
 
 def test_version_034_and_apk_030_metadata():
-    assert vani.__version__ == "0.34.4" and providers.VERSION == "0.34.4"
-    assert providers.USER_AGENT == "Deep-Assistant/0.34.4"
-    assert '#define AppVersion "0.34.4"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.35.0" and providers.VERSION == "0.35.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.35.0"
+    assert '#define AppVersion "0.35.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"
-    assert meta["size"] == apk.stat().st_size == 472363 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.30.3" and phone.apk_meta()["versionCode"] == "14"
+    assert meta["versionName"] == "0.31.0" and meta["versionCode"] == "15"
+    assert meta["size"] == apk.stat().st_size == 476459 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.31.0" and phone.apk_meta()["versionCode"] == "15"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"ScreenStreamer", b"deep-screen-stream", b"onServiceReady", b"localStart", b"localStop",
@@ -260,7 +260,7 @@ def test_live_portal_phone_screen_watch_end_to_end(iso):
     try:
         st, raw, _ = _http(lbase, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.34.4" and data["portal"] == "portal-v19"
+        assert st == 200 and data["version"] == "0.35.0" and data["portal"] == "portal-v19"
         sw = data["remote"]["phone"]["screen_watch"]
         assert sw["watch"] is False and sw["frames"] == 0 and sw["open_seq"] == 0
         assert live._STATE.get("last_client", 0) > 0
@@ -337,7 +337,7 @@ def test_ping_reports_apk_030(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.30.3" and pj["apk_code"] == "14" and pj["apk_size"] == 472363
+        assert pj["apk_version"] == "0.31.0" and pj["apk_code"] == "15" and pj["apk_size"] == 476459
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

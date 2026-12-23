@@ -1,5 +1,5 @@
-"""0.34.3 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
-combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.30.3 (code 10; bumped in 0.34.3)."""
+"""0.34.4 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
+combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.30.3 (code 10; bumped in 0.34.4)."""
 from __future__ import annotations
 
 import json
@@ -12,9 +12,9 @@ import vani
 
 
 def test_version_032_and_apk_028_metadata():
-    assert vani.__version__ == "0.34.3" and providers.VERSION == "0.34.3"
-    assert providers.USER_AGENT == "Deep-Assistant/0.34.3"
-    assert '#define AppVersion "0.34.3"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.34.4" and providers.VERSION == "0.34.4"
+    assert providers.USER_AGENT == "Deep-Assistant/0.34.4"
+    assert '#define AppVersion "0.34.4"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"

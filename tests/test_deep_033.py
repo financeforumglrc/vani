@@ -1,4 +1,4 @@
-"""0.34.3 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
+"""0.34.4 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
 punch-hole drag + edge/island dock, notification quick-features panel, in-overlay game tap picker → macro → loop;
 APK 0.30.3 (code 10)."""
 from __future__ import annotations
@@ -13,9 +13,9 @@ import vani
 
 
 def test_version_033_and_apk_029_metadata():
-    assert vani.__version__ == "0.34.3" and providers.VERSION == "0.34.3"
-    assert providers.USER_AGENT == "Deep-Assistant/0.34.3"
-    assert '#define AppVersion "0.34.3"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.34.4" and providers.VERSION == "0.34.4"
+    assert providers.USER_AGENT == "Deep-Assistant/0.34.4"
+    assert '#define AppVersion "0.34.4"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.30.3" and meta["versionCode"] == "14"
@@ -30,7 +30,7 @@ def test_version_033_and_apk_029_metadata():
                        b"Last macro 1 ghanta", b"Last macro chalte raho", b"Loop chal raha hai",
                        b"DeepAgentService", b"deep-agent", b"agent_last_macro"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 52  # no new feature flag in 0.34.3
+    assert len(features.FEATURES) == 52  # no new feature flag in 0.34.4
 
 
 def test_local_brain_loops_duration_and_game_verbs_source():

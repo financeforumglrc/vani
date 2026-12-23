@@ -372,7 +372,7 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v19" and data["version"] == "0.34.3"
+        assert st == 200 and data["portal"] == "portal-v19" and data["version"] == "0.34.4"
         assert len(data["features_detail"]) == 52
         ids = [f["id"] for f in data["features_detail"]]
         assert "android_agent" in ids and len(features.FEATURES) == 52

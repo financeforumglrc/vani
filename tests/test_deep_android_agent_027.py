@@ -246,7 +246,7 @@ def test_live_portal_v027_and_apk_027_artifacts(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.34.3" and data["portal"] == "portal-v19"
+        assert st == 200 and data["version"] == "0.34.4" and data["portal"] == "portal-v19"
         assert data["remote"]["phone"]["apk_version"] == "0.30.3" and len(data["features_detail"]) == 52
         assert data["remote"]["phone"]["agent"]["enabled"] is True
     finally:

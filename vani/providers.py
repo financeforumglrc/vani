@@ -22,8 +22,8 @@ from dataclasses import dataclass
 OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1"
 OPENCODE_BALANCE_URL = "https://opencode.ai/inference/openai/v1"
 OPENCODE_MODELS = ("deepseek-v4.1-flash", "deepseek-v4-pro")
-USER_AGENT = "Deep-Assistant/0.34.3"
-VERSION = "0.34.3"
+USER_AGENT = "Deep-Assistant/0.34.4"
+VERSION = "0.34.4"
 
 
 def opencode_base_url() -> str:

@@ -71,12 +71,19 @@ def dashboard_url_for_phone() -> str:
 
 
 def public_phone_url() -> str:
-    """Public HTTPS pairing link (tunnel URL + phone token) while remote access is running, else ''."""
+    """Verified public HTTPS pairing link (tunnel URL + phone token); '' when the tunnel is down/stale.
+
+    0.34.4: re-probes a stale Quick Tunnel URL first — cloudflared can stay alive after its trycloudflare
+    hostname stops resolving, and offering that dead URL in the QR made phone pairing fail."""
     try:
         from . import tunnel as _tunnel, phone as _phone
+        try:
+            _tunnel.refresh_health(max_age=15.0, timeout=3.0)
+        except Exception:
+            pass
         ts = _tunnel.status()
         url = str(ts.get("url") or "").rstrip("/")
-        if ts.get("state") == "running" and url and _phone.running():
+        if ts.get("state") == "running" and ts.get("health") == "ok" and url and _phone.running():
             return f"{url}/?token={_phone.token()}"
     except Exception:
         pass
@@ -84,7 +91,7 @@ def public_phone_url() -> str:
 
 
 def primary_phone_url() -> str:
-    """Best pairing link for the phone right now: public HTTPS tunnel when running, otherwise LAN."""
+    """Best pairing link for the phone right now: verified public HTTPS tunnel, otherwise LAN."""
     try:
         from . import phone as _phone
         return public_phone_url() or (_phone.url(with_token=True, lan=True) if _phone.running() else "")
@@ -1044,8 +1051,9 @@ def portal_snapshot(days: int = 14) -> dict:
             _plink["screen_watch"] = {"watch": False, "streaming": False, "fresh": False, "frames": 0}
         try:
             from . import tunnel as _tunnel, remote_desktop as _rd
+            _pub = public_phone_url()  # 0.34.4: re-verifies a stale public tunnel before offering it
             _ts = {k: v for k, v in _tunnel.status().items() if k != "tail"}
-            _ts["public_pair_url"] = public_phone_url()
+            _ts["public_pair_url"] = _pub
             _rds = _rd.status()
         except Exception:
             _ts = {"state": "off", "running": False, "url": "", "error": "", "public_pair_url": ""}
@@ -1598,7 +1606,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
  <div class="grid">
   <section><h2>Phone app &amp; QR pairing</h2><div id="phoneInfo" class="muted small"></div>
    <div id="phoneWarn" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:#3b1d0a;border:1px solid #b45309;color:#fed7aa;font-size:13px"></div>
-   <div class="row" style="margin-top:8px"><a class="btn small" id="phoneLink" target="_blank" rel="noopener">Open Phone App</a><button class="btn gray small" id="copyPhone">Copy pairing link</button><a class="btn gray small" id="phoneApk" href="/api/portal/phone-apk" style="display:none">Download Android APK</a><button class="btn gray small" id="phoneRotate">Reset pairing token</button><button class="btn gray small" id="phoneCheck">Check connection</button></div>
+   <div class="row" style="margin-top:8px"><a class="btn small" id="phoneLink" target="_blank" rel="noopener">Open Phone App</a><a class="btn small" id="phoneLinkPublic" target="_blank" rel="noopener" style="display:none">Open public link</a><button class="btn gray small" id="copyPhone">Copy LAN link</button><button class="btn gray small" id="copyPhonePublic" style="display:none">Copy public link</button><a class="btn gray small" id="phoneApk" href="/api/portal/phone-apk" style="display:none">Download Android APK</a><button class="btn gray small" id="phoneRotate">Reset pairing token</button><button class="btn gray small" id="phoneCheck">Check connection</button></div>
    <div id="phoneActionMsg" class="msg" style="margin-top:6px"></div>
    <div id="raBox" style="margin-top:8px;padding:8px 10px;border:1px solid #26364f;border-radius:8px;background:#0d1524">
     <div class="row" style="gap:8px;align-items:center"><b class="small">From anywhere — Remote access</b><span class="pill" id="raPill">—</span><span class="muted small" id="raInfo"></span></div>
@@ -1616,7 +1624,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin-top:10px">
     <div id="qrBox"></div>
     <div class="muted small" style="flex:1;min-width:230px"><b>Phone se link karne ke steps:</b>
-     <ol style="margin:6px 0 0;padding-left:18px;line-height:1.65"><li><b>From anywhere:</b> upar <b>Start remote access (HTTPS)</b> dabao → public HTTPS link/QR banega; phone kisi bhi network se chalega (PWA install + mic voice bhi). Warna phone aur PC same Wi-Fi par rakho.</li><li>Phone ke camera se QR scan karo → Deep Phone khulega, token auto-save ho jayega.</li><li>Phone page menu ⋮ → <b>Add to Home screen</b> (ya Android APK download karke install karo).</li><li>Phone app me <b>Remote desktop</b> → <b>Screen dekho</b>: laptop ki screen dikhegi, tap = click, drag = drag, long-press = right click, buttons/typing bhi. <b>&#127908; Bol</b> se bol kar command bhejo.</li><li>Link na khule: <b>Check connection</b> dabao; Windows Firewall me <code>python.exe</code> / port <code>47830</code> allow karo.</li><li>Token reset karne par purane phone ko dobara QR scan karna hoga.</li></ol>
+     <ol style="margin:6px 0 0;padding-left:18px;line-height:1.65"><li><b>Same Wi-Fi (fastest):</b> phone aur PC ek hi Wi-Fi par rakho → <b>Same Wi-Fi (LAN)</b> QR scan karo; internet/tunnel ki zaroorat nahi.</li><li><b>From anywhere:</b> upar <b>Start remote access (HTTPS)</b> dabao → public URL healthy hone par hi <b>From anywhere (HTTPS)</b> QR dikhega (PWA install + mic voice bhi). Public URL down ho to LAN QR use karo ya <b>Restart remote access</b> dabao.</li><li>Phone ke camera ya Deep Phone app (&quot;Scan QR from PC&quot;) se QR scan karo → link khulega, token auto-save hoga. Scan na ho to neeche diya LAN link copy karke phone par kholo.</li><li>Phone page menu ⋮ → <b>Add to Home screen</b> (ya Android APK download karke install karo).</li><li>Phone app me <b>Remote desktop</b> → <b>Screen dekho</b>: laptop ki screen dikhegi, tap = click, drag = drag, long-press = right click, buttons/typing bhi. <b>&#127908; Bol</b> se bol kar command bhejo.</li><li>Link na khule: <b>Check connection</b> dabao; Android app me pairing link paste karo, Windows Firewall me <code>python.exe</code> / port <code>47830</code> allow karo.</li><li>Token reset karne par purane phone ko dobara QR scan karna hoga.</li></ol>
      <div style="margin-top:6px">Live dashboard phone se: <a class="btn gray small" id="lanLink" target="_blank" rel="noopener" style="display:none">Open LAN portal</a><span id="lanNote"></span></div>
     </div>
    </div>
@@ -2072,17 +2080,18 @@ async function psTick(){
 }
 function renderPhone(){
  const r=DATA.remote||{},p=r.phone_url||'',pub=r.public_url||'',ph=r.phone||{},tun=r.tunnel||{},rd=r.remote_desktop||{};
- const primary=pub||p;
- const link=document.getElementById('phoneLink');if(primary){link.href=primary;link.style.display='inline-flex'}else{link.removeAttribute('href');link.style.display='none'}
+ const primary=p||pub;
+ const link=document.getElementById('phoneLink');if(primary){link.href=primary;link.style.display='inline-flex';link.textContent=p?'Open Phone App (Wi-Fi)':'Open Phone App'}else{link.removeAttribute('href');link.style.display='none'}
+ const linkPub=document.getElementById('phoneLinkPublic');if(linkPub){if(pub){linkPub.href=pub;linkPub.style.display='inline-flex'}else{linkPub.removeAttribute('href');linkPub.style.display='none'}}
  const apkBtn=document.getElementById('phoneApk');if(apkBtn){apkBtn.style.display=ph.apk_available?'inline-flex':'none';if(ph.apk_version)apkBtn.textContent='Download Android APK (v'+ph.apk_version+')'}
  const bind=ph.lan_bound?'LAN (0.0.0.0)':'localhost only';
  document.getElementById('phoneInfo').innerHTML=`Phone app server: ${r.phone_running?'<span class="pill done">running</span>':'<span class="pill warn">not running</span>'} · Bind: <b>${esc(ph.host||'—')}:${esc(ph.port||'—')}</b> (${bind}) · LAN IP: <b>${esc(ph.lan_ip||'—')}</b> · Probe: ${ph.checked?(ph.reachable?'<span class="pill done">LAN reachable ✓</span>':'<span class="pill warn">failed</span>'):'<span class="pill">not checked</span>'} · Live dashboard LAN: ${r.lan_enabled?'<span class="pill done">on</span>':'<span class="pill">off (VANI_LIVE_LAN=true)</span>'}${pub?`<div style="word-break:break-all;margin-top:6px"><span class="pill done">Public HTTPS (anywhere)</span> <code>${esc(pub)}</code></div>`:''}${p?`<div style="word-break:break-all;margin-top:4px">LAN pairing link: <code>${esc(p)}</code></div>`:'<div class="muted small" style="margin-top:4px">Phone link abhi available nahi — Settings → Features → Phone Companion on karo aur Deep restart karo.</div>'}`;
  const warn=document.getElementById('phoneWarn');if(warn){const showWarn=ph.hint&&(!r.phone_running||!ph.lan_bound||(ph.checked&&!ph.reachable));warn.textContent=showWarn?ph.hint:'';warn.style.display=showWarn?'block':'none'}
- const qr=document.getElementById('qrBox');if(primary&&r.qr_available){qr.innerHTML=`<img alt="Phone QR" src="/api/portal/qr.png?target=phone&t=${Date.now()}" style="width:236px;height:236px;border-radius:12px;background:#fff;padding:6px"><div class="muted small" style="margin-top:4px;text-align:center">${pub?'Scan from anywhere (public HTTPS) → Deep Phone paired':'Same Wi-Fi scan → Deep Phone opens paired'}</div>`}else{qr.innerHTML='<div class="muted small">QR ke liye qrcode package aur running Phone Companion chahiye.</div>'}
+ const qr=document.getElementById('qrBox');if(r.qr_available&&(p||pub)){const q=(target,title,sub)=>`<div style="text-align:center;max-width:212px"><img alt="${title} QR" src="/api/portal/qr.png?target=${target}&t=${Date.now()}" style="width:200px;height:200px;border-radius:12px;background:#fff;padding:6px"><div class="muted small" style="margin-top:4px;line-height:1.35"><b>${title}</b><br>${sub}</div></div>`;qr.style.display='flex';qr.style.gap='14px';qr.style.flexWrap='wrap';qr.innerHTML=(p?q('phone_lan','Same Wi-Fi (LAN)','Phone + PC same Wi-Fi — fastest'):'')+(pub?q('phone_public','From anywhere (HTTPS)','Public tunnel OK — mobile data bhi'):'')+(!pub&&tun.state==='running'?`<div class="muted small" style="max-width:220px;padding:10px;border:1px solid #b45309;border-radius:10px;background:#2a1a08;color:#fed7aa;align-self:center">Public tunnel reachable nahi hai — upar <b>Restart remote access</b> dabao ya LAN QR use karo.</div>`:'');}else{qr.style.display='block';qr.innerHTML='<div class="muted small">QR ke liye qrcode package aur running Phone Companion chahiye.</div>'}
  const pill=document.getElementById('raPill'),rinfo=document.getElementById('raInfo'),rstart=document.getElementById('raStart'),rstop=document.getElementById('raStop');
- if(pill){const st=tun.state||'off';pill.textContent=st==='running'?'ON — public HTTPS':(st==='starting'?'starting…':(st==='error'?'error':'off'));pill.className='pill '+(st==='running'?'done':(st==='starting'?'warn':(st==='error'?'warn':'')));
-  if(rinfo)rinfo.textContent=st==='running'?('Phone kahin se bhi khulega: '+(tun.url||'')+' — HTTPS (PWA install + mic voice + remote desktop).'+(tun.health==='ok'?' · public OK':(tun.health==='unreachable'?' · public URL abhi reachable nahi (DNS) — LAN use karo ya Start dobara dabao':((tun.provider==='cloudflare-named'&&!tun.url)?' (named tunnel token mode — VANI_TUNNEL_HOSTNAME set karo)':'')))):(st==='starting'?'Cloudflared download / HTTPS tunnel start ho raha hai… (10-40 s)':(st==='error'?('Error: '+(tun.error||'tunnel failed')+' — dobara Start dabao ya LAN use karo.'):'Off — phone sirf same Wi-Fi (LAN) se chalega. Start dabao.'))}
- if(rstart)rstart.style.display=(tun.state==='running'||tun.state==='starting')?'none':'inline-flex';
+ if(pill){const st=tun.state||'off',ok=tun.health==='ok';pill.textContent=st==='running'?(ok?'ON — public HTTPS':(tun.health==='unreachable'?'tunnel down':'ON — checking…')):(st==='starting'?'starting…':(st==='error'?'error':'off'));pill.className='pill '+(st==='running'?(ok?'done':'warn'):(st==='starting'?'warn':(st==='error'?'warn':'')));
+  if(rinfo)rinfo.textContent=st==='running'?('Phone kahin se bhi khulega: '+(tun.url||'')+' — HTTPS (PWA install + mic voice + remote desktop).'+(tun.health==='ok'?' · public OK':(tun.health==='unreachable'?' · public URL abhi reachable nahi (DNS) — LAN QR use karo ya Restart remote access dabao':((tun.provider==='cloudflare-named'&&!tun.url)?' (named tunnel token mode — VANI_TUNNEL_HOSTNAME set karo)':'')))):(st==='starting'?'Cloudflared download / HTTPS tunnel start ho raha hai… (10-40 s)':(st==='error'?('Error: '+(tun.error||'tunnel failed')+' — dobara Start dabao ya LAN use karo.'):'Off — phone sirf same Wi-Fi (LAN) se chalega. Start dabao.'))}
+ if(rstart){const can=(tun.state==='running'&&tun.health==='ok')||tun.state==='starting';rstart.style.display=can?'none':'inline-flex';rstart.textContent=tun.state==='running'?'Restart remote access':'Start remote access (HTTPS)'}
  if(rstop)rstop.style.display=(tun.state==='running'||tun.state==='starting')?'inline-flex':'none';
  const rdi=document.getElementById('remoteDeskInfo');if(rdi)rdi.innerHTML=`Remote desktop (phone): ${rd.enabled?'<span class="pill done">on</span>':'<span class="pill">off</span>'} · screen ${esc((rd.screen||[]).join('×')||'—')} · frames ${esc(rd.frames||0)} (private hidden ${esc(rd.private_frames||0)}) · input events ${esc(rd.events||0)} · ${rd.enabled?'Phone app → Remote desktop se live screen dekho aur tap/drag/type karo.':'Settings → Features → Remote desktop on karo.'}`;
  const ro=!!DATA.remote_only,rp=document.getElementById('roPill'),rEnt=document.getElementById('roEnter'),rExt=document.getElementById('roExit');
@@ -2204,7 +2213,8 @@ document.getElementById('wfSave').onclick=async()=>{const name=(document.getElem
 document.getElementById('wfRun').onclick=async()=>{const name=wfSelected||document.getElementById('wfSelect').value;if(!name){msg('wfMsg','Pehle workflow select karo.',false);return}try{const j=await jfetch('/api/portal/workflow/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});msg('wfMsg','Queued: '+j.command,true);await refresh()}catch(e){msg('wfMsg',e.message,false)}};
 document.getElementById('wfDelete').onclick=async()=>{const name=wfSelected||document.getElementById('wfSelect').value;if(!name||!confirm('Delete workflow "'+name+'"?'))return;try{await jfetch('/api/portal/workflow/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});wfSelected='';wfDraft=[];document.getElementById('wfName').value='';msg('wfMsg','Workflow deleted.',true);await refresh()}catch(e){msg('wfMsg',e.message,false)}};
 document.getElementById('wfSchedule').onclick=async()=>{const name=wfSelected||document.getElementById('wfSelect').value;if(!name){msg('wfMsg','Pehle workflow save/select karo.',false);return}try{const j=await jfetch('/api/portal/workflow/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,time:document.getElementById('wfTime').value,days:document.getElementById('wfDays').value})});msg('wfMsg','Scheduled: "'+j.routine.name+'" at '+j.routine.time+' (routine #'+j.routine.id+').',true);await refresh()}catch(e){msg('wfMsg',e.message,false)}};
-document.getElementById('copyPhone').onclick=async()=>{try{const r=DATA.remote||{},u=r.public_url||r.phone_url||'';if(u){await navigator.clipboard.writeText(u);msg('phoneActionMsg',(r.public_url?'Public HTTPS':'LAN')+' pairing link copied — phone par paste/kholo.',true)}else msg('phoneActionMsg','Phone link available nahi hai.',false)}catch(e){msg('phoneActionMsg','Copy failed: '+e.message,false)}};
+document.getElementById('copyPhone').onclick=async()=>{try{const r=DATA.remote||{},u=r.phone_url||r.public_url||'';if(u){await navigator.clipboard.writeText(u);msg('phoneActionMsg','LAN pairing link copied — phone par paste/kholo.',true)}else msg('phoneActionMsg','Phone link available nahi hai.',false)}catch(e){msg('phoneActionMsg','Copy failed: '+e.message,false)}};
+document.getElementById('copyPhonePublic').onclick=async()=>{try{const r=DATA.remote||{},u=r.public_url||'';if(u){await navigator.clipboard.writeText(u);msg('phoneActionMsg','Public HTTPS pairing link copied.',true)}else msg('phoneActionMsg','Public tunnel abhi reachable nahi hai.',false)}catch(e){msg('phoneActionMsg','Copy failed: '+e.message,false)}};
 document.getElementById('phoneLink').onclick=function(){if(!this.href)return};
 document.getElementById('phoneRotate').onclick=async()=>{if(!confirm('Reset phone pairing token? Purana phone dobara pair karna hoga.'))return;try{const j=await jfetch('/api/portal/phone-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rotate'})});msg('phoneActionMsg',j.message||'Pairing token reset ho gaya.',true);await refresh()}catch(e){msg('phoneActionMsg',e.message,false)}};
 document.getElementById('phoneCheck').onclick=async()=>{try{const j=await jfetch('/api/portal/phone-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'check'})});msg('phoneActionMsg',j.message||'Connection checked.',true);await refresh()}catch(e){msg('phoneActionMsg',e.message,false)}};
@@ -2981,11 +2991,18 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("Phone app server band hai — Settings → Features → Phone Companion on karo aur Deep restart karo.")
                 save_setting("VANI_TUNNEL", "auto")
                 st0 = _tunnel.status()
-                if st0.get("state") == "running" and st0.get("url"):
+                already = st0.get("state") == "running" and bool(st0.get("url"))
+                healthy = str(st0.get("health") or "ok") != "unreachable"
+                if already and healthy:
                     msg = f"Remote access already ON: {st0.get('url')}"
                 else:
+                    if already or st0.get("state") == "starting":
+                        _tunnel.stop()  # 0.34.4: stale/dead public tunnel -> fresh URL (LAN stays up)
+                        time.sleep(0.2)
                     _tunnel.start_async(port=int(_phone._STATE.get("port") or 47830))
-                    msg = ("Remote access start ho raha hai (cloudflared download + HTTPS tunnel, 10-40 s) — "
+                    msg = ("Purana public tunnel reachable nahi tha — naya tunnel start ho raha hai (10-40 s). "
+                           "Tab tak LAN QR use karo." if already else
+                           "Remote access start ho raha hai (cloudflared download + HTTPS tunnel, 10-40 s) — "
                            "status apne aap update hoga.")
             elif action in ("status", "check"):
                 msg = "Remote access status refreshed."
@@ -3043,9 +3060,9 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path == "/api/portal/qr.png":
             from . import remote as _remote, phone as _phone
             target = (parse_qs(u.query).get("target") or ["phone"])[0]
-            if target == "phone":  # primary: public HTTPS when remote access is on, otherwise LAN
-                data = (public_phone_url() or (_phone.url(with_token=True, lan=True) if _phone.running() else "")
-                        or _lan_url())
+            if target == "phone":  # 0.34.4: LAN first (same Wi-Fi always works); verified public only as fallback
+                data = ((_phone.url(with_token=True, lan=True) if _phone.running() else "")
+                        or public_phone_url() or _lan_url())
             elif target in ("portal", "lan"):
                 data = _lan_url()
             elif target == "phone_lan":

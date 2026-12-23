@@ -354,7 +354,7 @@ def test_portal_remote_access_tunnel_snapshot_qr_and_endpoint(iso, monkeypatch):
 
     def fake_start(port=47830, **kw):
         started.append(port)
-        tstate.update(state="running", running=True, url="https://deep-remote-xyz.trycloudflare.com", error="")
+        tstate.update(state="running", running=True, url="https://deep-remote-xyz.trycloudflare.com", error="", health="ok")
         return dict(tstate)
 
     def fake_stop():
@@ -392,7 +392,7 @@ def test_portal_remote_access_tunnel_snapshot_qr_and_endpoint(iso, monkeypatch):
         rem = _json(raw)["remote"]
         assert rem["public_url"] == pub and rem["tunnel"]["state"] == "running"
         assert rem["phone_url"] == f"http://{phone._lan_ip()}:{info['port']}/?token={tok0}" or f":{info['port']}/?token={tok0}" in rem["phone_url"]
-        assert _http(base, "/api/portal/qr.png?target=phone")[0] == 200 and qrs[-1] == pub
+        assert _http(base, "/api/portal/qr.png?target=phone")[0] == 200 and qrs[-1] == rem["phone_url"]  # 0.34.4: default QR = LAN
         assert _http(base, "/api/portal/qr.png?target=phone_lan")[0] == 200 and qrs[-1] == rem["phone_url"]
         assert _http(base, "/api/portal/qr.png?target=phone_public")[0] == 200 and qrs[-1] == pub
 

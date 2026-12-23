@@ -31,6 +31,7 @@ HEALTH_INTERVAL = 4.0     # seconds between tries
 HEALTH_TIMEOUT = 6.0      # HTTPS timeout per probe
 MAX_AUTO_RETRIES = 2      # quick-tunnel auto restarts when the issued URL never resolves
 _LOCK = threading.RLock()
+_PROBE_LOCK = threading.Lock()
 _STATE: dict = {"proc": None, "thread": None, "url": "", "state": "off", "error": "", "started": 0.0, "port": 0,
                 "tail": "", "event": None, "download_error": "", "provider": "cloudflare-quick",
                 "health": "", "dns_ok": False, "public_ok": False, "checked_at": 0.0, "retries": 0}
@@ -139,14 +140,75 @@ def _resolve(host: str) -> str:
     return socket.gethostbyname(host)
 
 
-def _public_ping(url: str) -> bool:
+def _public_ping(url: str, timeout: float | None = None) -> bool:
     try:
         import urllib.request
         req = urllib.request.Request(url.rstrip("/") + "/api/ping", headers={"User-Agent": "Deep-health"})
-        with urllib.request.urlopen(req, timeout=HEALTH_TIMEOUT) as r:
+        with urllib.request.urlopen(req, timeout=float(timeout or HEALTH_TIMEOUT)) as r:
             return int(getattr(r, "status", 200)) == 200 and b'"ok"' in r.read(200)
     except Exception:
         return False
+
+
+def refresh_health(max_age: float = 15.0, timeout: float = 3.0) -> str:
+    """0.34.4: re-verify a running tunnel's public URL (DNS + HTTPS /api/ping).
+
+    Cloudflare Quick Tunnel hostnames can stop resolving after a few hours while cloudflared is still
+    alive, so the boot-time health result must not be trusted forever (the dashboard QR then pointed at
+    a dead host). Results are cached for ``max_age`` seconds; never blocks if another probe is running
+    and never raises. Returns "ok", "unreachable", or the current health string when not checkable.
+    """
+    with _LOCK:
+        st = str(_STATE.get("state") or "")
+        health = str(_STATE.get("health") or "")
+        checked = float(_STATE.get("checked_at") or 0.0)
+    if st != "running":
+        return ""
+    if health in ("ok", "unreachable") and time.time() - checked < max(1.0, float(max_age or 0.0)):
+        return health
+    if not _PROBE_LOCK.acquire(blocking=False):
+        return health or "checking"
+    try:
+        with _LOCK:
+            st = str(_STATE.get("state") or "")
+            cur_url = str(_STATE.get("url") or "")
+            proc = _STATE.get("proc")
+            health = str(_STATE.get("health") or "")
+            checked = float(_STATE.get("checked_at") or 0.0)
+        if st != "running" or not cur_url:
+            return health if st == "running" else ""
+        if health in ("ok", "unreachable") and time.time() - checked < max(1.0, float(max_age or 0.0)):
+            return health
+        alive = proc is None or proc.poll() is None
+        host = cur_url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0] if cur_url else ""
+        ip = ""
+        if alive and host:
+            try:
+                ip = str(_resolve(host) or "")
+            except Exception:
+                ip = ""
+        pinged = False
+        if ip:
+            try:
+                pinged = bool(_public_ping(cur_url, timeout=timeout))
+            except TypeError:
+                pinged = bool(_public_ping(cur_url))
+            except Exception:
+                pinged = False
+        ok = bool(ip and pinged)
+        with _LOCK:
+            if _STATE.get("state") == "running" and _STATE.get("url") == cur_url:
+                prev = str(_STATE.get("health") or "")
+                _STATE.update(dns_ok=bool(ip), public_ok=ok, health="ok" if ok else "unreachable",
+                              checked_at=time.time())
+                if not ok and prev != "unreachable":
+                    print("[tunnel] public URL no longer reachable — dashboard ab LAN QR dega; "
+                          "Restart remote access dabao")
+                elif ok and prev == "unreachable":
+                    print("[tunnel] public URL reachable again")
+        return "ok" if ok else "unreachable"
+    finally:
+        _PROBE_LOCK.release()
 
 
 def _health_loop(proc, url: str, port: int) -> None:

@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.34.3)
+# Deep: voice assistant for Windows (Chrome-first, v0.34.4)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -65,14 +65,20 @@ watch, remote control and self-update.
 1. Install **`DeepPhone.apk`** from the [Releases](https://github.com/financeforumglrc/vani/releases) assets (or from
    the dashboard **Phone** tab, which serves the PC's `assets/DeepPhone.apk` at `/app.apk`). Allow “Install unknown
    apps” for your browser/file manager for this one install.
-2. On the PC open the dashboard → **Phone** tab: it shows a QR code + pairing link (same Wi-Fi). The phone server is
+2. On the PC open the dashboard → **Phone** tab: it shows QR codes + pairing link. **Same Wi-Fi (LAN)** QR is the
+   primary (fastest, works without internet); the **From anywhere (HTTPS)** QR appears only when the public tunnel
+   is healthy (use **Start / Restart remote access** for a fresh tunnel). The phone server is
    `http://<PC-LAN-IP>:47830/` and the pairing token is in `%LOCALAPPDATA%\Vani\phone_token.txt`.
-3. Open **Deep Phone**, scan the QR / paste the pairing link (`http://<PC-IP>:47830/?token=...`), then enable
-   **Accessibility** for Deep Phone, **Display over other apps** and **Notifications** as prompted so the bubble,
-   phone agent and quick panel work. (Phone controls run through Deep's Accessibility service; nothing is uploaded.)
-4. Outside home Wi-Fi: dashboard → **Phone** → **Start tunnel** (auto-downloads `cloudflared.exe`, gives an HTTPS
-   `trycloudflare.com` URL; no Cloudflare account needed). For a stable URL/own domain, put a named-tunnel token in
-   `%LOCALAPPDATA%\Vani\cloudflared_token.txt` and its public hostname in `cloudflared_hostname.txt`.
+3. Open **Deep Phone**, scan the **Same Wi-Fi (LAN)** QR (or open the dashboard QR with the phone camera / paste the
+   pairing link `http://<PC-IP>:47830/?token=...` into the app), then enable **Accessibility** for Deep Phone,
+   **Display over other apps** and **Notifications** as prompted so the bubble, phone agent and quick panel work.
+   (Phone controls run through Deep's Accessibility service; nothing is uploaded.) QR scan na ho to dashboard ka
+   **Copy LAN link** dabao aur link phone par kholo ya Android app me paste karo.
+4. Outside home Wi-Fi: dashboard → **Phone** → **Start remote access (HTTPS)** (auto-downloads `cloudflared.exe`,
+   gives a public `trycloudflare.com` URL; no Cloudflare account needed). The public QR/link is shown only after
+   DNS + HTTPS health check passes; if a tunnel goes stale, tap **Restart remote access** for a fresh URL. For a
+   stable URL/own domain, put a named-tunnel token in `%LOCALAPPDATA%\Vani\cloudflared_token.txt` and its public
+   hostname in `cloudflared_hostname.txt`.
 5. Self-update: APK 0.30.3+ polls the PC server and installs a newer `assets\DeepPhone.apk` automatically
    (download → size + SHA-256 verify → Android PackageInstaller). Deep's Accessibility service auto-confirms the
    system installer on Android 14+; some OEM installers may show the final system “Update” dialog once. If “Install
@@ -139,6 +145,39 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.34.4 (QR pairing fix — dashboard ab dead public-tunnel QR nahi deta): LAN QR primary, public QR sirf verified healthy tunnel par, stale Cloudflare Quick Tunnel re-check + Restart
+
+- **Aapki baat:** “App download ho rahi but link nahi kar raha QR ko.” Live diagnosis: cloudflared 10+ ghante se chal
+  raha tha aur dashboard `tunnel.health=ok` boot-time cached tha, par `incidence-…trycloudflare.com` hostname DNS me
+  resolve hona band ho gaya tha. Dashboard QR stale public URL encode kar raha tha (decoded QR = dead host), isliye
+  phone app/WebView connect nahi kar pa raha tha — APK download alag se (GitHub/APK link) ho rahi thi.
+- **Fix (server + dashboard; APK 0.30.3 / code 14 unchanged — phone app update nahi chahiye):**
+  - **`tunnel.refresh_health()`** (`vani/tunnel.py`): running tunnel ka public URL use karne se pehle DNS + HTTPS
+    `/api/ping` se re-verify hota hai (15 s cache, non-blocking probe lock, dead cloudflared process bhi detect).
+    Fail hone par `health=unreachable`, `dns_ok=false`, `public_ok=false`; recover hone par wapas `ok`.
+  - **`live.public_phone_url()`**: public pairing link sirf freshly verified `state=running` + `health=ok` par deta
+    hai. Warna `remote.public_url=""` aur snapshot stale `ok` report nahi karta.
+  - **QR endpoint (`/api/portal/qr.png`)**: default `target=phone` ab **LAN-first**
+    (`http://<PC-LAN-IP>:47830/?token=…`, same Wi-Fi par hamesha khulta hai); `target=phone_public` sirf verified
+    healthy tunnel par (warna 404). Dashboard ab **do QR** dikhata hai: **Same Wi-Fi (LAN)** (primary) + **From
+    anywhere (HTTPS)** (sirf healthy tunnel par); tunnel down ho to amber warning “Public tunnel reachable nahi hai —
+    Restart remote access dabao ya LAN QR use karo.”
+  - **Buttons/links:** **Open Phone App (Wi-Fi)**, **Copy LAN link**, alag **Open public link** / **Copy public link**
+    (sirf healthy tunnel par); header link LAN-first. Steps me LAN QR, public QR aur manual link paste guidance.
+  - **Restart remote access:** tunnel `unreachable` ho to button “Restart remote access” ban jata hai; `POST
+    /api/portal/remote-access {"action":"start"}` stale tunnel ko stop karke naya cloudflared start karta hai (fresh
+    URL). Healthy running tunnel par pehle jaisa idempotent “already ON”. Status pill: `tunnel down` / `ON —
+    checking…` / `ON — public HTTPS`.
+- **Tests:** new `tests/test_deep_038.py` (3 tests: 0.34.4/installer, `refresh_health` stale→unreachable→recover +
+  dead process + cache, portal/QR integration: stale public → LAN-only QR + public 404, healthy → LAN + public, restart
+  → fresh tunnel URL; HTML markers). Full offline suite **779 passed**; UI smoke PASS; live E2E 83/83.
+- **Live verify:** restart ke baad portal `0.34.4`, QR decode LAN URL + (fresh healthy tunnel par) public QR; stale
+  tunnel par public URL blank + `health=unreachable`. Owner ke PC par LAN URL `http://192.168.1.15:47830/?token=…`
+  same Wi-Fi phone se turant khulta hai.
+- **Honest limit:** phone aur PC alag Wi-Fi/hotspot par hon ya AP/client isolation on ho to LAN QR kaam nahi karega —
+  tab public tunnel healthy hona chahiye (Restart dabao) ya same Wi-Fi par aao. Native app me manual paste / Android
+  “Paste” button fallback hamesha hai.
 
 ## New in 0.34.3 (Phone self-update — PC se APK push, baar-baar manual update nahi): naya APK PC par rakho, phone khud download karke install kar leta hai; APK 0.30.3 (code 14)
 
@@ -2162,7 +2201,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.34.3` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.34.4` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

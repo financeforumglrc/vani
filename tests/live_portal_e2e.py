@@ -37,7 +37,7 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
         page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.34')", timeout=15000)
-        check("portal loaded as Deep v0.34.3", True)
+        check("portal loaded as Deep v0.34.4", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -221,8 +221,8 @@ def main() -> int:
         page.click("#tabs button[data-tab='privacy']")
         check("owner lock controls render", "Owner lock:" in page.inner_text("#olState") and page.locator("#olSetPin").count() == 1)
         page.click("#tabs button[data-tab='phone']")
-        page.wait_for_function("() => document.querySelectorAll('#qrBox img').length === 1 || document.getElementById('phoneInfo').innerText.length > 0", timeout=8000)
-        check("Phone & sync tab shows QR + Telegram + sync", page.locator("#qrBox img").count() == 1 and "Telegram" in page.inner_text("#tgInfo") and page.locator("#syncPush").count() == 1)
+        page.wait_for_function("() => document.querySelectorAll('#qrBox img').length >= 1 || document.getElementById('phoneInfo').innerText.length > 0", timeout=8000)
+        check("Phone & sync tab shows QR + Telegram + sync", 1 <= page.locator("#qrBox img").count() <= 2 and "Telegram" in page.inner_text("#tgInfo") and page.locator("#syncPush").count() == 1)
 
         # 0.19.0: A-Z index, camera/games/wellness, Features A-Z, Settings tab, expanded phone link controls
         page.click("#tabs button[data-tab='az']")
@@ -351,7 +351,7 @@ def main() -> int:
           checkBtn: !!document.getElementById('phoneCheck'), info: document.getElementById('phoneInfo').innerText } }""")
         check("Phone tab shows LAN-bound phone app server + pairing QR + APK",
               ph["running"] and ph["lan_bound"] and ph["host"] == "0.0.0.0" and ph["port"] == 47830 and ph["lan_ip"]
-              and not ph["lan_ip"].startswith("127.") and ph["checked"] and ph["reachable"] and ph["qr"] == 1 and ph["apk"]
+              and not ph["lan_ip"].startswith("127.") and ph["checked"] and ph["reachable"] and ph["qr"] >= 1 and ph["apk"]
               and ph["apkBtn"] != "none" and ph["rotateBtn"] and ph["checkBtn"] and ph["warn"] == "none"
               and "LAN reachable" in ph["info"] and ":47830/?token=" in ph["url"] and "127.0.0.1" not in ph["url"], str(ph)[:400])
         rdi = page.evaluate("""() => { const r=DATA.remote||{}, t=r.tunnel||{}, rd=r.remote_desktop||{}; return {
@@ -391,7 +391,7 @@ def main() -> int:
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.34.3: Phone live screen watch card + portal frame endpoint
+        # 0.34.4: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
@@ -535,7 +535,7 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.34.3"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.34.4"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):

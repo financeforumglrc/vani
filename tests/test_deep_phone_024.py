@@ -309,7 +309,7 @@ def test_remote_only_flags_worker_state_and_apk_update_metadata(iso, monkeypatch
     assert w._phone_state()["remote_only"] is False
     w.remote_only = True
     st = w._phone_state()
-    assert st["remote_only"] is True and st["version"] == "0.34.3"
+    assert st["remote_only"] is True and st["version"] == "0.34.4"
     asrc = inspect.getsource(app_mod)
     for marker in ("def enter_remote_only", "def resume_deep", "def _quit_all", "mark_quit_all",
                    "remote_only=remote_mode_handler", "[remote] Deep app quit", 'remote_only["on"] = True',

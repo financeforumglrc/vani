@@ -214,7 +214,7 @@ def test_quick_commands_for_new_kinds_and_feature_gates(env_sandbox, monkeypatch
 
 
 def test_feature_flags_missions_and_creation_studio(env_sandbox):
-    assert len(features.FEATURES) == 52
+    assert len(features.FEATURES) == 53
     ids = {f.id: f for f in features.FEATURES}
     assert ids["missions"].env == "VANI_MISSIONS" and ids["missions"].group == "Advanced Packs"
     assert ids["missions"].default is True and ids["creation_studio"].default is True
@@ -371,8 +371,8 @@ def test_portal_missions_snapshot_endpoints_quick_and_html(store, monkeypatch):
     live.start(port=0)
     port = live._STATE["port"]
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v19"
-    assert len(data["features_detail"]) == 52 and {"missions", "creation_studio"} <= {f["id"] for f in data["features_detail"]}
+    assert st == 200 and data["portal"] == "portal-v20"
+    assert len(data["features_detail"]) == 53 and {"missions", "creation_studio"} <= {f["id"] for f in data["features_detail"]}
     ms = data["missions"]
     assert ms["enabled"] is True and len(ms["templates"]) == 6 and ms["items"] == []
     st, res, _ = _http(port, "/api/portal/mission", "POST",

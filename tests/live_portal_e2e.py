@@ -36,8 +36,8 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.37')", timeout=15000)
-        check("portal loaded as Deep v0.37.1", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.38')", timeout=15000)
+        check("portal loaded as Deep v0.38.0", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -46,7 +46,7 @@ def main() -> int:
           let swActive = false;
           try { swActive = await Promise.race([navigator.serviceWorker.ready.then(r => !!r.active),
                                                new Promise(res => setTimeout(() => res(false), 5000))]); } catch (e) {}
-          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v19'),
+          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v20'),
                   swActive, manifestLink: !!document.querySelector('link[rel="manifest"]'),
                   theme: document.querySelector('meta[name="theme-color"]')?.content || ''};
         }""")
@@ -79,6 +79,14 @@ def main() -> int:
               and all("configured" in c and "token" not in str(c).lower() for c in conninfo["cs"])
               and "MCP client" in conninfo["txt"] and "Connectors:" in conninfo["txt"] and "deep_connector_list" in conninfo["txt"]
               and conninfo["tn"], str(conninfo)[:400])
+        res_info = page.evaluate("() => ({d: DATA.task_resume || {}, txt: (document.getElementById('resumeBox')||{}).innerText || '', pill: (document.getElementById('resumePill')||{}).innerText || ''})")
+        check("Overview shows Crash-proof task resume card (0.38.0) with journal status",
+              res_info["d"].get("enabled") is True and "counts" in res_info["d"]
+              and "Auto-resume" in res_info["txt"]
+              and ("Sab clean" in res_info["txt"] or "Interrupted task" in res_info["txt"] or "Recent checkpoints" in res_info["txt"])
+              and (str(res_info["pill"]).lower() in ("clean", "off") or "interrupted" in str(res_info["pill"]).lower()), str(res_info)[:300])
+        tr_api = page.evaluate("""async () => { const r = await fetch('/api/portal/task-resume', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'status'})}); let j={}; try{j=await r.json()}catch(e){}; return {status:r.status, j}; }""")
+        check("task-resume API responds with journal summary (0.38.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
         page.select_option("#rangeDays", "30")
         page.wait_for_function("() => (window.DATA || {}).range_days === 30 || (DATA && DATA.range_days === 30)", timeout=8000)
         check("range selector switches analytics to 30 days", page.evaluate("() => DATA.range_days === 30 && DATA.analytics.days.length === 30"))
@@ -228,7 +236,7 @@ def main() -> int:
         page.click("#tabs button[data-tab='az']")
         page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length >= 18", timeout=8000)
         az_count = page.evaluate("() => ({tabs: document.querySelectorAll('#azList [data-az-tab]').length, cmds: document.querySelectorAll('#azList [data-az-cmd]').length, feats: document.querySelectorAll('#azList [data-az-feat]').length, letters: [...document.querySelectorAll('#azList > div')].filter(d => /^[A-Z#]$/.test(d.textContent.trim())).length, total: document.getElementById('azCount').textContent, hotkey: document.getElementById('azHotkey').textContent})")
-        check("A-Z index lists tabs + commands + features alphabetically", az_count["tabs"] == 18 and az_count["cmds"] >= 20 and az_count["feats"] == 52 and az_count["letters"] >= 15 and az_count["total"].startswith(f"{az_count['tabs'] + az_count['cmds'] + az_count['feats']} of") and az_count["hotkey"].replace(" ", "").upper() == "CTRL+ALT+D", str(az_count))
+        check("A-Z index lists tabs + commands + features alphabetically", az_count["tabs"] == 18 and az_count["cmds"] >= 20 and az_count["feats"] == 53 and az_count["letters"] >= 15 and az_count["total"].startswith(f"{az_count['tabs'] + az_count['cmds'] + az_count['feats']} of") and az_count["hotkey"].replace(" ", "").upper() == "CTRL+ALT+D", str(az_count))
         page.fill("#azQ", "telegram")
         page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length < 18", timeout=5000)
         az_q = page.inner_text("#azList")
@@ -265,14 +273,14 @@ def main() -> int:
 
         # Features A-Z tab (render + search only; no real feature toggle in live E2E)
         page.click("#tabs button[data-tab='features']")
-        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 52", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 53", timeout=8000)
         feat_txt = page.inner_text("#featCount")
         page.fill("#featQ", "sync")
         page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length < 45", timeout=5000)
         feat_q = page.inner_text("#featList")
-        check("Features A-Z lists all 52 switches with search", "/52 enabled" in feat_txt and "Encrypted sync" in feat_q and page.locator("#featList [data-feat]").count() >= 1, feat_txt + " | " + feat_q[:120])
+        check("Features A-Z lists all 53 switches with search", "/53 enabled" in feat_txt and "Encrypted sync" in feat_q and page.locator("#featList [data-feat]").count() >= 1, feat_txt + " | " + feat_q[:120])
         page.fill("#featQ", "")
-        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 52", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 53", timeout=5000)
 
         # Settings tab (read-only checks: values rendered, keys are password fields and never shown)
         page.click("#tabs button[data-tab='settings']")
@@ -365,15 +373,15 @@ def main() -> int:
         check("Remote access exposes tunnel public-URL health fields (health/dns_ok/public_ok/checked_at)",
               all(k in rdi["tunKeys"] for k in ("health", "dns_ok", "public_ok", "checked_at", "retries"))
               and rdi["tunHealth"] in ("", "unchecked", "checking", "dns_waiting", "dns_ok", "ok", "unreachable"), str(rdi["tunKeys"]))
-        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.32.1",
+        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.32.2",
               rdi["raBox"] and rdi["start"] and rdi["stop"] and rdi["check"] and bool(rdi["pill"])
               and rdi["tstate"] in ("off", "starting", "running", "error") and rdi["provider"] == "cloudflare-quick"
               and rdi["rd"].get("enabled") is True and "Remote desktop (phone):" in rdi["info"]
               and "screen" in rdi["info"] and "input events" in rdi["info"]
-              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.32.1" in rdi["apkTxt"]
+              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.32.2" in rdi["apkTxt"]
               and "Android agent (phone control)" in rdi["agBox"], str(rdi)[:400])
 
-        # 0.32.1: always-on background agent card + auto-start shortcut repair (works without OpenCode open)
+        # 0.32.2: always-on background agent card + auto-start shortcut repair (works without OpenCode open)
         ao_before = page.evaluate("() => ({box: (document.getElementById('alwaysOnBox')||{}).innerText || '', ao: DATA.always_on || {}})")
         page.evaluate("() => alwaysOnAction('install')")
         page.wait_for_function("() => (DATA.always_on||{}).autostart === true && (DATA.always_on||{}).matches_current === true && (document.getElementById('alwaysOnBox')||{}).innerText.includes('auto-start ON')", timeout=15000)
@@ -391,7 +399,7 @@ def main() -> int:
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.37.1: Phone live screen watch card + portal frame endpoint
+        # 0.38.0: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
@@ -535,7 +543,7 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.37.1"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.38.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):
@@ -593,7 +601,7 @@ def main() -> int:
               and smart["u1"].get("done") is True and smart["r0"].get("actions") == [{"type": "tap_text", "text": "Like"}]
               and smart["r0"].get("done") is False and smart["r0"].get("pause_ms") == 350, str(smart)[:600])
         phone_page.evaluate("""async () => { const t = localStorage.getItem('deepToken')||'';
-          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.32.1'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
+          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.32.2'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
         page.evaluate("() => refresh()")
         page.wait_for_function("() => { const el=document.getElementById('androidAgentBox'); return el && el.innerText.includes('E2E Phone') && el.innerText.includes('reels chalao 2 baar'); }", timeout=12000)
         agent_box = page.evaluate("""() => ({txt: document.getElementById('androidAgentBox').innerText, ag: ((DATA.remote||{}).phone||{}).agent||{}})""")

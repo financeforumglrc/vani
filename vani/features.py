@@ -141,6 +141,10 @@ FEATURES: tuple[Feature, ...] = (
     Feature("workspaces", "VANI_WORKSPACES", "Workspaces (save/reopen yesterday's tabs and apps)",
             "Automation & Recording", True,
             "Save the open Chrome tabs and apps as a named workspace and restore them later."),
+    Feature("task_resume", "VANI_TASK_RESUME", "Crash-proof task resume (auto-continue interrupted long tasks)",
+            "Automation & Recording", True,
+            "Every AI task checkpoints after each step in %LOCALAPPDATA%\\Vani\\tasks; if Deep/PC restarts "
+            "mid-task it resumes automatically (up to 3 tries, 24 h) or manually from the dashboard."),
     # ---- Product polish ----
     Feature("auto_update", "VANI_AUTO_UPDATE", "Automatic update check",
             "Updates, Onboarding & More", True,

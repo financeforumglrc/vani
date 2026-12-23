@@ -91,6 +91,27 @@ def make_icon(state: str = "idle") -> QIcon:
 UNFINISHED = re.compile(r"(\b(can|could|would|will) you|\b(open|go|go to|search|search for|find|play|show|tell|close|type|write|"
                         r"switch|switch to|the|a|an|to|for|of|in|on|at|with|about|and|my|me|into|from|then|also|please and))[.,]?$", re.I)
 
+def _resume_command(text: str) -> str:
+    """0.38.0: spoken/typed commands for crash-proof task resume ('resume interrupted task', etc.)."""
+    low = re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" .!?,;:")
+    if not low or len(low) > 120:
+        return ""
+    if low in ("resume task", "resume the task", "continue task", "continue the task", "task resume karo"):
+        return "resume"
+    kw = r"(?:interrupted|unfinished|pending|adhura|adha|incomplete|last)"
+    if (re.search(rf"\b(?:list|show|check|which|what|kitne|kaun)\b.*\b{kw}\s+tasks?\b", low)
+            or re.search(rf"\b{kw}\s+tasks?\s+(?:dikhao|batao|list|show)\b", low)):
+        return "list"
+    if (re.search(rf"\b(?:discard|drop|cancel|clear|delete|hatao|hata|mita|bhool)\b.*\b{kw}\s+task\b", low)
+            or re.search(rf"\b{kw}\s+task\b.*\b(?:discard|drop|cancel|clear|delete|hatao|hata|mita|bhool)\b", low)):
+        return "discard"
+    if (re.search(rf"\b(?:resume|continue|restore)\b.*\b{kw}\s+task\b", low)
+            or re.search(rf"\b{kw}\s+task\b.*\b(?:resume|continue|restore)\b", low)
+            or re.search(rf"\b{kw}\s+task\s+(?:ko\s+)?(?:resume|continue)\b", low)):
+        return "resume"
+    return ""
+
+
 _NUM_SMALL = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
               "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
               "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19}
@@ -180,6 +201,8 @@ class Worker(threading.Thread):
         from concurrent.futures import ThreadPoolExecutor
         self.pool = ThreadPoolExecutor(max_workers=self.MAX_PARALLEL, thread_name_prefix="deep")
         self._task_ids = iter(range(1, 10**9))
+        self._task_journals: dict[int, str] = {}  # 0.38.0: tid -> crash-proof task journal id
+        self._task_results: dict[int, str] = {}
         self._confirm_lock = threading.Lock()
         self.history: list[dict] = []  # earlier commands and answers, shared by every agent
         self._router = None
@@ -887,6 +910,14 @@ class Worker(threading.Thread):
             targets = [(i, t) for i, t in self.tasks.items() if task_id is None or i == task_id]
             for _, t in targets:
                 t["status"] = "stopping"
+        for i, t in targets:  # 0.38.0: Stop always cancels the crash-proof checkpoint (never auto-resumed later)
+            try:
+                from . import task_journal
+                jid = t.get("journal_id") or self._task_journals.get(i)
+                if jid:
+                    task_journal.finish(str(jid), "stopped", "Stopped by user")
+            except Exception:
+                pass
         for i, t in targets:
             a = t["agent"]
             a.stop_event.set()
@@ -1138,7 +1169,7 @@ class Worker(threading.Thread):
                 info = live.start()
                 live.configure(state=self.portal_command_state, command=self.portal_command, stop=self.request_stop,
                                 restart=getattr(getattr(self.bridge, "restart_requested", None), "emit", None),
-                                reload_ai=self.reload_ai_config)
+                                reload_ai=self.reload_ai_config, task_resume=self.task_resume_api)
                 print(f"[live] dashboard at {info['url']}")
         except Exception as e:
             print(f"[live] could not start: {e}")
@@ -1354,6 +1385,109 @@ class Worker(threading.Thread):
                 print(f"[brain] refresh failed: {type(e).__name__}: {str(e)[:120]}")
 
         threading.Thread(target=_run, daemon=True, name="deep-brain-refresh").start()
+
+    # ---- 0.38.0: crash-proof task resume (PC task journal; see vani/task_journal.py) ----
+    def _resume_status_text(self) -> str:
+        from . import task_journal
+        try:
+            s = task_journal.summary()
+        except Exception as e:
+            return f"Task resume status unavailable: {e}"
+        inter = s.get("interrupted") or []
+        if not inter:
+            return "Koi interrupted task nahi hai — sab clean hai."
+        lines = [f"{len(inter)} interrupted task(s):"]
+        for r in inter[:5]:
+            lines.append(f"- step {r['step']} · {r['command'][:100]} (auto-resume try {r['resume_count']}/{r['max_resumes']})")
+        return "\n".join(lines)
+
+    def _queue_resume_on_boot(self) -> None:
+        try:
+            from . import task_journal
+            changed = task_journal.mark_boot()
+            if changed:
+                print(f"[resume] {len(changed)} interrupted task(s) from the last run found")
+            if not task_journal.enabled():
+                print("[resume] VANI_TASK_RESUME off — interrupted tasks wait for manual resume")
+                return
+            cands = task_journal.resume_candidates()
+            for r in cands:
+                print(f"[resume] auto-resume queued: {r['id']} step {r['step']} {str(r['command'])[:100]!r}")
+                self.jobs.put(("resume", r["id"]))
+            if cands:
+                try:
+                    self.bridge.notice.emit(f"Deep: {len(cands)} interrupted task(s) resume ho rahe hain.")
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[resume] boot scan failed: {type(e).__name__}: {e}")
+
+    def resume_interrupted(self, jid: str | None = None, manual: bool = False) -> dict:
+        """Claim interrupted checkpoint(s) and start them again as normal tasks (event-loop thread)."""
+        from . import task_journal
+        if not task_journal.enabled():
+            return {"ok": False, "ids": [], "count": 0, "message": "Crash-proof resume off hai — Settings → Features → task_resume ON karo."}
+        if jid:
+            rec = task_journal.load(jid)
+            cands = [rec] if rec else []
+        else:
+            cands = task_journal.interrupted()
+        ids: list[str] = []
+        errors: list[str] = []
+        for rec in cands:
+            ident = str(rec.get("id") or "")
+            if rec.get("status") != "interrupted":
+                errors.append("Ye task ab interrupted nahi hai.")
+                continue
+            taken = task_journal.take_resume(ident, manual=manual)
+            if not taken.get("ok"):
+                errors.append(str(taken.get("error") or "resume failed"))
+                continue
+            try:
+                tid = self._start_task(str(taken.get("command") or rec.get("command") or ""), resume_record=taken, journal_id=ident)
+                if not tid:
+                    raise RuntimeError("Task queue is full.")
+                ids.append(ident)
+            except Exception as e:
+                task_journal.save(ident, status="interrupted")
+                errors.append(f"{type(e).__name__}: {e}")
+        if ids:
+            picks = [r for r in cands if str(r.get("id")) in ids]
+            msg = f"Resume kar diya ({len(ids)}): " + "; ".join(
+                f"step {r.get('step', 0)} — {str(r.get('command') or '')[:70]}" for r in picks)
+        elif manual:
+            msg = errors[0] if errors else "Koi interrupted task nahi mila."
+        else:
+            msg = ""
+        return {"ok": bool(ids) or not errors, "ids": ids, "count": len(ids), "message": msg, "errors": errors}
+
+    def task_resume_api(self, action: str = "status", ident: str | None = None) -> dict:
+        """Portal callback: resume/discard/list crash-proof checkpoints (runs on the HTTP thread; resumes queue to the worker)."""
+        from . import task_journal
+        action = str(action or "status").strip().lower()
+        ident = str(ident or "").strip() or None
+        if action in ("resume", "resume_all"):
+            if not task_journal.enabled():
+                return {"ok": False, "error": "Task resume feature off hai (Settings → Features → task_resume)."}
+            recs = [task_journal.load(ident)] if (action == "resume" and ident) else task_journal.interrupted()
+            recs = [r for r in recs if r and r.get("status") == "interrupted"]
+            if not recs:
+                return {"ok": True, "queued": 0, "message": "Koi interrupted task nahi mila.",
+                        "task_resume": task_journal.summary()}
+            for r in recs:
+                self.jobs.put(("resume", (r["id"], True)))  # manual Resume always works even past the auto-resume cap
+            return {"ok": True, "queued": len(recs), "ids": [r["id"] for r in recs],
+                    "message": f"{len(recs)} task resume queue me daala — step {recs[0].get('step', 0)} se aage.",
+                    "task_resume": task_journal.summary()}
+        if action in ("discard", "discard_all", "clear"):
+            ids = task_journal.discard(ident if action == "discard" else None)
+            return {"ok": True, "discarded": ids, "count": len(ids),
+                    "message": (f"{len(ids)} interrupted task discard kar diya." if ids
+                                else "Discard karne ke liye koi interrupted task nahi."),
+                    "task_resume": task_journal.summary()}
+        if action in ("status", "list", ""):
+            return {"ok": True, "task_resume": task_journal.summary()}
+        return {"ok": False, "error": f"Unknown task-resume action: {action}"}
 
     def portal_command(self, text: str) -> dict:
         """Queue a command typed in the local portal Command Center (same worker queue as phone/typed jobs)."""
@@ -1949,9 +2083,24 @@ class Worker(threading.Thread):
             print(f"[greet] {type(e).__name__}: {e}")
         self.bridge.done.emit()
         self.listener.start()
+        self._queue_resume_on_boot()
         while True:  # the event loop: every command becomes a task with its own agent and thread
             job = self.jobs.get()
-            self._start_task(job[1])
+            kind, payload = (job if isinstance(job, tuple) and len(job) == 2 else ("text", job))
+            if kind == "resume":
+                if isinstance(payload, dict):
+                    rid, manual = payload.get("id"), bool(payload.get("manual"))
+                elif isinstance(payload, tuple):
+                    rid, manual = (payload[0] if payload else None), bool(payload[1] if len(payload) > 1 else False)
+                else:
+                    rid, manual = payload, False
+                res = self.resume_interrupted(rid, manual=manual)
+                if res.get("count"):
+                    print(f"[resume] auto-resumed: {res.get('message')}")
+                elif res.get("errors"):
+                    print(f"[resume] auto-resume skipped: {res['errors'][:1]}")
+                continue
+            self._start_task(payload)
 
     def _job_browser(self):
         # Playwright's sync API is thread-bound. Never share it across job threads.
@@ -1989,10 +2138,24 @@ class Worker(threading.Thread):
         a.task_id = tid
         return a
 
-    def _start_task(self, text: str) -> int:
+    def _start_task(self, text: str, resume_record: dict | None = None, journal_id: str | None = None) -> int:
+        if resume_record is not None:  # 0.38.0: resumed tasks skip local/quick routing and go straight to the AI agent
+            return self._enqueue_agent_task(text, resume_record=resume_record, journal_id=journal_id)
         alias = self._alias(text)
         if alias:
             text = alias
+        rc = _resume_command(text)
+        if rc:
+            if rc == "resume":
+                res = self.resume_interrupted(None, manual=True)
+                self._reply(res.get("message") or ("Resumed." if res.get("count") else "Koi interrupted task nahi mila."))
+            elif rc == "discard":
+                from . import task_journal as _tj
+                ids = _tj.discard()
+                self._reply(f"{len(ids)} interrupted task discard kar diya." if ids else "Koi interrupted task nahi tha.")
+            else:
+                self._reply(self._resume_status_text())
+            return 0
         if gamehub.HUB.is_active():
             handled = gamehub.HUB.input(text)
             if handled:
@@ -2033,13 +2196,31 @@ class Worker(threading.Thread):
         if plan and plan[0] == "status":
             self.bridge.answer.emit(self._task_summary())
             return 0
+        return self._enqueue_agent_task(text, resume_record=None, journal_id=journal_id)
+
+    def _enqueue_agent_task(self, text: str, resume_record: dict | None = None, journal_id: str | None = None) -> int:
+        """Create the task entry + its crash-proof journal record and submit it to the pool."""
         with self._tasks_lock:
             if len(self.tasks) >= self.MAX_TASKS:
                 self.bridge.answer.emit("The queue is full. Wait for a task or cancel one.")
                 return 0
             tid = next(self._task_ids)
             agent = self._new_agent(tid, text)
-            self.tasks[tid] = {"command": text, "agent": agent, "started": time.time(), "status": "queued"}
+            jid = str(journal_id or "")
+            if not jid:
+                try:
+                    from . import task_journal
+                    jid = task_journal.create(text, source="resume" if resume_record is not None else "task",
+                                              status="queued") or ""
+                except Exception as e:
+                    print(f"[resume] journal create failed: {type(e).__name__}: {e}")
+                    jid = ""
+            if resume_record is not None:
+                agent.resume_state = resume_record
+            self.tasks[tid] = {"command": text, "agent": agent, "started": time.time(), "status": "queued",
+                               "journal_id": jid, "resumed": resume_record is not None}
+            if jid:
+                self._task_journals[tid] = jid
             self.agent = agent
             self.busy.set()
             future = self.pool.submit(self._task_thread, tid, text, agent)
@@ -2054,6 +2235,22 @@ class Worker(threading.Thread):
         if hasattr(agent.browser, "begin_task"):
             agent.browser.begin_task()
         started = time.time()
+        jid = str(self._task_journals.get(tid) or "")
+        failed_exc = False
+        if jid:  # 0.38.0: every completed step checkpoints here; a crash mid-step resumes from the previous snapshot
+            try:
+                from . import task_journal
+                if isinstance(getattr(agent, "resume_state", None), dict):
+                    task_journal.save(jid, status="running", step=int(agent.resume_state.get("step") or 0))
+                else:
+                    task_journal.save(jid, status="running")
+
+                def _ckpt(snap: dict, _jid: str = jid) -> None:
+                    task_journal.save(_jid, **snap)
+
+                agent.on_checkpoint = _ckpt
+            except Exception as e:
+                print(f"[resume] journal hook failed: {type(e).__name__}: {e}")
         try:
             if agent.stop_event.is_set():
                 return
@@ -2062,10 +2259,25 @@ class Worker(threading.Thread):
                     self.tasks[tid]["status"] = "running"
             self._run_command(text, agent, tid)
         except Exception as e:
+            failed_exc = True
             traceback.print_exc()
             self._finished(tid, "Stopped." if agent.stop_event.is_set() else f"It failed: {str(e)[:160]}", started,
                            command=text, source="task", agent=agent)
         finally:
+            if jid:
+                try:
+                    from . import task_journal
+                    rec = task_journal.load(jid) or {}
+                    ans = str(self._task_results.get(tid, "") or "")
+                    if failed_exc:
+                        task_journal.finish(jid, "failed", ans or "failed")
+                    elif rec.get("status") not in ("done", "stopped", "failed", "timeout", "blocked", "discarded"):
+                        stopped = agent.stop_event.is_set() or ans.strip() == "Stopped."
+                        task_journal.finish(jid, "stopped" if stopped else "done", ans)
+                except Exception as e:
+                    print(f"[resume] finalize failed: {type(e).__name__}: {e}")
+            self._task_journals.pop(tid, None)
+            self._task_results.pop(tid, None)
             if hasattr(agent.browser, "end_task"):
                 agent.browser.end_task()
             if getattr(agent.browser, "bridge_fallback", False) or self.cfg.browser == "separate":
@@ -2118,6 +2330,10 @@ class Worker(threading.Thread):
                   agent: Agent | None = None, status: str | None = None) -> None:
         """A job ended: the conversation says so in a sentence (or the answer is shown / spoken)."""
         elapsed = time.time() - started
+        try:  # 0.38.0: the task thread finalizes the crash-proof journal with this answer
+            self._task_results[tid] = str(answer or "")[:4000]
+        except Exception:
+            pass
         try:  # 0.20.0 local metrics: task outcome + duration for dashboard/DeepBench
             from . import metrics
             from . import dashboard as _dash
@@ -2760,7 +2976,7 @@ def main(settings_provider=None) -> int:
                 live.start()
                 live.configure(state=worker.portal_command_state, command=worker.portal_command,
                                stop=worker.request_stop, restart=bridge.restart_requested.emit,
-                               reload_ai=worker.reload_ai_config)
+                               reload_ai=worker.reload_ai_config, task_resume=worker.task_resume_api)
         except Exception as e:
             show_info("Live Dashboard", f"Dashboard start nahi hua: {e}")
             return

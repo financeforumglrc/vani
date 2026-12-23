@@ -12,6 +12,10 @@ public class AgentActionReceiver extends BroadcastReceiver {
         String a = String.valueOf(intent.getAction());
         if ("com.deep.phone.AGENT_STOP".equals(a)) {
             AgentRunner.stopTask(context);
+        } else if ("com.deep.phone.AGENT_RESUME".equals(a)) {
+            AgentRunner.resumeTask(context);
+        } else if ("com.deep.phone.AGENT_DISCARD".equals(a)) {
+            AgentRunner.discardResumable(context);
         } else if ("com.deep.phone.AGENT_CONFIRM".equals(a)) {
             AgentRunner.confirmPending(context);
         } else if ("com.deep.phone.AGENT_CANCEL".equals(a)) {

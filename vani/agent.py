@@ -641,6 +641,8 @@ class Agent:
         self.stop_event = threading.Event()
         self.history: list[dict] = []  # earlier commands and answers, for follow-ups
         self.inbox: queue.Queue[str] = queue.Queue()  # what the user says while a task is running
+        self.on_checkpoint: Callable[[dict], None] | None = None  # 0.38.0: crash-proof task journal hook
+        self.resume_state: dict | None = None  # 0.38.0: restored checkpoint from a crashed/restarted task
 
     # ----- message housekeeping: only the latest page state is kept in full -----
     @staticmethod
@@ -667,6 +669,9 @@ class Agent:
             return "Stopped." if self.stop_event.is_set() else launch.launch(kind)
         if self.stop_event.is_set():
             return "Stopped."
+        resume_state = getattr(self, "resume_state", None)
+        if isinstance(resume_state, dict) and resume_state.get("command"):
+            command = str(resume_state.get("command") or "").strip() or command
         self._command = command
         self._last_js, self._action_js, self._used_skill, self._clicked_on = None, 0, False, None
         self._opened_links = False
@@ -744,10 +749,45 @@ class Agent:
             system = _privacy.redact(system)
         except Exception:
             pass
-        messages: list[dict] = [{"role": "system", "content": system}, *self.history[-4:],
-                                {"role": "user", "content": command + hint}]
+        resumed = (isinstance(resume_state, dict) and isinstance(resume_state.get("messages"), list)
+                   and len(resume_state["messages"]) > 0)
+        if resumed:
+            messages: list[dict] = [dict(m) for m in resume_state["messages"] if isinstance(m, dict) and m.get("role")]
+            base_step = max(0, int(resume_state.get("step") or 0))
+            for key, default in (("failed", []), ("unverified", []), ("mode", "browser"), ("app_in", ""),
+                                 ("app_steps", [])):
+                try:
+                    setattr(self, "_" + key, resume_state.get(key, default))
+                except Exception:
+                    pass
+            try:
+                self.history = list(resume_state.get("history") or self.history)[-8:]
+            except Exception:
+                pass
+            messages.append({"role": "user", "content": (
+                f"[resumed after Deep restarted at step {base_step} — continue the SAME task from where it left off. "
+                "Do not start over: check the current state above, keep every part that is already done, and keep "
+                "going until every stage is complete or the user presses Stop.]")})
+            print(f"[resume] continuing task from step {base_step}: {command[:120]!r}")
+            self.resume_state = None
+        else:
+            base_step = 0
+            messages = [{"role": "system", "content": system}, *self.history[-4:],
+                        {"role": "user", "content": command + hint}]
         self._messages = messages  # load_desktop_tools upgrades the system prompt in place
         self.tools_used, self.steps_run, self.last_error = [], 0, ""
+
+        def _checkpoint(step_now: int, status: str = "running", answer: str = "") -> None:
+            cb = getattr(self, "on_checkpoint", None)
+            if cb is None:
+                return
+            try:
+                cb({"step": int(step_now), "status": status, "messages": list(messages),
+                    "answer": str(answer or "")[:4000], "failed": list(self._failed),
+                    "unverified": list(self._unverified), "mode": self._mode, "app_in": self._app_in,
+                    "app_steps": list(self._app_steps), "history": list(self.history[-8:])})
+            except Exception as e:
+                print(f"[resume] checkpoint failed: {type(e).__name__}: {e}")
         answer = "I stopped because the task took too many steps."
         last_action, last_state, repeats = None, None, 0
         steps_limit = max(1, int(self.max_steps))
@@ -758,7 +798,7 @@ class Agent:
         deadline = time.time() + float(tl) if tl is not None and float(tl) > 0 else None
         no_step_cap = unlimited or deadline is not None
         stopped_by_limit, timed_out = False, False
-        step = 0
+        step = base_step
         while True:
             if deadline is not None and time.time() >= deadline:
                 timed_out = True
@@ -879,6 +919,7 @@ class Agent:
                 messages.append({"role": "user", "content": [
                     {"type": "text", "text": "[screenshot]"},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]})
+            _checkpoint(step, "running")
             if finished is not None:
                 answer = finished
                 break
@@ -899,6 +940,9 @@ class Agent:
         if self._unverified and not re.search(r"pressed|can'?t (see|check|confirm)|not (sure|able to check)", answer, re.I):
             answer += (f" (I pressed {', '.join(dict.fromkeys(self._unverified))} for it, but I can't see inside this app, "
                        "so please check it worked.)")
+        _final_status = ("timeout" if timed_out else
+                         ("stopped" if (self.stop_event.is_set() or str(answer).strip() == "Stopped.") else "done"))
+        _checkpoint(step, _final_status, answer)
         self.history += [{"role": "user", "content": command}, {"role": "assistant", "content": answer}]
         return answer
 

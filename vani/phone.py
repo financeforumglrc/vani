@@ -830,6 +830,7 @@ body.fs-mode .screenhint{display:none!important}
     <div class="msg" id="agentMsg"></div>
     <div class="row" style="margin-top:6px"><span class="pill" id="agentState">idle</span><span class="muted small" id="agentSteps"></span></div>
     <div class="row" id="agentConfirmBox" style="display:none;margin-top:8px"><span class="muted small">Confirm chahiye:</span><button id="agentConfirm" class="good small">&#10003; Haan, karo</button><button id="agentCancel" class="gray small">&#10007; Cancel</button></div>
+    <div id="agentResumeBox" style="display:none;margin-top:8px;padding:8px;border:1px solid #b45309;border-radius:10px;background:#2a1a08"><div class="row" style="gap:6px;flex-wrap:wrap"><span class="pill warn">Adhura task</span><span class="muted small" id="agentResumeText" style="flex:1;min-width:180px"></span></div><div class="row" style="margin-top:6px;gap:6px"><button id="agentResumeBtn" class="good small">&#9654; Resume task</button><button id="agentDiscardBtn" class="gray small">Discard</button></div><div class="muted tiny" style="margin-top:4px">Phone/Deep process band hone se pehle ka task — Resume dabao to wahi session/step se continue hoga (PC session 24h tak yaad rakhta hai).</div></div>
     <pre id="agentLog" style="display:none;margin-top:8px"></pre>
     <div class="muted small" style="margin-top:10px">Recent tasks — tap ▶ to run again</div>
     <div id="agentHistory" class="muted small">Abhi koi task nahi chala.</div>
@@ -1177,6 +1178,7 @@ function renderAgent(){
  const st=$('agentState');if(st){st.textContent=a.state||'idle';st.className='pill '+(['thinking','acting','confirm'].includes(a.state)?'warn':(a.state==='error'?'err':(a.state==='done'?'done':'')))}
  if($('agentSteps'))$('agentSteps').textContent=a.goal?('“'+a.goal+'” · step '+(a.steps||0)):'';
  if($('agentConfirmBox'))$('agentConfirmBox').style.display=a.confirm?'flex':'none';
+ const rzb=$('agentResumeBox');if(rzb){const rz=a.resumable,show=!!rz&&!a.running&&!a.confirm;rzb.style.display=show?'block':'none';if(show&&$('agentResumeText'))$('agentResumeText').textContent='?'+(rz.goal||'')+'? ? step '+(rz.steps||0)+(rz.age_s?' ? '+Math.max(1,Math.round((rz.age_s||0)/60))+' min pehle':'')+' ? yahin se continue hoga.';}
  const runBtn=$('agentRun');if(runBtn)runBtn.disabled=!!a.running&&!a.confirm;
  const lg=Array.isArray(a.log)?a.log:[];
  const txt=lg.map(x=>'• '+(x&&x.text?x.text:x)).join('\n');
@@ -1207,6 +1209,8 @@ function initAgent(){
  bind('agentStop',()=>{try{const r=JSON.parse(window.DeepApp.agentStop()||'{}');say('agentMsg',r.msg||'Stopped.',r.ok!==false);renderAgent()}catch(e){say('agentMsg','Stop fail: '+e,false)}});
  bind('agentConfirm',()=>{try{window.DeepApp.agentConfirm();say('agentMsg','Confirm — chal raha hoon…',true);renderAgent()}catch(e){}});
  bind('agentCancel',()=>{try{window.DeepApp.agentCancel();say('agentMsg','Cancel kar diya.',true);renderAgent()}catch(e){}});
+ bind('agentResumeBtn',()=>{try{const r=JSON.parse(window.DeepApp.agentResume()||'{}');say('agentMsg',r.msg||(r.ok?'Resume ho gaya.':'Resume nahi hua.'),!!r.ok);renderAgent()}catch(e){say('agentMsg','Resume fail: '+e,false)}});
+ bind('agentDiscardBtn',()=>{try{const r=JSON.parse(window.DeepApp.agentDiscard()||'{}');say('agentMsg',r.msg||'Discard kar diya.',true);renderAgent()}catch(e){say('agentMsg','Discard fail: '+e,false)}});
  bind('agentVoice',()=>{voiceFor='agent';try{window.DeepApp.startVoice();say('agentMsg','Sun raha hoon… bolo.',true)}catch(e){voiceFor='cmd';say('agentMsg','Mic start nahi hua: '+e,false)}});
  const gi=$('agentGoal');if(gi)gi.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();agentRunTask()}});
  const bindChips=(id)=>{const box=$(id);if(!box)return;box.addEventListener('click',e=>{const b=e.target&&e.target.closest?e.target.closest('button[data-goal]'):null;if(!b)return;const gl=b.getAttribute('data-goal')||'';if(!gl)return;if($('agentGoal'))$('agentGoal').value=gl;agentRunTask()})};

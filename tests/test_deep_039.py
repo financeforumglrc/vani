@@ -1,9 +1,9 @@
-"""0.37.1 — Phone voice & mic overhaul:
+"""0.38.0 — Phone voice & mic overhaul:
 * natural phone voice = Deep's own Gemini voice from the PC (/api/phone/tts, cached) with a high-quality local TTS fallback;
 * no repeated "Theek hai..." spoken acknowledgement on every task (final answer spoken once);
 * compact in-app voice card using SpeechRecognizer (no Google voice full-screen dialog) for the bubble, quick panel,
   notification and phone-page Bol buttons; RECORD_AUDIO runtime permission; partial text shown live.
-APK 0.32.1 (code 15)."""
+APK 0.32.2 (code 15)."""
 from __future__ import annotations
 
 import io
@@ -60,14 +60,14 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0350_and_apk_0310_metadata():
-    assert vani.__version__ == "0.37.1" and providers.VERSION == "0.37.1"
-    assert providers.USER_AGENT == "Deep-Assistant/0.37.1"
-    assert '#define AppVersion "0.37.1"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.38.0" and providers.VERSION == "0.38.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.38.0"
+    assert '#define AppVersion "0.38.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.1" and meta["versionCode"] == "17"
+    assert meta["versionName"] == "0.32.2" and meta["versionCode"] == "18"
     assert meta["size"] == apk.stat().st_size == 480555 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.1" and phone.apk_meta()["versionCode"] == "17"
+    assert phone.apk_meta()["versionName"] == "0.32.2" and phone.apk_meta()["versionCode"] == "18"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         man = z.read("AndroidManifest.xml")
@@ -75,12 +75,12 @@ def test_version_0350_and_apk_0310_metadata():
                        b"return_to_caller", b"/api/phone/tts", b"AudioTrack", b"Deep sun raha hai",
                        b"Theek hai. "):
             if needle == b"Theek hai. ":
-                assert needle not in dex  # 0.37.1: no spoken "Theek hai. <goal>" start acknowledgement
+                assert needle not in dex  # 0.38.0: no spoken "Theek hai. <goal>" start acknowledgement
             else:
                 assert needle in dex, needle
     assert (b"RECORD_AUDIO" in man) or ("RECORD_AUDIO".encode("utf-16le") in man)
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.32.1"' in build and 'VERSION_CODE = "17"' in build
+    assert 'VERSION_NAME = "0.32.2"' in build and 'VERSION_CODE = "18"' in build
 
 
 def test_voice_overlay_source_no_google_fullscreen():
@@ -112,7 +112,7 @@ def test_voice_overlay_source_no_google_fullscreen():
 
 def test_agent_runner_no_theek_hai_and_pc_voice_with_local_fallback():
     ar = (JAVA / "AgentRunner.java").read_text(encoding="utf-8")
-    # 0.37.1: no repeated spoken acknowledgement at task start
+    # 0.38.0: no repeated spoken acknowledgement at task start
     assert '"Theek hai. " + useGoal' not in ar and '"Theek hai, shuru karta hoon."' not in ar
     for marker in ("fetchPcTts(ctx, t)", '"/api/phone/tts?text="', 'c.setRequestProperty("X-Deep-Token", tok)',
                    "playPcmWav(wav, seq)", "new AudioTrack(AudioManager.STREAM_MUSIC, rate, mask",

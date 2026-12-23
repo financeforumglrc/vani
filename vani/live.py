@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v19"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v20"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -163,7 +163,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v19';
+const CACHE = 'deep-portal-v20';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -190,8 +190,8 @@ self.addEventListener('fetch', e => {
 
 
 def configure(*, state=None, command=None, stop=None, restart=None, reload_ai=None, remote_only=None,
-              remote_only_state=None) -> None:
-    """Register live-app callbacks: Command Center (state/command/stop), Restart Deep, AI reload, remote-only mode."""
+              remote_only_state=None, task_resume=None) -> None:
+    """Register live-app callbacks: Command Center (state/command/stop), Restart Deep, AI reload, remote-only mode, task resume."""
     with _STATE["lock"]:
         if state is not None:
             _CONTROL["state"] = state
@@ -207,6 +207,8 @@ def configure(*, state=None, command=None, stop=None, restart=None, reload_ai=No
             _CONTROL["remote_only"] = remote_only
         if remote_only_state is not None:
             _CONTROL["remote_only_state"] = remote_only_state
+        if task_resume is not None:
+            _CONTROL["task_resume"] = task_resume
 
 
 # ---- 0.19.0: dashboard Settings, Features A-Z and phone-link configuration ----
@@ -791,6 +793,11 @@ def snapshot(q: str = "") -> dict:
         out["providers"] = router.snapshot()
     except Exception:
         out["providers"] = []
+    try:  # 0.38.0: crash-proof task journal summary
+        from . import task_journal as _tj
+        out["task_resume"] = _tj.summary()
+    except Exception as e:
+        out["task_resume"] = {"enabled": False, "counts": {}, "interrupted": [], "recent": [], "error": str(e)[:120]}
     try:
         from . import health
         h = (health._bench_load().get("history") or [])
@@ -838,7 +845,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v19"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v20"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1118,6 +1125,11 @@ def portal_snapshot(days: int = 14) -> dict:
         out["metrics"] = _metrics.summary(7)
     except Exception:
         out["metrics"] = {}
+    try:  # 0.38.0: crash-proof task resume (local task journal checkpoints; no messages in the API payload)
+        from . import task_journal as _tj
+        out["task_resume"] = _tj.summary()
+    except Exception as e:
+        out["task_resume"] = {"enabled": False, "counts": {}, "interrupted": [], "recent": [], "error": str(e)[:120]}
     try:
         from . import listener as _listener
         out["mic"] = _listener.mic_status()
@@ -1301,7 +1313,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   <section><h2>DeepBench — local benchmark (50 tasks, 8 categories)</h2><div id="benchBox"></div></section>
   <section><h2>Local metrics — last 7 days</h2><div id="metricsBox"></div></section>
  </div>
- <section><h2>🕘 Computer History — pichhle 24 ghante</h2><div id="histBox" class="muted small"></div></section> <section><h2>🔌 MCP client &amp; Connectors</h2><div id="connBox" class="muted small"></div></section> <section id="reports" style="display:none"><h2>Session report</h2><pre id="reporttext"></pre></section>
+ <section id="resumeCard"><h2>🛡️ Crash-proof task resume <span class="pill" id="resumePill">—</span></h2><div id="resumeBox" class="muted small"></div><div id="resumeMsg"></div></section> <section><h2>🕘 Computer History — pichhle 24 ghante</h2><div id="histBox" class="muted small"></div></section> <section><h2>🔌 MCP client &amp; Connectors</h2><div id="connBox" class="muted small"></div></section> <section id="reports" style="display:none"><h2>Session report</h2><pre id="reporttext"></pre></section>
 </div>
 
 <div class="tab" id="tab-az">
@@ -1924,6 +1936,8 @@ const AZ_ACTIONS=[
  {label:'Photo scrapbook — story from my photos',cmd:'make a story from my photos'},
  {label:'Review my diff — coding helper',cmd:'review my diff'},
  {label:'Run tests — coding companion',cmd:'run tests'},
+ {label:'Resume interrupted task — crash-proof long task',cmd:'resume interrupted task'},
+ {label:'List interrupted tasks — crash recovery checkpoints',cmd:'show interrupted tasks'},
  {label:'Screen time — today',cmd:'my screen time'},
  {label:'Shayari — sunao',cmd:'shayari sunao'},
  {label:'Stop everything — emergency stop',cmd:'stop everything'},
@@ -2102,9 +2116,10 @@ function renderPhone(){
  if(agb){const ag=ph.agent||{},dev=ag.device||{},conn=!!ag.connected,en=ag.enabled!==false,st=ag.state||'idle';
   const lg=(ag.log||[]).slice(-3).map(x=>esc((x&&x.text)||x||'')).filter(Boolean).join(' · ');
   const when=ag.updated?(' · updated '+new Date(ag.updated*1000).toLocaleTimeString()):'';
+  const rz=ag.resumable;const rzHtml=rz?`<div class="muted small" style="margin-top:3px;color:#fbbf24">Phone task adhura tha: ${esc(rz.goal||'')} (step ${esc(rz.steps||0)}) ? Phone app ? Agent tab ? <b>Resume task</b> dabao.</div>`:'';
   agb.innerHTML=`<div style="font-weight:700;font-size:13px;color:#e8edf7;margin-bottom:4px">🤖 Android agent (phone control) — ${en?(conn?'<span class="pill done">phone connected</span>':'<span class="pill">no phone activity yet</span>'):'<span class="pill warn">feature off</span>'}</div>`+
    `<div class="muted small">State: <b>${esc(st)}</b>${ag.goal?` · Goal: ${esc(ag.goal)} · steps ${esc(ag.steps||0)}`:''}${dev.model?` · ${esc(dev.model)} / Android ${esc(dev.android||'?')}`:''}${ag.planner?` · planner ${esc(ag.planner)}`:''}${when}</div>`+
-   (lg?`<div class="muted small" style="margin-top:3px">Recent: ${lg}</div>`:'')+
+   rzHtml+(lg?`<div class="muted small" style="margin-top:3px">Recent: ${lg}</div>`:'')+
    `<div class="muted small" style="margin-top:4px">Phone app → <b>Agent</b> tab → Accessibility ON + bubble → bolo “Instagram kholo” / “reels chalao 10 baar” / “screen padho”. Send/post/delete/pay par confirm; banking/UPI/password apps blocked. Screenshots stay in memory.</div>`;}
  const aob=document.getElementById('alwaysOnBox');
   if(aob){const ao=DATA.always_on||{},on=!!ao.autostart,mc=!!ao.matches_current;
@@ -2140,12 +2155,36 @@ async function missionAction(action,extra){
  try{const j=await jfetch('/api/portal/mission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});msg('msnMsg',j.message||(action+' ok'),true);await refresh();return true}
  catch(e){msg('msnMsg',e.message,false);return false}
 }
+function renderResume(){
+ const box=document.getElementById('resumeBox'),pillEl=document.getElementById('resumePill');if(!box)return;
+ const tr=DATA.task_resume||{},inter=tr.interrupted||[],c=tr.counts||{};
+ if(pillEl){const bad=inter.length>0;pillEl.textContent=tr.enabled?(bad?(bad+' interrupted'):'clean'):'off';pillEl.className='pill '+(tr.enabled?(bad?'warn':'done'):'')}
+ let h='',rc='';
+ if(!tr.enabled){h='<div class="msg">Crash-proof task resume off hai — Settings → Features → task_resume ON karo.</div>'}
+ else{
+  if(inter.length){
+   h+='<div class="msg" style="margin-bottom:6px">Interrupted task mile — Resume dabao, ya auto-resume agle start par try karega.</div>';
+   h+='<table><tr><th>Task</th><th>Step</th><th>Auto tries</th><th>Updated</th><th></th></tr>'+inter.map(r=>`<tr><td><b>${esc(r.command||'')}</b><div class="muted small">#${esc(r.id)}</div></td><td>${esc(r.step||0)}</td><td>${esc(r.resume_count||0)}/${esc(r.max_resumes||3)}</td><td class="small">${esc(r.updated_text||'')}</td><td style="white-space:nowrap"><button class="btn small" data-resume-act="resume" data-resume-id="${esc(r.id)}">▶ Resume</button> <button class="btn red small" data-resume-act="discard" data-resume-id="${esc(r.id)}">Discard</button></td></tr>`).join('')+'</table>';
+   if(inter.length>1)h+=`<div class="row" style="margin-top:6px"><button class="btn small" data-resume-act="resume_all">Resume all</button><button class="btn gray small" data-resume-act="discard_all">Discard all</button></div>`;
+  } else {
+   h+='<div>Sab clean hai — koi interrupted task nahi. Har AI task ka checkpoint har step par local disk par save hota hai; Deep/PC crash ya restart ho to task wahi se continue hota hai.</div>';
+  }
+  h+=`<div class="muted small" style="margin-top:6px">Auto-resume: ${tr.enabled?'ON':'OFF'} · max tries ${esc(tr.max_resumes||3)} · age limit ${esc(tr.max_age_h||24)}h · resumable ${esc(c.resumable||0)} · resumed total ${esc(c.resumed||0)} · done ${esc(c.done||0)}</div>`;
+  const recs=tr.recent||[];
+  if(recs.length)rc='<details style="margin-top:6px"><summary class="muted">Recent checkpoints</summary><table><tr><th>Task</th><th>Status</th><th>Step</th><th>When</th></tr>'+recs.map(r=>`<tr><td>${esc((r.command||'').slice(0,90))}</td><td>${pill(r.status)}</td><td>${esc(r.step||0)}</td><td class="small">${esc(r.updated_text||'')}</td></tr>`).join('')+'</table></details>';
+ }
+ box.innerHTML=h+rc;
+ box.querySelectorAll('[data-resume-act]').forEach(b=>b.onclick=async()=>{
+  const action=b.dataset.resumeAct,id=b.dataset.resumeId||null;
+  try{const j=await jfetch('/api/portal/task-resume',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,id})});msg('resumeMsg',j.message||(action+' ok'),j.ok!==false);await refresh()}catch(e){msg('resumeMsg',e.message,false)}
+ });
+}
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
  document.getElementById('autologin').textContent='Auto-login: '+((d.owner||{}).name||'Deepanshu Sharma');
  document.getElementById('upd').textContent='updated '+new Date().toLocaleTimeString();
- renderCards();renderOverview();renderAz();renderCommand();renderToday();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
+ renderCards();renderResume();renderOverview();renderAz();renderCommand();renderToday();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
 }
 function renderConnectors(){const b=document.getElementById('connBox');if(!b)return;const m=DATA.mcp_client||{},cs=DATA.connectors||[];const srv=m.servers||[];b.innerHTML=`<div class=\"muted small\">MCP client: ${m.enabled?'<span class=\"pill done\">on</span>':'<span class=\"pill warn\">off</span>'} · external servers: ${srv.length?srv.map(x=>'<code>'+esc(x)+'</code>').join(' '):'koi nahi — <code>Vani/mcp_servers.json</code> me add karo'}</div>`+`<div class=\"muted small\" style=\"margin-top:4px\">Connectors: ${cs.length?cs.map(c=>'<span class=\"pill '+(c.configured?'done':'')+'\">'+esc(c.label||c.id)+'</span>').join(' '):'—'}</div>`+`<div class=\"muted tiny\" style=\"margin-top:4px\">Env keys: SLACK_BOT_TOKEN · NOTION_TOKEN · GITHUB_TOKEN · VANI_TELEGRAM_TOKEN · MCP tools: deep_connector_list / deep_connector_call / deep_mcp_servers</div>`;}
 function renderHistory(){const b=document.getElementById('histBox');if(!b)return;const h=DATA.computer_history||{};const apps=(h.apps||[]).map(a=>`<span class="pill">${esc(a.app)} · ${esc(a.count)}</span>`).join(' ');const items=(h.items||[]).slice(0,10).map(it=>{let tm='';try{tm=new Date(it.ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(e){}return `<div class="task">${esc(tm)} · <b>${esc(it.app||'—')}</b>${it.title?' — '+esc(it.title):''}</div>`}).join('');b.innerHTML=(h.total?`<div style="margin-bottom:6px">${apps}</div>${items}`:'Abhi koi Computer History nahi — collector background me foreground windows record karta hai (private/incognito/password windows skip hote hain).')+`<div class="muted tiny" style="margin-top:6px">Local SQLite only · collector: ${h.collector?'on':'off'} · MCP tool: <code>deep_computer_history</code></div>`;}
@@ -2402,6 +2441,23 @@ class _Handler(BaseHTTPRequestHandler):
             dashboard.record_event("command", "stop task" if task_id else "stop all tasks",
                                    f"task {task_id}" if task_id else "all tasks", status="ok", duration_ms=ms)
             return self._send(200, {"ok": True, "stopped": task_id or "all", "state": _command_state()})
+        if path == "/api/portal/task-resume":
+            cb = _CONTROL.get("task_resume")
+            if not callable(cb):
+                return self._send(503, {"ok": False, "error": "Task resume control is not ready yet (start Deep normally)."})
+            action = str(body.get("action") or "status").strip().lower()
+            ident = str(body.get("id") or "").strip()[:120] or None
+            try:
+                res = cb(action=action, ident=ident)
+            except Exception as e:
+                dashboard.record_event("command", f"task {action}", str(e)[:200], status="failed",
+                                       duration_ms=round((time.time() - t0) * 1000, 1))
+                raise
+            ms = round((time.time() - t0) * 1000, 1)
+            dashboard.record_event("command", f"task {action}",
+                                   (f"#{ident} " if ident else "") + str(res.get("message") or "")[:200],
+                                   status="ok" if res.get("ok", True) else "failed", duration_ms=ms)
+            return self._send(200, res)
         if path == "/api/portal/pause":
             from . import trust
             paused = bool(body.get("paused"))
@@ -3139,7 +3195,7 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path == "/api/report":
             return self._send(200, {"ok": True, "report": session_report_md(save=True)}, extra=self._cookie())
         if u.path == "/api/health":
-            return self._send(200, {"ok": True, "version": _version(), "portal": _STATE.get("version", "portal-v19")})
+            return self._send(200, {"ok": True, "version": _version(), "portal": _STATE.get("version", "portal-v20")})
         return self._send(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):

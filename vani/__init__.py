@@ -1,2 +1,2 @@
 """Deep: a voice-controlled assistant for Windows (Chrome-first MVP)."""
-__version__ = "0.37.1"
+__version__ = "0.38.0"

@@ -358,6 +358,9 @@ final class AgentRunner {
             o.put("keepalive", DeepKeepAliveService.isRunning());
             o.put("elapsed_s", DeepKeepAliveService.elapsedMs() / 1000L);
             o.put("unlimited", true);
+            JSONObject rz = resumableRecord(ctx);
+            o.put("resumable", rz == null ? JSONObject.NULL : rz);
+            o.put("resume_available", rz != null);
         } catch (Throwable ignored) {
         }
         return o.toString();
@@ -370,6 +373,103 @@ final class AgentRunner {
         } catch (Throwable e) {
             return false;
         }
+    }
+
+    // ------------------------------------------------------------------ 0.38.0 crash-proof phone task resume
+    private static final String PREFS_RESUME = "agent_task_resume";
+    private static final long RESUME_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+
+    private static void saveActiveRecord(Context ctx) {
+        Context c = ctx == null ? appCtx : ctx.getApplicationContext();
+        if (c == null) return;
+        String g = goal;
+        if (g == null || g.trim().isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("goal", g);
+            o.put("session", session == null ? "" : session);
+            o.put("steps", steps);
+            o.put("updated", System.currentTimeMillis());
+            c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(PREFS_RESUME, o.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void touchActiveRecord(Context ctx) {
+        Context c = ctx == null ? appCtx : ctx.getApplicationContext();
+        if (c == null) return;
+        if (!(running || pending != null)) return;
+        try {
+            SharedPreferences sp = c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            String raw = sp.getString(PREFS_RESUME, "");
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject o = new JSONObject(raw);
+            if (!goal.equals(o.optString("goal", ""))) return;
+            o.put("steps", steps);
+            o.put("updated", System.currentTimeMillis());
+            sp.edit().putString(PREFS_RESUME, o.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void clearActiveRecord(Context ctx) {
+        Context c = ctx == null ? appCtx : ctx.getApplicationContext();
+        if (c == null) return;
+        try {
+            c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).edit().remove(PREFS_RESUME).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static JSONObject resumableRecord(Context ctx) {
+        Context c = ctx == null ? appCtx : ctx.getApplicationContext();
+        if (c == null || running || pending != null) return null;
+        try {
+            SharedPreferences sp = c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            String raw = sp.getString(PREFS_RESUME, "");
+            if (raw == null || raw.isEmpty()) return null;
+            JSONObject o = new JSONObject(raw);
+            String g = o.optString("goal", "").trim();
+            long updated = o.optLong("updated", 0L);
+            if (g.isEmpty() || updated <= 0L) return null;
+            long age = Math.max(0L, System.currentTimeMillis() - updated);
+            if (age > RESUME_MAX_AGE_MS) {
+                sp.edit().remove(PREFS_RESUME).apply();
+                return null;
+            }
+            o.put("age_s", age / 1000L);
+            return o;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static String resumeTask(Context ctx) {
+        if (ctx == null) return err("Context missing.");
+        init(ctx);
+        if (!DeepAgentService.isReady()) {
+            return err("Pehle Accessibility ON karo: Settings → Accessibility → Deep Agent.");
+        }
+        String g, s;
+        int st;
+        synchronized (LOCK) {
+            if (running || pending != null) return err("Ek task pehle se chal raha hai — pehle Stop karo.");
+            JSONObject o = resumableRecord(ctx);
+            if (o == null) return err("Koi adhura task nahi mila.");
+            g = o.optString("goal", "");
+            s = o.optString("session", "");
+            st = Math.max(0, o.optInt("steps", 0));
+        }
+        log("Resume task: " + g + " (step " + st + ")");
+        return startTaskInternal(ctx, g, true, s, st, true);
+    }
+
+    static String discardResumable(Context ctx) {
+        init(ctx);
+        clearActiveRecord(ctx);
+        refreshUi();
+        return ok("Adhura task discard kar diya.");
     }
 
     private static void setState(String s) {
@@ -424,6 +524,7 @@ final class AgentRunner {
         if (AgentApi.baseUrl(c).isEmpty()) return;
         final JSONObject payload = new JSONObject();
         try {
+            if (running || pending != null) touchActiveRecord(c);
             payload.put("state", state);
             payload.put("goal", goal);
             payload.put("steps", steps);
@@ -432,6 +533,8 @@ final class AgentRunner {
             payload.put("last_say", lastSay);
             payload.put("confirm", pending != null);
             payload.put("log", logsJson());
+            JSONObject rz = resumableRecord(c);
+            if (rz != null) payload.put("resumable", rz);
             JSONObject dev = new JSONObject();
             dev.put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim());
             dev.put("android", Build.VERSION.RELEASE);
@@ -454,6 +557,11 @@ final class AgentRunner {
 
     // ------------------------------------------------------------------ task lifecycle
     static String startTask(Context ctx, String g, boolean fromVoice) {
+        return startTaskInternal(ctx, g, fromVoice, "", 0, false);
+    }
+
+    private static String startTaskInternal(Context ctx, String g, boolean fromVoice,
+                                            String resumeSession, int resumeStep, boolean resumed) {
         if (ctx == null) return err("Context missing.");
         init(ctx);
         final String text = g == null ? "" : g.trim();
@@ -462,6 +570,7 @@ final class AgentRunner {
             return err("Pehle Accessibility ON karo: Settings → Accessibility → Deep Agent.");
         }
         final String useGoal = text.length() > 500 ? text.substring(0, 500) : text;
+        final int startStep = Math.max(0, resumeStep);
         int gen;
         synchronized (LOCK) {
             if (pending != null) {
@@ -473,15 +582,20 @@ final class AgentRunner {
             runGen++;
             gen = runGen;
             goal = useGoal;
-            session = "and-" + Long.toHexString(System.nanoTime() & 0xffffffffL) + "-" + gen;
-            steps = 0;
+            if (resumeSession != null && !resumeSession.trim().isEmpty()) {
+                session = resumeSession.trim();
+            } else {
+                session = "and-" + Long.toHexString(System.nanoTime() & 0xffffffffL) + "-" + gen;
+            }
+            steps = startStep;
             planner = "";
             lastSay = "";
             state = "thinking";
-            LOG.addLast(HMS.format(new Date()) + "  Task: " + useGoal);
+            LOG.addLast(HMS.format(new Date()) + (resumed ? "  Resume: " : "  Task: ") + useGoal);
             while (LOG.size() > 40) LOG.removeFirst();
         }
-        Log.i(TAG, "Task start: " + useGoal);
+        Log.i(TAG, (resumed ? "Task resume step " + startStep + ": " : "Task start: ") + useGoal);
+        saveActiveRecord(ctx);
         quietGoal = QUIET_RE.matcher(useGoal).find();   // "badbada mat" / "chup raho" -> silent run
         try {
             DeepKeepAliveService.start(ctx, "Phone task");
@@ -491,14 +605,15 @@ final class AgentRunner {
         // 0.35.0: no repeated "Theek hai..." spoken acknowledgement on every task — the final answer is spoken once.
         stopSpeaking();
         final int useGen = gen;
+        final int runFrom = startStep;
         Thread t = new Thread(new Runnable() {
             public void run() {
-                runLoop(appCtx, useGen, 0);
+                runLoop(appCtx, useGen, runFrom);
             }
         }, "deep-agent");
         t.setDaemon(true);
         t.start();
-        return ok("Task start: " + useGoal);
+        return ok((resumed ? "Task resume: " : "Task start: ") + useGoal);
     }
 
     private static void stopKeepAlive(Context ctx) {
@@ -535,6 +650,7 @@ final class AgentRunner {
         quietGoal = false;
         if (had) {
             recordHistory(ctx, g, "stopped", st);
+            clearActiveRecord(ctx);
             stopKeepAlive(ctx);
             refreshUi();
             stopSpeaking();
@@ -561,6 +677,7 @@ final class AgentRunner {
         }
         if (had) {
             recordHistory(ctx, g, "cancelled", st);
+            clearActiveRecord(ctx);
             stopKeepAlive(ctx);
             refreshUi();
             if (announce) speak("Cancel kar diya.");
@@ -667,7 +784,7 @@ final class AgentRunner {
                 return;
             }
             DeepAgentService svc = DeepAgentService.get();
-            if (step == startStep) {  // 0.32.0: phone-local fast brain (no PC round-trip) for everyday + game macro commands
+            if (step == 0 && startStep == 0) {  // 0.32.0 / 0.32.2: local fast brain only for a FRESH task (never replay on resume/confirm)
                 final List<LocalBrain.Step> localSteps = LocalBrain.parse(goal);
                 if (localSteps != null && !localSteps.isEmpty()) {
                     runLocalFast(ctx, gen, svc, localSteps);
@@ -776,6 +893,7 @@ final class AgentRunner {
             }
             sleep(120);
             step++;
+            if (gen == runGen) saveActiveRecord(ctx);
         }
         if (gen == runGen) finishStopped(ctx, gen);
     }
@@ -789,6 +907,7 @@ final class AgentRunner {
             LOG.addLast(HMS.format(new Date()) + "  Confirm chahiye: " + ct);
             while (LOG.size() > 40) LOG.removeFirst();
         }
+        saveActiveRecord(ctx);
         refreshUi();
         speakForce(ct + ". Confirm ke liye haan bolo, ya wahi command dobara bolo.");
     }
@@ -808,6 +927,7 @@ final class AgentRunner {
             while (LOG.size() > 40) LOG.removeFirst();
         }
         recordHistory(ctx, g, "done", st);
+        clearActiveRecord(ctx);
         stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
@@ -828,6 +948,7 @@ final class AgentRunner {
             while (LOG.size() > 40) LOG.removeFirst();
         }
         recordHistory(ctx, g, "error", st);
+        clearActiveRecord(ctx);
         stopKeepAlive(ctx);
         Log.i(TAG, "Error: " + msg);
         refreshUi();
@@ -847,6 +968,7 @@ final class AgentRunner {
             st = steps;
         }
         recordHistory(ctx, g, "stopped", st);
+        clearActiveRecord(ctx);
         stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
@@ -1606,7 +1728,7 @@ final class AgentRunner {
         Context c = ctx.getApplicationContext();
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        boolean show = running || pending != null || AgentOverlay.isShowing();
+        boolean show = running || pending != null || AgentOverlay.isShowing() || resumableRecord(c) != null;
         if (!show) {
             try {
                 nm.cancel(NOTIF_ID);
@@ -1630,6 +1752,7 @@ final class AgentRunner {
             String title = "Deep Agent";
             String textLine;
             Pending p = pending;
+            JSONObject rz = (running || pending != null) ? null : resumableRecord(c);
             if (p != null) {
                 title = "Deep Agent — confirm chahiye";
                 textLine = p.confirmText + " · haan bolo ya wahi command dobara bolo";
@@ -1638,6 +1761,11 @@ final class AgentRunner {
                 if (g.length() > 70) g = g.substring(0, 70) + "…";
                 title = "Deep Agent — " + ("thinking".equals(state) ? "soch raha hoon…" : "kar raha hoon…");
                 textLine = g;
+            } else if (rz != null) {
+                String g = rz.optString("goal", "");
+                if (g.length() > 70) g = g.substring(0, 70) + "…";
+                title = "Deep Agent — task adhura tha (step " + rz.optInt("steps", 0) + ")";
+                textLine = g + " · Resume dabao ya discard karo";
             } else {
                 textLine = "Ready — bubble tap karke bolo";
             }
@@ -1664,6 +1792,13 @@ final class AgentRunner {
                 Intent si = new Intent(c, AgentActionReceiver.class).setAction("com.deep.phone.AGENT_STOP");
                 b.addAction(new Notification.Action.Builder(null, "Stop",
                         PendingIntent.getBroadcast(c, 14, si, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+            } else if (rz != null) {
+                Intent ri = new Intent(c, AgentActionReceiver.class).setAction("com.deep.phone.AGENT_RESUME");
+                Intent di = new Intent(c, AgentActionReceiver.class).setAction("com.deep.phone.AGENT_DISCARD");
+                b.addAction(new Notification.Action.Builder(null, "▶ Resume",
+                        PendingIntent.getBroadcast(c, 15, ri, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+                b.addAction(new Notification.Action.Builder(null, "Discard",
+                        PendingIntent.getBroadcast(c, 16, di, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
             } else {
                 b.addAction(new Notification.Action.Builder(null, "Bolo", voice).build());
             }

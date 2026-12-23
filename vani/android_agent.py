@@ -1160,6 +1160,19 @@ def update_status(data: dict) -> dict:
         _DEVICE["planner"] = _san(data.get("planner"), 20)
         _DEVICE["last_say"] = _san(data.get("last_say"), 200)
         _DEVICE["confirm"] = bool(data.get("confirm"))
+        rz = data.get("resumable")
+        if isinstance(rz, dict) and _san(rz.get("goal"), 200):
+            try:
+                rz_steps = max(0, min(100000, int(rz.get("steps") or 0)))
+            except (TypeError, ValueError):
+                rz_steps = 0
+            try:
+                rz_age = max(0, min(10**9, int(rz.get("age_s") or 0)))
+            except (TypeError, ValueError):
+                rz_age = 0
+            _DEVICE["resumable"] = {"goal": _san(rz.get("goal"), 200), "steps": rz_steps, "age_s": rz_age}
+        else:
+            _DEVICE["resumable"] = None
         dev = data.get("device") if isinstance(data.get("device"), dict) else {}
         _DEVICE["device"] = {k: _san(dev.get(k), 40) for k in ("model", "android", "app_version") if dev.get(k)}
         logs = data.get("log") if isinstance(data.get("log"), list) else []
@@ -1202,4 +1215,4 @@ def reset_for_tests() -> None:
         _ACTIVITY.clear()
         _DEVICE.clear()
         _DEVICE.update({"state": "idle", "goal": "", "steps": 0, "session": "", "updated": 0.0, "device": {}, "log": [],
-                        "planner": "", "last_say": "", "confirm": False})
+                        "planner": "", "last_say": "", "confirm": False, "resumable": None})

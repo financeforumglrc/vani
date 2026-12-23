@@ -1,5 +1,5 @@
 """0.26.0 Android agent core: rule + LLM planner, guardrails/confirmations, phone agent endpoints + status,
-Feature flag (48 features), live snapshot & portal Android-agent card (portal-v19), APK 0.26.0 (code 7) with
+Feature flag (48 features), live snapshot & portal Android-agent card (portal-v20), APK 0.26.0 (code 7) with
 AccessibilityService runner / bubble / voice activity and matching source markers."""
 from __future__ import annotations
 
@@ -291,7 +291,7 @@ def test_phone_agent_endpoints_status_ping_state_and_page(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/ping")
         pj = _json(raw)
-        assert st == 200 and pj["agent"] is True and pj["apk_version"] == "0.32.1" and pj["apk_code"] == "17"
+        assert st == 200 and pj["agent"] is True and pj["apk_version"] == "0.32.2" and pj["apk_code"] == "18"
 
         # auth required
         assert _http(base, "/api/agent/step", "POST", {"goal": "x"})[0] == 401
@@ -308,13 +308,13 @@ def test_phone_agent_endpoints_status_ping_state_and_page(iso, monkeypatch):
         # status registry posted by the phone runner (memory only; unknown keys ignored)
         st, raw, _ = _http(base, "/api/agent/status", "POST", {
             "state": "thinking", "goal": "Settings me Wi-Fi kholo", "steps": 1, "session": "sess-1", "planner": "llm",
-            "screenshot_b64": "SHOULD_NOT_BE_STORED", "device": {"model": "Pixel 8", "android": "15", "app_version": "0.32.1"},
+            "screenshot_b64": "SHOULD_NOT_BE_STORED", "device": {"model": "Pixel 8", "android": "15", "app_version": "0.32.2"},
             "log": [{"ts": "10:00:01", "text": "Task: Settings me Wi-Fi kholo"}, {"ts": "10:00:02", "text": "✓ tap 'Wi-Fi'"}]},
             token=tok)
         sj = _json(raw)
         assert st == 200 and sj["ok"] and sj["state"] == "thinking" and sj["goal"] == "Settings me Wi-Fi kholo"
         assert sj["steps"] == 1 and sj["connected"] is True and sj["enabled"] is True
-        assert sj["device"] == {"model": "Pixel 8", "android": "15", "app_version": "0.32.1"}
+        assert sj["device"] == {"model": "Pixel 8", "android": "15", "app_version": "0.32.2"}
         assert len(sj["log"]) == 2 and "tap 'Wi-Fi'" in sj["log"][-1]["text"]
         assert "SHOULD_NOT_BE_STORED" not in json.dumps(sj) and "screenshot" not in json.dumps(sj)
 
@@ -364,7 +364,7 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
     r = aa.brain_step({"session": "live-1", "goal": "scroll down", "step": 0, "tree": TREE, "screen": [1080, 2400]})
     assert r["ok"] and r["planner"] == "rule"
     aa.update_status({"state": "acting", "goal": "reels chalao 10 baar", "steps": 3, "planner": "rule",
-                      "device": {"model": "Pixel 8", "android": "15", "app_version": "0.32.1"},
+                      "device": {"model": "Pixel 8", "android": "15", "app_version": "0.32.2"},
                       "log": [{"ts": "10:00:03", "text": "✓ scroll down"}]})
     live.configure(command=lambda t: None)
     live.start(port=0)
@@ -372,10 +372,10 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v19" and data["version"] == "0.37.1"
-        assert len(data["features_detail"]) == 52
+        assert st == 200 and data["portal"] == "portal-v20" and data["version"] == "0.38.0"
+        assert len(data["features_detail"]) == 53
         ids = [f["id"] for f in data["features_detail"]]
-        assert "android_agent" in ids and len(features.FEATURES) == 52
+        assert "android_agent" in ids and len(features.FEATURES) == 53
         assert features.on("android_agent", env={}) is True
         assert features.on("android_agent", env={"VANI_ANDROID_AGENT": "off"}) is False
         ag = data["remote"]["phone"]["agent"]
@@ -383,7 +383,7 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
         assert ag["connected"] is True and ag["enabled"] is True and ag["device"]["model"] == "Pixel 8"
         assert len(ag["activity"]) >= 1
         st, raw, _ = _http(base, "/sw.js")
-        assert "deep-portal-v19" in raw.decode()
+        assert "deep-portal-v20" in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ('id="androidAgentBox"', "Android agent (phone control)", "ph.agent||{}", "phone connected",
@@ -398,9 +398,9 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
 def test_android_apk_026_agent_artifacts_and_sources():
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.1" and meta["versionCode"] == "17"
+    assert meta["versionName"] == "0.32.2" and meta["versionCode"] == "18"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.1" and phone.apk_meta()["versionCode"] == "17"
+    assert phone.apk_meta()["versionName"] == "0.32.2" and phone.apk_meta()["versionCode"] == "18"
     with zipfile.ZipFile(apk) as z:
         names = z.namelist()
         dex = z.read("classes.dex")
@@ -448,4 +448,4 @@ def test_android_apk_026_agent_artifacts_and_sources():
     voice = Path("android/app/src/main/java/com/deep/phone/AgentVoiceActivity.java").read_text(encoding="utf-8")
     assert "RecognizerIntent.ACTION_RECOGNIZE_SPEECH" in voice and "AgentRunner.onVoiceCommand" in voice
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.32.1"' in build and 'VERSION_CODE = "17"' in build
+    assert 'VERSION_NAME = "0.32.2"' in build and 'VERSION_CODE = "18"' in build

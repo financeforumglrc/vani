@@ -30,8 +30,8 @@ REPO = ROOT.parent
 PKG = "com.deep.phone"
 BUILD_TOOLS = "34.0.0"
 PLATFORM = "android-34"
-VERSION_CODE = "17"
-VERSION_NAME = "0.32.1"
+VERSION_CODE = "18"
+VERSION_NAME = "0.32.2"
 
 
 def run(cmd: list[str], cwd: Path | None = None, env: dict | None = None) -> str:

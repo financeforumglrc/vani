@@ -1,5 +1,5 @@
-"""0.37.1 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
-combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.32.1 (code 10; bumped in 0.37.1)."""
+"""0.38.0 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
+combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.32.2 (code 10; bumped in 0.38.0)."""
 from __future__ import annotations
 
 import json
@@ -12,21 +12,21 @@ import vani
 
 
 def test_version_032_and_apk_028_metadata():
-    assert vani.__version__ == "0.37.1" and providers.VERSION == "0.37.1"
-    assert providers.USER_AGENT == "Deep-Assistant/0.37.1"
-    assert '#define AppVersion "0.37.1"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.38.0" and providers.VERSION == "0.38.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.38.0"
+    assert '#define AppVersion "0.38.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.1" and meta["versionCode"] == "17"
+    assert meta["versionName"] == "0.32.2" and meta["versionCode"] == "18"
     assert meta["size"] == apk.stat().st_size == 480555 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.1" and phone.apk_meta()["versionCode"] == "17"
+    assert phone.apk_meta()["versionName"] == "0.32.2" and phone.apk_meta()["versionCode"] == "18"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"LocalBrain", b"runLocalFast", b"localReadScreen", b"Local fast mode", b"scrolldown",
                        b"scrollup", b" (local)", b"(local, ", b"open_app", b"tap_text", b"deep-agent",
                        b"DeepAgentService", b"startVoice", b"appVersion", b"onDownloadStart"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 52  # feature count unchanged
+    assert len(features.FEATURES) == 53  # feature count unchanged
 
 
 def test_local_brain_source_parsers_and_macros():
@@ -41,7 +41,7 @@ def test_local_brain_source_parsers_and_macros():
 def test_runner_local_fast_path_and_faster_pc_timings():
     src = Path("android/app/src/main/java/com/deep/phone/AgentRunner.java").read_text(encoding="utf-8")
     for marker in ("final List<LocalBrain.Step> localSteps = LocalBrain.parse(goal);",
-                   "if (step == startStep)", "runLocalFast(ctx, gen, svc, localSteps);",
+                   "if (step == 0 && startStep == 0)", "runLocalFast(ctx, gen, svc, localSteps);",
                    "private static void runLocalFast(", "private static String localReadScreen(",
                    "svc.screenshotJpeg(640, 55)", "long pause = 260;", "pause = 1500;", "pause = 420;",
                    "pause = 330;", "sleep(160);", "sleep(120);", "Local fast mode"):
@@ -71,7 +71,7 @@ def test_ping_reports_apk_028(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.32.1" and pj["apk_code"] == "17" and pj["apk_size"] == 480555
+        assert pj["apk_version"] == "0.32.2" and pj["apk_code"] == "18" and pj["apk_size"] == 480555
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

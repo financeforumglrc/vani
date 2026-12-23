@@ -508,6 +508,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String agentResume() {
+            return AgentRunner.resumeTask(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public String agentDiscard() {
+            return AgentRunner.discardResumable(getApplicationContext());
+        }
+
+        @JavascriptInterface
         public String bubbleOn() {
             final Context app = getApplicationContext();
             final boolean[] ok = {false};

@@ -82,8 +82,9 @@ Do only what the LATEST command asks:
   never say it is done until the final stage is confirmed. Example chain: open Chrome → search the site → switch to
   its Agent mode → ask it to write/find a research paper → wait for the output → download the file → attach and send
   it to the contact the user named. Sending that file is part of the user's command and is allowed.
-- You may work up to 2 hours on one job (VANI_TASK_MINUTES=120; 0 = until done/Stop) — there is NO step-count cap.
-  Keep a short plan in your head; after each stage verify the real result and continue until everything is done.
+- Keep working until the task is COMPLETE or the user presses Stop — there is NO step-count cap and NO time limit
+  by default (VANI_TASK_MINUTES=0; only an optional owner deadline if set). Keep a short plan in your head; after
+  each stage verify the real result and continue until everything is done.
 - When the user names a contact/recipient, use that exact name in the site's search and verify the chat/recipient
   title before sending.
 
@@ -218,8 +219,7 @@ Do only what the LATEST command asks:
 - LONG TASK = ONE JOB: when the command chains stages ("first ... then ... when the output is ready ... download ...
   send to <contact>"), complete every stage in order and never stop after the first page/step. If the site has an
   Agent / Agent mode control the user asked for, click it before typing their prompt. If the task needs an AI page to
-  generate, use wait (or wait for_text) and re-read the state until the output is really ready. You may work up to
-  2 hours on one job — there is NO step-count cap; verify each stage and keep going until everything is done.
+  generate, use wait (or wait for_text) and re-read the state until the output is really ready. Keep working until the task is COMPLETE or the user presses Stop — NO step-count cap and NO time limit by default; verify each stage and keep going until everything is done.
 - Downloaded file: after Download finishes, call load_desktop_tools and find_files to get the newest full path, then
   upload_file with that path (click Attach/Upload first if no file input is visible). Verify the filename/chip in the
   page before clicking Send to the contact the user named.
@@ -576,13 +576,15 @@ class Agent:
         task: str | None = None,
         custom_instructions: str = "",
         reply_language: str = "auto",
-        time_limit_s: float = 0.0,
+        time_limit_s: float | None = None,
     ):
         if not api_key:
             raise ValueError("No AI key. Open Deep's tray menu, choose Settings, and paste a key.")
         self.custom_instructions = (custom_instructions or "").strip()
         self.reply_language = normalize_reply_language(reply_language)
-        self.time_limit_s = max(0.0, float(time_limit_s or 0.0))  # 0.37.0: >0 = run by deadline, no step cap
+        # 0.37.1: None = legacy fixed-budget/test mode; 0 = NO limit (run until task complete or Stop);
+        # >0 = optional deadline in seconds. Both 0 and >0 modes ignore max_steps (no step-count cap).
+        self.time_limit_s = None if time_limit_s is None else max(0.0, float(time_limit_s))
         self.tools_used: list[dict] = []
         self.steps_run = 0
         self.last_error = ""
@@ -751,16 +753,17 @@ class Agent:
         steps_limit = max(1, int(self.max_steps))
         hard_limit = steps_limit + max(20, steps_limit)  # fixed-budget mode: one extension up to 2x
         extended = False
-        # 0.37.0: time-limited long-task mode (default 120 min from VANI_TASK_MINUTES): no step cap at all —
-        # runs until done, Stop, budget block (only if the owner sets a cap) or the deadline.
-        deadline = time.time() + self.time_limit_s if getattr(self, "time_limit_s", 0.0) > 0 else None
+        tl = getattr(self, "time_limit_s", None)
+        unlimited = tl is not None and float(tl) == 0.0  # 0.37.1: run until task complete / Stop — no step or time cap
+        deadline = time.time() + float(tl) if tl is not None and float(tl) > 0 else None
+        no_step_cap = unlimited or deadline is not None
         stopped_by_limit, timed_out = False, False
         step = 0
         while True:
             if deadline is not None and time.time() >= deadline:
                 timed_out = True
                 break
-            if deadline is None and step >= steps_limit:
+            if not no_step_cap and step >= steps_limit:
                 if steps_limit < hard_limit and not extended and repeats < 2 and len(self._failed) < 8:
                     extended = True
                     steps_limit = hard_limit
@@ -882,10 +885,10 @@ class Agent:
         if stopped_by_limit:
             answer = self._honest_stop(messages, f"it took more than {steps_limit} steps")
         elif timed_out:
-            if self.time_limit_s < 60:
-                why = f"the {max(1, int(round(self.time_limit_s)))} second time limit was reached"
+            if float(self.time_limit_s) < 60:
+                why = f"the {max(1, int(round(float(self.time_limit_s))))} second deadline was reached"
             else:
-                why = f"the {int(round(self.time_limit_s / 60.0))} minute time limit was reached"
+                why = f"the {int(round(float(self.time_limit_s) / 60.0))} minute deadline was reached"
             answer = self._honest_stop(messages, why)
         if self._failed and not re.search(r"\b(not|couldn't|could not|unable|failed|can't|cannot)\b", answer, re.I):
             answer += " (But this part did not work: " + ", ".join(dict.fromkeys(self._failed)) + ".)"

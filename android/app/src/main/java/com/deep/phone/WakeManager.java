@@ -82,12 +82,11 @@ final class WakeManager {
         }
     }
 
-    static void holdScreen(Context ctx, long durationMs) {
+    static void holdScreen(Context ctx) {
         if (ctx == null) return;
         try {
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             if (pm == null) return;
-            long ms = Math.max(5000L, Math.min(durationMs, 2L * 60L * 60L * 1000L + 60000L));
             synchronized (LOCK) {
                 if (screenHold == null) {
                     screenHold = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK
@@ -98,7 +97,7 @@ final class WakeManager {
                     if (screenHold.isHeld()) screenHold.release();
                 } catch (Throwable ignored) {
                 }
-                screenHold.acquire(ms);
+                screenHold.acquire();  // held until the loop/task ends or Stop (released in releaseScreenHold)
             }
         } catch (Throwable ignored) {
         }
@@ -123,7 +122,7 @@ final class WakeManager {
                     cpuFallback = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Deep:cpu");
                     cpuFallback.setReferenceCounted(false);
                 }
-                cpuFallback.acquire(2L * 60L * 60L * 1000L + 120000L);
+                cpuFallback.acquire();
             }
         } catch (Throwable ignored) {
         }

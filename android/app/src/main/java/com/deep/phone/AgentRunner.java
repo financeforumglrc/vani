@@ -57,8 +57,7 @@ final class AgentRunner {
     static final String TAG = "DeepAgent";
     static final String CH_AGENT = "deep_agent";
     static final int NOTIF_ID = 47211;
-    // 0.37.0: no step-count cap — a task may run up to 2 hours (deadline), or shorter if done/stopped.
-    static final long MAX_TASK_MS = 2L * 60L * 60L * 1000L;
+    // 0.37.1: no step-count cap and no time limit — run until the task is complete or the user presses Stop.
     static final String PREFS_BUBBLE = "agent_bubble_on";
 
     private static final Object LOCK = new Object();
@@ -108,7 +107,6 @@ final class AgentRunner {
     private static TextToSpeech tts = null;
     private static volatile boolean ttsReady = false;
     private static volatile boolean quietGoal = false;   // 0.34.2: "badbada mat" -> no routine speech for this task
-    private static volatile long taskDeadlineMs = 0L;    // 0.37.0: long-task deadline (2h from task start)
     // 0.35.0: phone voice = Deep's natural Gemini voice from the paired PC (/api/phone/tts), local TTS fallback
     private static final Object TTS_LOCK = new Object();
     private static volatile int speechSeq = 0;
@@ -358,7 +356,8 @@ final class AgentRunner {
             o.put("version", appVersion(ctx));
             o.put("battery", batteryUnrestricted(ctx));
             o.put("keepalive", DeepKeepAliveService.isRunning());
-            o.put("remaining_s", taskDeadlineMs > 0 ? Math.max(0L, (taskDeadlineMs - System.currentTimeMillis()) / 1000L) : 0L);
+            o.put("elapsed_s", DeepKeepAliveService.elapsedMs() / 1000L);
+            o.put("unlimited", true);
         } catch (Throwable ignored) {
         }
         return o.toString();
@@ -479,14 +478,13 @@ final class AgentRunner {
             planner = "";
             lastSay = "";
             state = "thinking";
-            taskDeadlineMs = System.currentTimeMillis() + MAX_TASK_MS;
-            LOG.addLast(HMS.format(new Date()) + "  Task (max 2h): " + useGoal);
+            LOG.addLast(HMS.format(new Date()) + "  Task: " + useGoal);
             while (LOG.size() > 40) LOG.removeFirst();
         }
         Log.i(TAG, "Task start: " + useGoal);
         quietGoal = QUIET_RE.matcher(useGoal).find();   // "badbada mat" / "chup raho" -> silent run
         try {
-            DeepKeepAliveService.start(ctx, "Phone task", taskDeadlineMs);
+            DeepKeepAliveService.start(ctx, "Phone task");
         } catch (Throwable ignored) {
         }
         refreshUi();
@@ -504,7 +502,6 @@ final class AgentRunner {
     }
 
     private static void stopKeepAlive(Context ctx) {
-        taskDeadlineMs = 0L;
         try {
             DeepKeepAliveService.stop(ctx);
         } catch (Throwable ignored) {
@@ -661,10 +658,6 @@ final class AgentRunner {
                 finishStopped(ctx, gen);
                 return;
             }
-            if (taskDeadlineMs > 0 && System.currentTimeMillis() >= taskDeadlineMs) {
-                finishError(ctx, gen, "2 ghante ka time poora ho gaya — task rok diya. Aur chalana ho to dobara bolo.");
-                return;
-            }
             if (!DeepAgentService.isReady()) {
                 finishError(ctx, gen, "Accessibility service OFF ho gaya — dobara ON karo.");
                 return;
@@ -727,10 +720,6 @@ final class AgentRunner {
             JSONObject resp = AgentApi.post(ctx, "/api/agent/step", req, 45000);
             if (gen != runGen || stopRequested) {
                 finishStopped(ctx, gen);
-                return;
-            }
-            if (taskDeadlineMs > 0 && System.currentTimeMillis() >= taskDeadlineMs) {
-                finishError(ctx, gen, "2 ghante ka time poora ho gaya — task rok diya. Aur chalana ho to dobara bolo.");
                 return;
             }
             if (!resp.optBoolean("ok", false)) {
@@ -885,9 +874,8 @@ final class AgentRunner {
             finishError(ctx, gen, "Phone lock khula nahi (PIN/pattern) — lock Swipe/None rakho ya phone unlock karo.");
             return;
         }
-        long holdMs = taskDeadlineMs > 0 ? Math.max(5000L, taskDeadlineMs - System.currentTimeMillis() + 5000L) : MAX_TASK_MS;
         try {
-            WakeManager.holdScreen(ctx, holdMs);
+            WakeManager.holdScreen(ctx);
         } catch (Throwable ignored) {
         }
         log("\u26a1 Local fast mode \u2014 PC round-trip ke bina, seedha phone par");

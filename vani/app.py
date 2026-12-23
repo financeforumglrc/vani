@@ -1983,7 +1983,7 @@ class Worker(threading.Thread):
             task=task,
             custom_instructions=getattr(self.cfg, "custom_instructions", ""),
             reply_language=getattr(self.cfg, "reply_language", "auto"),
-            time_limit_s=float(getattr(self.cfg, "task_minutes", 120) or 0) * 60.0,
+            time_limit_s=float(getattr(self.cfg, "task_minutes", 0) or 0) * 60.0,
         )
         a.history = self.history  # every agent knows the earlier commands, for follow-ups
         a.task_id = tid

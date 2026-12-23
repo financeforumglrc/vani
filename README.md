@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.37.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.37.1)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,39 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.37.1 (No time limit at all — jab tak task poora/Stop): PC `VANI_TASK_MINUTES=0` default (no step cap, no deadline), phone APK 0.32.1 (17) runs till complete/Stop — keep-alive service ab **no timeout**; elapsed-time notification; wake locks unlimited
+
+- **Aapki baat:** “120 limit nahi hai, limit yeh hai ki jab tak task pura na ho jaaye.”
+- **PC (`vani/config.py`, `vani/agent.py`, `.env.example`, local `.env`):**
+  - `VANI_TASK_MINUTES` default **0** = **koi time limit nahi** — task tab tak chalta hai jab tak **complete** na
+    ho ya **Stop** na karo. `>0` sirf optional owner-set deadline hai (e.g. 120 = 2h, test me verify).
+  - Unlimited mode me `max_steps` bhi ignore hota hai (koi step-count cap nahi); long-task checkpoints
+    15/35/60/90/125 + har 30 steps; finish/Stop/budget-cap(agar owner ne lagaya ho) par hi rukta hai. Local `.env`
+    budgets `0/0` (unlimited) aur `VANI_TASK_MINUTES=0`.
+  - Prompts: “Keep working until the task is COMPLETE or the user presses Stop — NO step-count cap and NO time
+    limit by default.”
+- **Phone APK 0.32.1 (code 17; same signing key → 0.31.x/0.32.0 se in-place update):**
+  - `AgentRunner` me `MAX_TASK_MS` / `taskDeadlineMs` / “2 ghante ka time poora” checks **hata diye** — `while
+    (gen == runGen && !stopRequested)` sirf complete/Stop/error par rukta hai; koi 120-minute hard stop nahi.
+  - Server `android_agent.py`: `MAX_TASK_SECONDS` + timeout guard hata diya; response `max_steps: 0`,
+    `unlimited: true`, `time_limit_s: 0`; session TTL 24h; prompt “NO step-count cap and NO time limit”.
+  - `DeepKeepAliveService`: ab **koi deadline nahi** — `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF` locks
+    bina timeout ke `acquire()` (task/Stop par release); notification me **elapsed time** `h:mm:ss chal raha hai`
+    + Stop, text “Jab tak task poora na ho / Stop — screen off par bhi chalega”. `WakeManager.holdScreen(ctx)` aur
+    CPU fallback bhi no-timeout acquire; per-action screen wake (25s) + Swipe/None keyguard dismiss pehle jaisa.
+  - Phone Agent tab hint: “Long task (jab tak task poora na ho / Stop) — koi time limit nahi”.
+- **Tests:** updated `tests/test_deep_041.py` (6 tests: 0.37.1 + APK 0.32.1/17/dex+manifest markers; Java no
+  MAX_TASK_MS/taskDeadlineMs + keepalive/elapsed/acquire markers; server no MAX_STEPS/MAX_TASK_SECONDS, unlimited
+  response even for a 5-day-old session; config `VANI_TASK_MINUTES=0` + unlimited budgets + default PC unlimited
+  time mode (6 steps despite max_steps=2) + optional explicit deadline timeout). All version/APK literals bumped.
+- **Verified:** offline pytest **796 passed** · UI smoke **PASS** · live E2E **83/83** · live portal `0.37.1`,
+  `task_minutes=0`, budgets 0/0, 0 fatal; phone server `/api/ping` APK **0.32.1/17** 480,555 bytes.
+- **Honest limits:** “no limit” ka matlab hai jab tak task complete/Stop; agar site/login/CAPTCHA block kare to
+  agent wajah batakar ruk sakta hai (ya galat repeat par honest stop); API kharcha bina budget cap ke badh sakta
+  hai. Phone: Swipe/None lock + Battery unrestricted + OEM Auto-launch/background chahiye; PIN/pattern secure lock
+  aur physically-off taps without root possible nahi. Realme par 0.32.1 update + multi-hour screen-off run real
+  phone par verify karna baaki hai (emulator par 0.32.0 keepalive/wake verify hua tha).
 
 ## New in 0.37.0 (No budget / 2-hour long runs + phone screen-off keep-alive): PC task deadline 120 min (koi step cap nahi), phone APK 0.32.0 (16) foreground keep-alive + CPU/Wi-Fi wake locks + auto-wake on action (Swipe/None lock) + battery-unrestricted setup
 
@@ -2337,7 +2370,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.37.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.37.1` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

@@ -71,7 +71,7 @@ class Config:
     live_screen_idle_s: float = 45.0  # pause screen frames after this long without user/assistant activity
     live_screen_heartbeat_s: float = 12.0  # resend an unchanged screen at most this often while active
     double_esc: bool = True       # pressing Esc twice within 1 second stops the current work
-    task_minutes: int = 120       # 0.37.0: long-task deadline per PC agent job (0 = run until done/Stop; no step cap)
+    task_minutes: int = 0         # 0.37.1: 0 = run until task complete or Stop (no time limit); >0 = optional deadline minutes
 
 
 def action_speed_factor(env=None) -> float:
@@ -158,7 +158,7 @@ def load_config() -> Config:
         live_screen_idle_s=max(0.0, min(600.0, float(env("VANI_LIVE_SCREEN_IDLE") or 45))),
         live_screen_heartbeat_s=max(1.0, min(120.0, float(env("VANI_LIVE_SCREEN_HEARTBEAT") or 12))),
         double_esc=(env("VANI_DOUBLE_ESC") or "true").strip().lower() in ("1", "true", "yes", "on"),
-        task_minutes=max(0, int(env("VANI_TASK_MINUTES", "120") or "120")),
+        task_minutes=max(0, int(env("VANI_TASK_MINUTES", "0") or "0")),
     )
 
 

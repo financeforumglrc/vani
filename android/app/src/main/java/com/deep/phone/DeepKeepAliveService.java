@@ -17,22 +17,21 @@ import android.os.PowerManager;
 import java.util.Locale;
 
 /**
- * 0.37.0: foreground keep-alive for long phone tasks (up to 2 hours).
+ * 0.37.1: foreground keep-alive for long phone tasks — runs until the task is complete or Stop (no time cap).
  *
  * Holds a PARTIAL_WAKE_LOCK (CPU stays awake) and a high-performance WifiLock (network stays awake) while a task
- * runs, with an ongoing notification showing the remaining time and a Stop action. The screen may turn off
- * during waits; WakeManager wakes it when an action needs it (Swipe/None lock screen) — a secure PIN/pattern
- * lock cannot be automated by Android.
+ * runs, with an ongoing notification showing elapsed time and a Stop action. The screen may turn off during
+ * waits; WakeManager wakes it when an action needs it (Swipe/None lock screen) — a secure PIN/pattern lock
+ * cannot be automated by Android.
  */
 public class DeepKeepAliveService extends Service {
     static final String CH_KEEP = "deep_keepalive";
     static final int NOTIF_ID = 47212;
     static final String EXTRA_LABEL = "label";
-    static final String EXTRA_DEADLINE = "deadline_ms";
     static final String ACTION_START = "com.deep.phone.KEEPALIVE_START";
     static final String ACTION_STOP = "com.deep.phone.KEEPALIVE_STOP";
     private static volatile boolean running = false;
-    private static volatile long deadlineMs = 0L;
+    private static volatile long startedAtMs = 0L;
     private static volatile String label = "Deep kaam kar raha hai";
     private PowerManager.WakeLock cpuLock;
     private WifiManager.WifiLock wifiLock;
@@ -52,25 +51,24 @@ public class DeepKeepAliveService extends Service {
         return running;
     }
 
-    static long remainingMs() {
-        long d = deadlineMs;
-        return d > 0 ? Math.max(0L, d - System.currentTimeMillis()) : 0L;
+    static long elapsedMs() {
+        long st = startedAtMs;
+        return st > 0 ? Math.max(0L, System.currentTimeMillis() - st) : 0L;
     }
 
-    static String fmtRemaining() {
-        long s = remainingMs() / 1000L;
+    static String fmtElapsed() {
+        long s = elapsedMs() / 1000L;
         return String.format(Locale.US, "%d:%02d:%02d", s / 3600L, (s % 3600L) / 60L, s % 60L);
     }
 
-    static void start(Context ctx, String lbl, long untilMs) {
+    static void start(Context ctx, String lbl) {
         if (ctx == null) return;
         label = lbl == null || lbl.trim().isEmpty() ? "Deep kaam kar raha hai" : lbl.trim();
-        deadlineMs = untilMs;
+        if (!running || startedAtMs <= 0L) startedAtMs = System.currentTimeMillis();
         try {
             Intent i = new Intent(ctx, DeepKeepAliveService.class);
             i.setAction(ACTION_START);
             i.putExtra(EXTRA_LABEL, label);
-            i.putExtra(EXTRA_DEADLINE, deadlineMs);
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
         } catch (Throwable e) {
@@ -84,6 +82,7 @@ public class DeepKeepAliveService extends Service {
 
     static void stop(Context ctx) {
         running = false;
+        startedAtMs = 0L;
         if (ctx == null) return;
         try {
             Intent i = new Intent(ctx, DeepKeepAliveService.class);
@@ -101,12 +100,13 @@ public class DeepKeepAliveService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        if (startedAtMs <= 0L) startedAtMs = System.currentTimeMillis();
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null && Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(CH_KEEP, "Deep long task",
                         NotificationManager.IMPORTANCE_LOW);
-                ch.setDescription("Long phone automation task: remaining time, Stop");
+                ch.setDescription("Long phone automation task: elapsed time, Stop");
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
@@ -121,7 +121,7 @@ public class DeepKeepAliveService extends Service {
             if (pm != null) {
                 cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Deep:keepalive");
                 cpuLock.setReferenceCounted(false);
-                cpuLock.acquire(2L * 60L * 60L * 1000L + 120000L);
+                cpuLock.acquire();  // no timeout: runs until task complete / Stop; released in onDestroy
             }
         } catch (Throwable ignored) {
         }
@@ -144,11 +144,11 @@ public class DeepKeepAliveService extends Service {
             return START_NOT_STICKY;
         }
         if (intent != null) {
-            if (intent.hasExtra(EXTRA_DEADLINE)) deadlineMs = intent.getLongExtra(EXTRA_DEADLINE, deadlineMs);
             String l = intent.getStringExtra(EXTRA_LABEL);
             if (l != null && !l.trim().isEmpty()) label = l.trim();
         }
         running = true;
+        if (startedAtMs <= 0L) startedAtMs = System.currentTimeMillis();
         try {
             startForeground(NOTIF_ID, buildNotif());
         } catch (Throwable ignored) {
@@ -164,14 +164,15 @@ public class DeepKeepAliveService extends Service {
         Intent stop = new Intent(this, AgentActionReceiver.class).setAction("com.deep.phone.AGENT_STOP");
         PendingIntent piStop = PendingIntent.getBroadcast(this, 24, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String left = deadlineMs > 0 ? (" · " + fmtRemaining() + " bacha") : "";
+        String elapsed = fmtElapsed();
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CH_KEEP);
         else b = new Notification.Builder(this);
         b.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle(label + left)
-                .setContentText("Screen off par bhi chalega · 2 ghante tak · Stop dabao rukne ke liye")
-                .setStyle(new Notification.BigTextStyle().bigText(label + left
+                .setContentTitle(label + " · " + elapsed + " chal raha hai")
+                .setContentText("Jab tak task poora na ho / Stop — screen off par bhi chalega")
+                .setStyle(new Notification.BigTextStyle().bigText(label + " · " + elapsed + " chal raha hai"
+                        + "\nJab tak task poora na ho ya aap Stop na karo — koi 2 ghante ki limit nahi."
                         + "\nCPU + Wi-Fi zinda hain. Screen off ho to agle action par khud wake hoga (Swipe/None lock)."))
                 .setContentIntent(piOpen)
                 .setOngoing(true)
@@ -195,6 +196,7 @@ public class DeepKeepAliveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        startedAtMs = 0L;
         handler.removeCallbacksAndMessages(null);
         try {
             if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();

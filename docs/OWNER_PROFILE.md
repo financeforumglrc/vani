@@ -1,7 +1,9 @@
 # Make Deep yours — owner profile
 
-Deep is a personal agent: the person who installs it is the owner. The public repository ships **only
-placeholders** — no real name, email, phone, address, CV, college or employer history.
+Deep is a personal agent: the person who installs it is the owner. The public repository ships a **template
+profile** — no real email, phone, address, CV, college or employer history. Out of the box the greeting and
+author credit use the creator's public name (Deepanshu); set your own name with the JSON profile below (or
+`VANI_OWNER_NAME` / `VANI_OWNER_FIRST`) to personalise it.
 
 ## What uses the owner profile
 

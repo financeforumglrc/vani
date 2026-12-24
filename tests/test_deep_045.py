@@ -1,4 +1,4 @@
-"""0.43.0 — Auto Research lane: “Auto research on <topic> aur PDF bana ke phone bhejo” runs fully automatic
+"""0.44.0 — Auto Research lane: “Auto research on <topic> aur PDF bana ke phone bhejo” runs fully automatic
 (Wikipedia + Google News RSS + DuckDuckGo fallback → optional $0 OpenCode Go synthesis with citation checks →
 DOCX/PDF/XLSX → phone Files tab + notification). No Arena/manual step involved."""
 from __future__ import annotations
@@ -266,7 +266,7 @@ def test_auto_research_full_auto_sync_docx_pdf_phone(monkeypatch, tmp_path):
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setattr(phone, "notify", lambda t, m, **k: notes.append((t, m)))
     md_with_link = _VALID_AI_MD.replace("Climate finance draws on public, private and alternative sources [1].",
                                         "**Climate finance** draws on [public, private and alternative sources](https://en.wikipedia.org/wiki/Climate_finance) [1].")
     md_with_link = md_with_link.replace("1. Wrong model-written reference that MUST be replaced.",
@@ -314,7 +314,7 @@ def test_auto_research_extractive_fallback_and_env_disable(monkeypatch, tmp_path
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setattr(phone, "notify", lambda t, m, **k: notes.append((t, m)))
     res = df.handle_text("Deep research on UPI fraud report banao Word me aur phone par bhej do", source="typed")
     assert res["action"] == "research" and res["flow"]["status"] == "completed"
     outs = res["flow"]["outputs"]
@@ -337,7 +337,7 @@ def test_auto_research_excel_workbook_format(monkeypatch, tmp_path):
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setattr(phone, "notify", lambda t, m, **k: notes.append((t, m)))
     res = df.handle_text("Climate finance 2026 par research karke Excel bana ke phone bhejo", source="typed")
     flow = res["flow"]
     assert flow["status"] == "completed" and flow["params"]["formats"] == ["xlsx"]
@@ -361,7 +361,7 @@ def test_auto_research_run_toggle_background_worker_and_honest_failure(monkeypat
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setattr(phone, "notify", lambda t, m, **k: notes.append((t, m)))
 
     # toggle off → behaves like the regular Run-gated draft (nothing runs)
     monkeypatch.setenv("VANI_AUTO_RESEARCH_RUN", "0")
@@ -432,7 +432,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.43.0" and data["portal"] == "portal-v24"
+        assert st == 200 and data["version"] == "0.44.0" and data["portal"] == "portal-v25"
         assert data["deskflow"]["enabled"] is True and "latest" in data["deskflow"]
         st, raw = _http(base, "/api/portal/deskflow", "POST",
                         {"action": "draft", "text": "Auto research on climate finance 2026 aur PDF bana ke phone bhejo"})
@@ -448,7 +448,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
                        'id="dfCard"', 'id="dfRun"', "editable plan"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v24" in sw and "deep-portal-v23" not in sw
+        assert "deep-portal-v25" in sw and "deep-portal-v23" not in sw
     finally:
         live.stop()
 
@@ -467,16 +467,16 @@ def test_md_plain_and_template_sections_clean_markdown_for_documents():
 def test_version_043_markers_and_env_defaults():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
-    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
+    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_AUTO_RESEARCH_RUN=true" in env_ex and "VANI_RESEARCH_AI=true" in env_ex
     assert "VANI_DESKTOP_UPGRADE=true" in env_ex
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.3" and str(meta["versionCode"]) == "19" and meta["size"] == 484651
+    assert meta["versionName"] == "0.33.0" and str(meta["versionCode"]) == "20" and meta["size"] == 492843
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v24", "deep-portal-v24", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
+    for marker in ("portal-v25", "deep-portal-v25", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
                    "Report files", "Phone Files tab", "s.error"):
         assert marker in live_src, marker
     df_src = Path("vani/deskflow.py").read_text(encoding="utf-8")

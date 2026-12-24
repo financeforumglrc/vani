@@ -1,8 +1,8 @@
-"""0.43.0 — No budget / no step cap / NO time limit: run until the task is complete or Stop.
+"""0.44.0 — No budget / no step cap / NO time limit: run until the task is complete or Stop.
 
 * PC agent: VANI_TASK_MINUTES default 0 = unlimited (runs until done/Stop); optional >0 deadline still supported.
   Local .env budgets are 0/0 (unlimited); only a user-set cap would block.
-* Phone APK 0.32.3 (code 17): AgentRunner has no MAX_STEPS and no MAX_TASK_MS — runs until done/Stop;
+* Phone APK 0.33.0 (code 17): AgentRunner has no MAX_STEPS and no MAX_TASK_MS — runs until done/Stop;
   DeepKeepAliveService is a special-use foreground service holding PARTIAL_WAKE_LOCK + WIFI_MODE_FULL_HIGH_PERF
   with an elapsed-time + Stop notification (no timeout); WakeManager/WakeActivity wake the display and dismiss
   Swipe/None keyguard for actions while waits can stay screen-off; local loops hold the screen on; Battery
@@ -36,14 +36,14 @@ def _resp_tool(name, args, call_id, sleep_s=0.0):
 
 
 def test_version_0370_apk_0320_metadata():
-    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
-    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
+    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
-    assert meta["size"] == apk.stat().st_size == 484651 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.3" and phone.apk_meta()["versionCode"] == "19"
+    assert meta["versionName"] == "0.33.0" and meta["versionCode"] == "20"
+    assert meta["size"] == apk.stat().st_size == 492843 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.33.0" and phone.apk_meta()["versionCode"] == "20"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         man = z.read("AndroidManifest.xml")
@@ -56,7 +56,7 @@ def test_version_0370_apk_0320_metadata():
                  b"REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"):
         assert (perm in man) or (perm.decode().encode("utf-16le") in man), perm
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.32.3"' in build and 'VERSION_CODE = "19"' in build
+    assert 'VERSION_NAME = "0.33.0"' in build and 'VERSION_CODE = "20"' in build
 
 
 def test_java_keepalive_screen_wake_and_no_step_cap_source():
@@ -202,7 +202,7 @@ def offline_agent(monkeypatch, tmp_path):
 
 
 def test_pc_agent_time_mode_has_no_step_cap_until_done(offline_agent):
-    a = _fake_agent(max_steps=2, time_limit_s=0.0)  # 0.43.0 default: unlimited until done / Stop
+    a = _fake_agent(max_steps=2, time_limit_s=0.0)  # 0.44.0 default: unlimited until done / Stop
     notes = []
 
     def complete(messages):

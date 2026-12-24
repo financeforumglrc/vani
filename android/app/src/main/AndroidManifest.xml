@@ -101,5 +101,11 @@
         <receiver
             android:name=".UpdateResultReceiver"
             android:exported="false" />
+        <!-- 0.44.0: read-only provider for files auto-saved in app storage on Android 8-9 (API 24-28) -->
+        <provider
+            android:name=".DeepFileProvider"
+            android:authorities="com.deep.phone.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

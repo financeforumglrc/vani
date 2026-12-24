@@ -249,6 +249,12 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.__voiceResult && window.__voiceResult(" + arg + "," + err + ")", null);
     }
 
+    // 0.44.0 (APK 0.33.0): native file auto-save callback into the phone page
+    private void callFileSyncResult(String json) {
+        if (web == null) return;
+        web.evaluateJavascript("window.__fileSyncResult && window.__fileSyncResult(" + JSONObject.quote(json == null ? "{}" : json) + ")", null);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -311,6 +317,19 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
+        // 0.44.0: catch up PC-delivered files whenever the app comes to the foreground (auto-save + auto-open newest)
+        try {
+            if (paired() && DeepFileSync.autoSave(this)) {
+                DeepFileSync.syncAsync(this, prefs.getString(K_BASE, ""), prefs.getString(K_TOKEN, ""), true, false,
+                        new DeepFileSync.Callback() {
+                            @Override
+                            public void onResult(String json) {
+                                callFileSyncResult(json);
+                            }
+                        });
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -590,6 +609,47 @@ public class MainActivity extends Activity {
         public String updateOpenPermission() {
             SelfUpdater.openInstallPermissionSettings(getApplicationContext());
             return "{\"ok\":true}";
+        }
+
+        // ---------------- 0.44.0: phone file auto-save + auto-open (APK 0.33.0) ----------------
+        @JavascriptInterface
+        public void syncFiles(final String origin, final String token, final boolean allowOpen, final boolean manual) {
+            try {
+                DeepFileSync.syncAsync(MainActivity.this, origin, token, allowOpen, manual, new DeepFileSync.Callback() {
+                    @Override
+                    public void onResult(String json) {
+                        callFileSyncResult(json);
+                    }
+                });
+            } catch (Throwable e) {
+                callFileSyncResult("{\"ok\":false,\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}");
+            }
+        }
+
+        @JavascriptInterface
+        public String savedFiles() {
+            return DeepFileSync.statusJson(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void setFileAutoSave(boolean on) {
+            DeepFileSync.setAutoSave(getApplicationContext(), on);
+        }
+
+        @JavascriptInterface
+        public void setFileAutoOpen(boolean on) {
+            DeepFileSync.setAutoOpen(getApplicationContext(), on);
+        }
+
+        @JavascriptInterface
+        public String openSavedFile(final String name) {
+            final JSONObject[] box = {new JSONObject()};
+            uiWait(new Runnable() {
+                public void run() {
+                    box[0] = DeepFileSync.openSavedNow(MainActivity.this, name);
+                }
+            }, 4000);
+            return box[0].toString();
         }
     }
 }

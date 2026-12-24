@@ -602,8 +602,11 @@ def link_status(env=None, refresh: bool = False, probe: bool = True) -> dict:
 
 
 # ---------------- notifications ----------------
-def notify(title: str, text: str, env=None) -> None:
-    """Record a notification for the phone page and push to Telegram if configured."""
+def notify(title: str, text: str, env=None, kind: str = "", files: list | None = None) -> None:
+    """Record a notification for the phone page and push to Telegram if configured.
+
+    kind="files" + files=[names] lets the native Android app auto-save/auto-open newly delivered files (0.44.0).
+    """
     get = env if callable(env) else (env or os.environ).get
     if not features.on("push_notifications", env=get):
         return
@@ -614,6 +617,10 @@ def notify(title: str, text: str, env=None) -> None:
     except Exception:
         pass
     entry = {"ts": time.time(), "title": (title or "Deep")[:60], "text": (text or "")[:400]}
+    if kind:
+        entry["kind"] = str(kind)[:24]
+    if files:
+        entry["files"] = [os.path.basename(str(x))[:160] for x in list(files)[:10] if str(x).strip()]
     with _LOCK:
         NOTES.append(entry)
     tg_token, chat = (get("VANI_TELEGRAM_TOKEN") or "").strip(), (get("VANI_TELEGRAM_CHAT") or "").strip()
@@ -793,7 +800,13 @@ body.fs-mode .screenhint{display:none!important}
   </div>
   <div class="panel" id="pane-files" data-pane="files">
    <section class="card"><h2>File transfer — phone ⇄ laptop</h2>
-    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo. Max 8 MB per upload.</div>
+    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.33.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain aur newest file <b>auto-open</b> bhi (toggle neeche). Max 8 MB per upload.</div>
+    <div id="phoneSaveBox" style="display:none;margin-bottom:8px;padding:8px 10px;border:1px solid #26344f;border-radius:10px;background:#0f1a2e">
+     <div class="small"><b>&#128229; Phone auto-save:</b> <span id="pfSavePill" class="pill">ON</span> · <b>Auto-open newest:</b> <span id="pfOpenPill" class="pill">ON</span></div>
+     <div class="muted tiny" id="pfWhere" style="margin-top:3px"></div>
+     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button id="pfSyncNow" class="good small">Sync now</button><button id="pfToggleSave" class="gray small">Auto-save: ON</button><button id="pfToggleOpen" class="gray small">Auto-open: ON</button></div>
+     <div id="pfStatus" class="muted tiny" style="margin-top:4px"></div>
+    </div>
     <div class="row"><label class="btn gray filepick">Choose file<input id="fileInput" type="file"></label><button id="fileUpload" class="good" style="background:linear-gradient(135deg,#059669,#047857)">Laptop par bhejo</button><button id="fileRefresh" class="gray">Refresh</button></div>
     <div id="fileMsg" class="msg muted"></div>
     <div id="fileList" class="muted small" style="margin-top:8px">Files load ho rahi hain…</div>
@@ -868,6 +881,7 @@ const isNative=!!(window.DeepApp&&window.DeepApp.isNative);
 let deferredPrompt=null,lastNoteTs=0,notesInit=false,shareApplied=false,ping=null,refreshing=false;
 let viewing=false,screenTimer=null,objUrl=null,remoteMeta=null,lastTap=0,lastTapX=0,lastTapY=0,lastXY={nx:0.5,ny:0.5};
 let FSMODE=false,wl=null,voiceFor='cmd';
+let pfState={},pfLastSync=0,pfSyncing=false;
 let PANE=(['control','screen','files','agent','more'].includes(qs.get('tab'))?qs.get('tab'):'control');
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -896,7 +910,7 @@ function setPane(p){
  if(!['control','screen','files','agent','more'].includes(p))p='control';PANE=p;
  document.querySelectorAll('.panel').forEach(el=>el.classList.toggle('active',el.dataset.pane===p));
  document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('on',b.dataset.tab===p));
- if(p==='files')loadFiles();
+ if(p==='files'){loadFiles();try{nativeSyncNow(true)}catch(e){}}
  if(p==='agent')renderAgent();
  try{const u=new URL(location.href);if(p==='control')u.searchParams.delete('tab');else u.searchParams.set('tab',p);history.replaceState(null,'',u.pathname+(u.search||'')+(u.hash||''))}catch(e){}
 }
@@ -907,6 +921,7 @@ function renderNotes(n){
  const newest=Math.max(0,...n.map(x=>Number(x.ts||0)));
  if(!notesInit){lastNoteTs=newest;notesInit=true;return}
  if(newest>lastNoteTs){lastNoteTs=newest;const latest=n[n.length-1];
+  if(latest&&(latest.kind==='files'||/^(?:files? ready)$/i.test(String(latest.title||''))||latest.files)){try{nativeSyncNow(true)}catch(e){}}
   if(('Notification' in window)&&Notification.permission==='granted'&&document.hidden){try{new Notification(latest.title||'Deep',{body:latest.text||'',icon:'/pwa-192.png',tag:'deep-phone-note'})}catch(e){}}
  }
 }
@@ -969,6 +984,7 @@ async function refresh(){
  try{
   if(!tok){showPair();return}
   const s=await api('/api/state');renderState(s);
+  if(isNative)try{nativeSyncNow(false)}catch(e){}
  }catch(e){
   if(e&&e.unauthorized)return;
   setStatus('offline','off');$('offlineBar').style.display='flex';
@@ -1092,15 +1108,58 @@ document.addEventListener('fullscreenchange',()=>{if(FSMODE&&!isNative&&!documen
  if($('fsKbInput'))$('fsKbInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();fsSendKb(true)}});
 })();
 function fmtSize(n){n=Number(n||0);if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(2)+' MB'}
+function nativeFileCap(){return !!(window.DeepApp&&window.DeepApp.syncFiles&&window.DeepApp.savedFiles);}
+function refreshNativeFileState(){
+ if(!nativeFileCap())return;
+ try{pfState=JSON.parse(window.DeepApp.savedFiles()||'{}')||{};}catch(e){pfState={};}
+ renderNativeFileCtl();
+}
+function renderNativeFileCtl(){
+ const box=$('phoneSaveBox');if(!box)return;const cap=nativeFileCap();box.style.display=cap?'block':'none';if(!cap)return;
+ const on=!!pfState.auto_save,op=!!pfState.auto_open;
+ const sp=$('pfSavePill'),opill=$('pfOpenPill'),bs=$('pfToggleSave'),bp=$('pfToggleOpen');
+ if(sp){sp.textContent=on?'ON':'OFF';sp.className='pill '+(on?'done':'warn')}
+ if(opill){opill.textContent=op?'ON':'OFF';opill.className='pill '+(op?'done':'warn')}
+ if(bs)bs.textContent='Auto-save: '+(on?'ON':'OFF');
+ if(bp)bp.textContent='Auto-open: '+(op?'ON':'OFF');
+ if($('pfWhere'))$('pfWhere').textContent='Phone folder: '+(pfState.folder||'Download/DeepPhone')+(pfState.public_folder?' (Files app me dikhega)':'')+(pfSyncing?' · syncing…':'');
+ const n=pfState.saved?Object.keys(pfState.saved).length:0;const last=pfState.last_message||'';
+ if($('pfStatus'))$('pfStatus').textContent=(n?n+' file(s) phone par saved':'Abhi koi file saved nahi')+(last?' · '+last:'')+(pfState.last_sync_at?' · '+new Date(Number(pfState.last_sync_at)).toLocaleTimeString():'');
+}
+function nativeSyncNow(force){
+ if(!nativeFileCap()||!tok)return;const now=Date.now();if(!force&&now-pfLastSync<3500)return;if(pfSyncing)return;
+ pfLastSync=now;pfSyncing=true;renderNativeFileCtl();
+ try{window.DeepApp.syncFiles(location.origin,tok,true,!!force);setTimeout(function(){if(pfSyncing){pfSyncing=false;renderNativeFileCtl();}},25000);}catch(e){pfSyncing=false;say('fileMsg','Phone auto-save error: '+(e&&e.message||e),false);}
+}
+window.__fileSyncResult=function(raw){
+ pfSyncing=false;let j={};try{j=typeof raw==='string'?JSON.parse(raw):(raw||{});}catch(e){return}
+ pfLastSync=Date.now();try{pfState=JSON.parse(window.DeepApp.savedFiles()||'{}')||pfState;}catch(e){}
+ if(j.auto_save!==undefined)pfState.auto_save=!!j.auto_save;if(j.auto_open!==undefined)pfState.auto_open=!!j.auto_open;
+ if(j.folder)pfState.folder=j.folder;if(j.public_folder!==undefined)pfState.public_folder=!!j.public_folder;
+ if(j.last_sync_at)pfState.last_sync_at=j.last_sync_at;
+ const saved=j.saved||[];const failed=j.failed||[];
+ if(j.error){say('fileMsg','Phone auto-save: '+j.error,false);}
+ else if(saved.length){let m='📥 Phone me saved: '+saved.map(x=>x.name).join(', ');if(j.opened&&j.opened.name)m+=' · Khul gaya: '+j.opened.name;else if(j.open_error)m+=' · '+j.open_error;say('fileMsg',m,true);}
+ else if(j.open_error){say('fileMsg','Saved, par open nahi hua: '+j.open_error,false);}
+ else if(failed.length){say('fileMsg','Phone save fail: '+failed.map(x=>x.name+' ('+x.error+')').join(', '),false);}
+ else if(j.manual){say('fileMsg','Phone sync: sab up to date.',true);}
+ renderNativeFileCtl();
+ if(saved.length&&PANE==='files')loadFiles();
+};
 async function loadFiles(){
  const box=$('fileList');if(!box)return;
  try{
-  const j=await api('/api/files');const fs=j.files||[];
-  if($('fileFolder'))$('fileFolder').textContent=j.folder||'Downloads\\DeepPhone';
-  box.innerHTML=fs.length?fs.map(f=>`<div class="frow"><div class="fmeta"><b>${esc(f.name)}</b><div class="muted tiny">${fmtSize(f.size)} · ${new Date((f.mtime||0)*1000).toLocaleString()}</div></div><div class="row"><a class="rbtn green" href="/api/files/download?name=${encodeURIComponent(f.name)}&token=${encodeURIComponent(tok)}" download>Download</a><button class="rbtn red" data-del="${esc(f.name)}">Delete</button></div></div>`).join(''):'<span class="muted">Koi file nahi — phone se upload karo ya laptop ke Downloads\\DeepPhone folder me rakho.</span>';
+  refreshNativeFileState();
+  const j=await api('/api/files');const fs=j.files||[];const idx=(pfState&&pfState.saved)||{};
+  if($('fileFolder'))$('fileFolder').textContent=j.folder||'Downloads/DeepPhone';
+  box.innerHTML=fs.length?fs.map(f=>{const sv=idx[f.name];const saved=!!(sv&&Number(sv.size)===Number(f.size)&&Math.abs(Number(sv.mtime||0)-Number(f.mtime||0))<0.2);const btns=(saved?`<button class="rbtn green" data-open-saved="${esc(f.name)}">Open</button><span class="pill done">✓ Phone me saved</span>`:`<a class="rbtn green" href="/api/files/download?name=${encodeURIComponent(f.name)}&token=${encodeURIComponent(tok)}" download>Download</a>`)+`<button class="rbtn red" data-del="${esc(f.name)}">Delete</button>`;return `<div class="frow"><div class="fmeta"><b>${esc(f.name)}</b><div class="muted tiny">${fmtSize(f.size)} · ${new Date((f.mtime||0)*1000).toLocaleString()}</div></div><div class="row" style="flex-wrap:wrap;justify-content:flex-end">${btns}</div></div>`}).join(''):'<span class="muted">Koi file nahi — phone se upload karo ya laptop ke Downloads/DeepPhone folder me rakho.</span>';
   box.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete '+b.dataset.del+'?'))return;try{await api('/api/files/delete',{method:'POST',body:JSON.stringify({name:b.dataset.del})});loadFiles()}catch(e){if(!(e&&e.unauthorized))say('fileMsg','Delete failed: '+(e.message||e),false)}});
+  box.querySelectorAll('[data-open-saved]').forEach(b=>b.onclick=()=>{try{const r=JSON.parse(window.DeepApp.openSavedFile(b.dataset.openSaved)||'{}');if(!r.ok)say('fileMsg','Open fail: '+(r.error||'viewer nahi mila'),false);}catch(e){say('fileMsg','Open fail: '+e,false)}});
  }catch(e){if(!(e&&e.unauthorized))say('fileMsg','Files list failed: '+(e.message||e),false)}
 }
+if($('pfSyncNow'))$('pfSyncNow').onclick=()=>{pfLastSync=0;nativeSyncNow(true)};
+if($('pfToggleSave'))$('pfToggleSave').onclick=()=>{try{window.DeepApp.setFileAutoSave(!pfState.auto_save);}catch(e){}refreshNativeFileState();};
+if($('pfToggleOpen'))$('pfToggleOpen').onclick=()=>{try{window.DeepApp.setFileAutoOpen(!pfState.auto_open);}catch(e){}refreshNativeFileState();};
 if($('fileUpload'))$('fileUpload').onclick=async()=>{
  const f=$('fileInput')&&$('fileInput').files[0];
  if(!f){say('fileMsg','Pehle file select karo.',false);return}
@@ -1113,7 +1172,7 @@ if($('fileUpload'))$('fileUpload').onclick=async()=>{
   $('fileInput').value='';loadFiles();
  }catch(e){if(!(e&&e.unauthorized))say('fileMsg','Upload failed: '+(e.message||e),false)}
 };
-if($('fileRefresh'))$('fileRefresh').onclick=()=>loadFiles();
+if($('fileRefresh'))$('fileRefresh').onclick=()=>{pfLastSync=0;loadFiles();try{nativeSyncNow(true)}catch(e){}};
 function setVoiceUi(){
  const b=$('voiceBtn');if(!b)return;
  const native=window.DeepApp&&window.DeepApp.startVoice;
@@ -1225,7 +1284,7 @@ function initAgent(){
  setPane(PANE);
  try{const r=await fetch('/api/ping',{cache:'no-store'});if(r.ok)ping=await r.json()}catch(e){}
  showInstall();setVoiceUi();try{initAgent()}catch(e){}
- if(isNative){if($('status'))$('status').textContent='app';}
+ if(isNative){if($('status'))$('status').textContent='app';try{refreshNativeFileState();nativeSyncNow(false);setInterval(function(){if(!document.hidden)nativeSyncNow(false)},7000);}catch(e){}}
  if(!tok){showPair(ping?'Paired nahi ho — dashboard ka QR scan karo ya pairing link paste karo.':'Deep PC se connection nahi mil raha — same Wi-Fi check karo. Phir bhi pair karna hai to link paste karo.');}
  else refresh();
  if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('/sw.js')}catch(e){}}

@@ -1236,6 +1236,14 @@ class Worker(threading.Thread):
                                  name="deep-downloads-watch").start()
         except Exception as e:
             print(f"[deliver] watcher start: {type(e).__name__}: {str(e)[:120]}")
+        try:  # 0.44.0: Auto Research schedules (daily/fixed-time research -> documents -> phone)
+            if str(os.environ.get("VANI_RESEARCH_SCHEDULER", "1")).strip().lower() not in ("0", "false", "off", "no"):
+                from . import research_schedule as _rsched
+                self._research_scheduler = _rsched.ResearchScheduler(worker=self)
+                self._research_scheduler.start()
+                print("[sched] Auto Research scheduler on (~20 s tick; catch-up window 120 min)")
+        except Exception as e:
+            print(f"[sched] scheduler start: {type(e).__name__}: {str(e)[:120]}")
         try:
             from . import coding
             self._coding_reader = (lambda: coding.read_coding_window())
@@ -3375,6 +3383,12 @@ def main(settings_provider=None) -> int:
         try:
             from . import watchers
             watchers.shutdown()
+        except Exception:
+            pass
+        try:
+            _sched = getattr(worker, "_research_scheduler", None)
+            if _sched is not None:
+                _sched.stop()
         except Exception:
             pass
         try:  # 0.18.3: wellness batches disk writes, so persist the last few seconds of screen time on exit

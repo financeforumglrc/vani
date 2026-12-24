@@ -1,4 +1,4 @@
-"""0.43.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
+"""0.44.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
 typed step registry, per-upload Allow once approvals, foreground serialization, durable resume, zero-extra-cost
 role routing, parallel bounded workers, local multilingual ASR profiles and the ESG reporting fixture recipe."""
 from __future__ import annotations
@@ -421,7 +421,7 @@ def test_deskflow_portal_api_and_card(monkeypatch, tmp_path, env_sandbox):
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["portal"] == "portal-v24" and data["deskflow"]["enabled"] is True
+        assert st == 200 and data["portal"] == "portal-v25" and data["deskflow"]["enabled"] is True
         for k in ("active", "flows", "uploads", "budget"):
             assert k in data["deskflow"]
         # draft preview through API never runs anything until focused Run approval
@@ -461,7 +461,7 @@ def test_arena_search_download_recipe_fixture_and_manual_handoff_delivery(tmp_pa
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda title, msg: notes.append((title, msg)))
+    monkeypatch.setattr(phone, "notify", lambda title, msg, **k: notes.append((title, msg)))
     # 1) fixture run: prompt prepared + open Arena Agent Mode + manual handoff + import chosen PDF + deliver to phone Files
     rec = df.create_draft("Arena se ESG reporting 2025 search karo aur PDF download karke phone par bhejo",
                           source="typed", settings={"downloads_dir": str(dl)})
@@ -526,7 +526,7 @@ def test_auto_deliver_newest_download_without_confirm_click(tmp_path, monkeypatc
     phone_dir = tmp_path / "PhoneFiles"
     monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
     notes = []
-    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setattr(phone, "notify", lambda t, m, **k: notes.append((t, m)))
     monkeypatch.setenv("VANI_AUTO_DELIVER", "1")
     rec = df.create_draft("Arena se renewable energy 2026 search karo aur PDF download karke phone par bhejo",
                           settings={"downloads_dir": str(dl)})
@@ -580,10 +580,10 @@ def test_fast_voice_config_base_multilingual_auto_language(env_sandbox, monkeypa
 def test_version_040_release_feature_and_integration_markers(env_sandbox, monkeypatch):
     import vani
     from vani import config, providers
-    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
-    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
+    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19" and meta["size"] == 484651
+    assert meta["versionName"] == "0.33.0" and meta["versionCode"] == "20" and meta["size"] == 492843
     assert "desktop_upgrade" in features.BY_ID and features.BY_ID["desktop_upgrade"].env == "VANI_DESKTOP_UPGRADE"
     assert len(features.FEATURES) == 54
     app_src = Path("vani/app.py").read_text(encoding="utf-8")
@@ -594,7 +594,7 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
                    "quiet: bool = False"):
         assert marker in app_src, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v24", "deep-portal-v24", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
+    for marker in ("portal-v25", "deep-portal-v25", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
                    'id="dfCard"', 'id="dfTranscript"', 'id="dfRun"', "renderDeskflow()", "Allow once"):
         assert marker in live_src, marker
     env = dict(os.environ)
@@ -603,6 +603,6 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
     env["PYTHON_DOTENV_DISABLED"] = "1"
     monkeypatch.delenv("VANI_LANGUAGE", raising=False)
     cfg = config.load_config()
-    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.43.0 fast path
+    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.44.0 fast path
     assert config.load_config is not None
     assert ".env.example" and "VANI_DESKTOP_UPGRADE=true" in Path(".env.example").read_text(encoding="utf-8")

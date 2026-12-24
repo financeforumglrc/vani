@@ -225,7 +225,7 @@ def test_portal_ai_mode_two_options_hot_reload_and_ui(store, monkeypatch):
     port = live._STATE["port"]
 
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v24"
+    assert st == 200 and data["portal"] == "portal-v25"
     mode = data["settings"]["ai_mode"]
     assert mode["preset"] == "chain" and mode["quality"] is False and mode["provider"] == "sensenova"
     assert mode["chain"] == CHAIN_IDS and mode["fallback"] is True and mode["fallback_order"] == "nvidia,opencode"

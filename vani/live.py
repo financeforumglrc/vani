@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v24"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v25"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v24';
+const CACHE = 'deep-portal-v25';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v24"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v25"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -951,6 +951,14 @@ def portal_snapshot(days: int = 14) -> dict:
     except Exception as e:
         out["reminders"], out["routines"], out["watchers"] = [], [], []
         out["watchers_error"] = str(e)[:120]
+    try:  # 0.44.0: Auto Research schedules (daily/fixed time → cited docs → phone)
+        from . import research_schedule as _rsched
+        out["research_schedules"] = _rsched.list_schedules()
+        out["research_scheduler"] = {"tick_seconds": int(_rsched.DEFAULT_TICK_S),
+                                     "catchup_minutes": int(_rsched.DEFAULT_CATCHUP_MIN)}
+    except Exception as e:
+        out["research_schedules"] = []
+        out["research_scheduler"] = {"error": str(e)[:120]}
     try:
         from . import career as _career
         _apps = _career.list_applications()
@@ -1388,6 +1396,19 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
    <h3>Routines (<span id="rtCount">0</span>)</h3><div class="scroll" style="max-height:200px"><table><thead><tr><th>Time</th><th>Name / command</th><th>Days</th><th></th></tr></thead><tbody id="rtRows"></tbody></table></div>
   </section>
  </div>
+ <section id="rsCard"><h2>🧭 Auto Research schedules <span class="pill" id="rsPill">—</span></h2>
+  <div class="muted small" style="margin-bottom:6px">Roz subah / fixed time par Auto Research khud chalega: cited report (Word/PDF/Excel) → phone Files tab + notification. PC soya ho to <b>2 ghante</b> tak catch-up (ek occurrence ek hi baar). Voice/type: “Auto research on climate finance 2026 roz subah 8 baje schedule karo aur PDF phone bhejo”.</div>
+  <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+   <label class="small" style="flex:1;min-width:220px">Topic<br><input id="rsTopic" placeholder="e.g. climate finance 2026" style="width:100%;box-sizing:border-box" autocomplete="off"></label>
+   <label class="small">Time<br><input id="rsTime" type="time" value="08:00"></label>
+   <label class="small">Repeat<br><select id="rsDays"><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekends">Weekends (Sat–Sun)</option><option value="mon,wed,fri">Mon / Wed / Fri</option><option value="tue,thu,sat">Tue / Thu / Sat</option></select></label>
+   <label class="small">Files<br><select id="rsFormats"><option value="docx,pdf">Word + PDF</option><option value="docx,pdf,xlsx">Word + PDF + Excel</option><option value="xlsx">Excel only</option></select></label>
+   <label class="small">Style<br><select id="rsStyle"><option value="APA 7">APA 7</option><option value="MLA">MLA</option></select></label>
+   <button class="btn good" id="rsAdd">Add schedule</button>
+  </div>
+  <div id="rsMsg"></div>
+  <div class="scroll" style="max-height:280px;margin-top:8px"><table><thead><tr><th>#</th><th>When</th><th>Topic / files</th><th>Last run</th><th>Actions</th></tr></thead><tbody id="rsRows"></tbody></table></div>
+ </section>
  <section><h2>Job applications & follow-ups</h2>
   <div class="row" style="margin-bottom:8px"><input id="jobCompany" placeholder="Company" style="width:170px"><input id="jobRole" placeholder="Role" style="width:190px"><input id="jobUrl" placeholder="Job URL (optional)" style="flex:1;min-width:180px"><select id="jobStatus"><option value="applied">applied</option><option value="saved">saved</option><option value="interview">interview</option><option value="offer">offer</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option></select><button class="btn" id="jobAdd">Track application</button></div>
   <div id="jobMsg"></div>
@@ -2255,12 +2276,40 @@ document.getElementById('dfRun').onclick=async()=>{const act=(DATA.deskflow||{})
 document.getElementById('dfPause').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('pause',{id:act.id})};
 document.getElementById('dfResume').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('resume',{id:act.id})};
 document.getElementById('dfCancel').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('cancel',{id:act.id})};
+const RS_DAYS={'daily':null,'weekdays':[0,1,2,3,4],'weekends':[5,6],'mon,wed,fri':[0,2,4],'tue,thu,sat':[1,3,5]};
+async function rsAction(action,extra){
+ try{
+  const j=await jfetch('/api/portal/research-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({action},extra||{}))});
+  if(j.schedules)DATA.research_schedules=j.schedules;msg('rsMsg',j.message||(action+' ok'),true);renderResearchSchedules();return j;
+ }catch(e){msg('rsMsg',e.message||String(e),false);return null}
+}
+function renderResearchSchedules(){
+ const rows=DATA.research_schedules||[],box=document.getElementById('rsRows'),pillEl=document.getElementById('rsPill');if(!box)return;
+ if(pillEl){pillEl.textContent=rows.length?(rows.filter(r=>r.enabled).length+' on / '+rows.length):'none';pillEl.className='pill '+(rows.length?'done':'')}
+ if(!rows.length){box.innerHTML='<tr><td colspan="5" class="muted small">Koi schedule nahi — topic + time + Repeat chuno aur <b>Add schedule</b> dabao (ya voice se bolo).</td></tr>';return}
+ box.innerHTML=rows.map(r=>{
+  const st=String(r.last_status||'never'),en=!!r.enabled;
+  const stCls=st==='completed'?'done':(st==='failed'?'err':(st==='started'?'warn':''));
+  const files=(r.last_files||[]).length?'<div class="muted tiny">📄 '+esc((r.last_files||[]).slice(0,3).join(', '))+'</div>':'';
+  const last=`<span class="pill ${stCls}">${esc(st)}</span>${r.last_run_at?'<div class="muted tiny">'+esc(new Date(Number(r.last_run_at)*1000).toLocaleString())+'</div>':''}${files}${r.last_message&&st==='failed'?'<div class="muted tiny">'+esc(String(r.last_message).slice(0,110))+'</div>':''}`;
+  return `<tr data-rs-row="${esc(r.id)}"><td>#${esc(r.id)}</td><td><b>${esc(r.time)}</b><div class="muted tiny">${esc(r.days_label||'Every day')}</div>${en?'':'<span class="pill warn">paused</span>'}${r.next_run_label?'<div class="muted tiny">next '+esc(r.next_run_label)+'</div>':''}</td><td><b>${esc(r.topic)}</b><div class="muted small">${esc(r.formats_label||'')}${r.style?' · '+esc(r.style):''}</div></td><td>${last}</td><td><div class="row" style="gap:4px;flex-wrap:wrap"><button class="btn small" data-rs-run="${esc(r.id)}">▶ Run now</button><button class="btn gray small" data-rs-toggle="${esc(r.id)}" data-rs-en="${en?'0':'1'}">${en?'Pause':'Resume'}</button><button class="btn red small" data-rs-del="${esc(r.id)}">Delete</button></div></td></tr>`;
+ }).join('');
+ box.querySelectorAll('[data-rs-run]').forEach(b=>b.onclick=()=>rsAction('run',{id:Number(b.dataset.rsRun)}));
+ box.querySelectorAll('[data-rs-toggle]').forEach(b=>b.onclick=()=>rsAction(b.dataset.rsEn==='1'?'resume':'pause',{id:Number(b.dataset.rsToggle)}));
+ box.querySelectorAll('[data-rs-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete Auto Research schedule #'+b.dataset.rsDel+'?'))rsAction('remove',{id:Number(b.dataset.rsDel)})});
+}
+if(document.getElementById('rsAdd'))document.getElementById('rsAdd').onclick=async()=>{
+ const topic=(document.getElementById('rsTopic').value||'').trim(),time=(document.getElementById('rsTime').value||'08:00').trim();
+ if(topic.length<2){msg('rsMsg','Research topic likho (e.g. climate finance 2026).',false);return}
+ const j=await rsAction('add',{topic,time,days:RS_DAYS[document.getElementById('rsDays').value]??null,formats:(document.getElementById('rsFormats').value||'docx,pdf').split(','),style:document.getElementById('rsStyle').value||'APA 7'});
+ if(j&&j.ok){document.getElementById('rsTopic').value=''}
+};
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
  document.getElementById('autologin').textContent='Auto-login: '+((d.owner||{}).name||'Deepanshu Sharma');
  document.getElementById('upd').textContent='updated '+new Date().toLocaleTimeString();
- renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
+ renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderResearchSchedules();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
 }
 function renderConnectors(){const b=document.getElementById('connBox');if(!b)return;const m=DATA.mcp_client||{},cs=DATA.connectors||[];const srv=m.servers||[];b.innerHTML=`<div class=\"muted small\">MCP client: ${m.enabled?'<span class=\"pill done\">on</span>':'<span class=\"pill warn\">off</span>'} · external servers: ${srv.length?srv.map(x=>'<code>'+esc(x)+'</code>').join(' '):'koi nahi — <code>Vani/mcp_servers.json</code> me add karo'}</div>`+`<div class=\"muted small\" style=\"margin-top:4px\">Connectors: ${cs.length?cs.map(c=>'<span class=\"pill '+(c.configured?'done':'')+'\">'+esc(c.label||c.id)+'</span>').join(' '):'—'}</div>`+`<div class=\"muted tiny\" style=\"margin-top:4px\">Env keys: SLACK_BOT_TOKEN · NOTION_TOKEN · GITHUB_TOKEN · VANI_TELEGRAM_TOKEN · MCP tools: deep_connector_list / deep_connector_call / deep_mcp_servers</div>`;}
 function renderHistory(){const b=document.getElementById('histBox');if(!b)return;const h=DATA.computer_history||{};const apps=(h.apps||[]).map(a=>`<span class="pill">${esc(a.app)} · ${esc(a.count)}</span>`).join(' ');const items=(h.items||[]).slice(0,10).map(it=>{let tm='';try{tm=new Date(it.ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(e){}return `<div class="task">${esc(tm)} · <b>${esc(it.app||'—')}</b>${it.title?' — '+esc(it.title):''}</div>`}).join('');b.innerHTML=(h.total?`<div style="margin-bottom:6px">${apps}</div>${items}`:'Abhi koi Computer History nahi — collector background me foreground windows record karta hai (private/incognito/password windows skip hote hain).')+`<div class="muted tiny" style="margin-top:6px">Local SQLite only · collector: ${h.collector?'on':'off'} · MCP tool: <code>deep_computer_history</code></div>`;}
@@ -2748,6 +2797,61 @@ class _Handler(BaseHTTPRequestHandler):
                                    status="ok", duration_ms=ms)
             items = _watchers.manager().items()
             return self._send(200, {"ok": True, "routine": item, "routines": items.get("routines", [])})
+        if path == "/api/portal/research-schedule":
+            from . import research_schedule as _rs
+            action = str(body.get("action") or "list").strip().lower()
+            ms = round((time.time() - t0) * 1000, 1)
+            try:
+                if action in ("list", "status"):
+                    rows = _rs.list_schedules()
+                    return self._send(200, {"ok": True, "schedules": rows,
+                                            "message": _rs.summary_text() if rows else "No Auto Research schedules yet."})
+                if action == "add":
+                    sched = _rs.add_schedule(str(body.get("topic") or ""), str(body.get("time") or ""),
+                                             days=body.get("days"), formats=body.get("formats"),
+                                             style=str(body.get("style") or "APA 7"), name=str(body.get("name") or ""),
+                                             catchup_minutes=int(body.get("catchup_minutes") or _rs.DEFAULT_CATCHUP_MIN))
+                    dashboard.record_event("research_schedule", "schedule added",
+                                           f"#{sched['id']} {sched['days_label']} {sched['time']} — {sched['topic'][:120]} "
+                                           f"({sched['formats_label']})", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "schedule": sched, "schedules": _rs.list_schedules(),
+                                            "message": _rs.schedule_brief(sched)})
+                if action in ("pause", "resume"):
+                    sid = int(body.get("id"))
+                    sched = _rs.update_schedule(sid, enabled=(action == "resume"))
+                    dashboard.record_event("research_schedule", action, f"#{sid}", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "schedule": sched, "schedules": _rs.list_schedules(),
+                                            "message": f"Schedule #{sid} {'resumed' if action == 'resume' else 'paused'}."})
+                if action == "update":
+                    sid = int(body.get("id"))
+                    fields = {}
+                    for k in ("topic", "time", "days", "formats", "style", "name", "enabled", "catchup_minutes"):
+                        if k in body and body.get(k) is not None:
+                            fields[k] = body.get(k)
+                    sched = _rs.update_schedule(sid, **fields)
+                    dashboard.record_event("research_schedule", "update", f"#{sid}", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "schedule": sched, "schedules": _rs.list_schedules(),
+                                            "message": f"Schedule #{sid} updated."})
+                if action == "remove":
+                    sid = int(body.get("id"))
+                    ok = _rs.remove_schedule(sid)
+                    if not ok:
+                        raise ValueError(f"Research schedule #{sid} nahi mila.")
+                    dashboard.record_event("research_schedule", "remove", f"#{sid}", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "schedules": _rs.list_schedules(),
+                                            "message": f"Schedule #{sid} removed."})
+                if action in ("run", "run_now"):
+                    sid = int(body.get("id"))
+                    res = _rs.spawn_run(sid, worker=None, wait=False)
+                    if not res.get("ok"):
+                        raise ValueError(str(res.get("error") or "Schedule run start nahi hua."))
+                    dashboard.record_event("research_schedule", "run now", f"#{sid}", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "started": True, "schedules": _rs.list_schedules(),
+                                            "message": str(res.get("message") or "Schedule run started.")})
+                raise ValueError(f"Unknown research schedule action: {action}")
+            except Exception as e:
+                dashboard.record_event("research_schedule", action, str(e)[:200], status="failed", duration_ms=ms)
+                return self._send(400, {"ok": False, "error": str(e)[:220], "schedules": _rs.list_schedules()})
         if path == "/api/portal/item/delete":
             from . import watchers as _watchers
             try:

@@ -25,6 +25,7 @@ from .vault import data_dir
 
 DIR: Path | None = None
 SESSION = uuid.uuid4().hex
+_IO_LOCK = threading.RLock()  # 0.44.0: serialize flow file reads/writes across worker + dashboard threads (Windows replace)
 
 # ------------------------------------------------------------------ services & aliases
 SERVICES: dict[str, dict] = {
@@ -166,6 +167,13 @@ def route(text: str) -> dict:
         return {"kind": "flow_control", "action": "cancel", "flow_id": active["id"]}
     if _STATUS_RE.fullmatch(norm) or _STATUS_RE.search(norm):
         return {"kind": "status", "quiet": True, "planner_calls": 0}
+    try:  # 0.44.0: Auto Research schedule commands (add/list/pause/resume/remove/run now) before compound draft
+        from . import research_schedule as _rs
+        sc = _rs.match_command(raw)
+        if sc is not None:
+            return {"kind": "research_schedule", "quiet": True, "planner_calls": 0, **sc}
+    except Exception:
+        pass
     launch = parse_launch(raw)
     if launch:
         return launch
@@ -223,20 +231,28 @@ def load_flow(flow_id: str) -> dict | None:
     path = _path(flow_id)
     if not path or not path.is_file():
         return None
-    try:
-        rec = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(rec, dict) and rec.get("id"):
-            return rec
-    except Exception:
-        pass
+    for _ in range(20):
+        try:
+            with _IO_LOCK:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(rec, dict) and rec.get("id"):
+                return rec
+            return None
+        except PermissionError:
+            time.sleep(0.01)
+        except Exception:
+            return None
     return None
 
 
 def all_flows() -> list[dict]:
     out = []
-    for p in sorted(_dir().glob("*.json")):
+    with _IO_LOCK:
+        files = sorted(_dir().glob("*.json"))
+    for p in files:
         try:
-            r = json.loads(p.read_text(encoding="utf-8"))
+            with _IO_LOCK:
+                r = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(r, dict) and r.get("id"):
                 out.append(r)
         except Exception:
@@ -447,6 +463,11 @@ def _research_query_from_text(raw: str, norm: str) -> str:
     send_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir|uske\s+baad|please|pls|also)\s+)*"
                  rf"(?:(?:{_RESEARCH_FORMAT}|phone|mobile|device)\s+)*(?:(?:par|pe|me|mein|ko)\s+)?"
                  r"(?:send|deliver|bhej\w*)\b(?:\s+(?:karo|kar\s*do|kro|do|dijiye|de|dena))?[\s.!]*$")
+    send_format_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir|uske\s+baad|please|pls|also)\s+)*"
+                        r"(?:send|deliver|bhej\w*)\b(?:\s+(?:karo|kar\s*do|kro|do))?\s*"
+                        r"(?:(?:me|mein|par|pe|to|on|via|for)\s+)?"
+                        rf"(?:(?:{_RESEARCH_FORMAT})(?:\s*(?:aur|and|or|/|,|\+|&)\s*(?:{_RESEARCH_FORMAT}))*)?"
+                        r"(?:\s+(?:file|format))?(?:\s+(?:to|on|par|pe|via|for|ke\s+liye)?\s*(?:phone|mobile|device))?[\s.!]*$")
     bare_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir)\s+)?(?:phone|mobile|device)\s*(?:par|pe|me|mein|ko)?[\s.!]*$")
     fmt_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir)\s+)?"
                 rf"(?:{_RESEARCH_FORMAT})(?:\s*(?:aur|and|or|/|,|\+|&)\s*(?:{_RESEARCH_FORMAT}))*"
@@ -458,8 +479,9 @@ def _research_query_from_text(raw: str, norm: str) -> str:
     def strip_tails(s: str) -> str:
         for _ in range(12):
             before = s
-            s = re.sub(phone_tail, "", s)
+            s = re.sub(send_format_tail, "", s)
             s = re.sub(send_tail, "", s)
+            s = re.sub(phone_tail, "", s)
             s = re.sub(creation_tail, "", s)
             s = re.sub(make_tail, "", s)
             s = re.sub(bare_tail, "", s)
@@ -511,6 +533,11 @@ def _parse_research_params(text: str, overrides: dict | None = None) -> dict:
     raw = str(text or "").strip()
     norm = normalize(raw)
     q = _research_query_from_text(raw, norm)
+    q = re.sub(r"\s+(?:in\s+|with\s+)?(?:apa\s*7?|mla)\s+(?:citation\s+)?style\b.*$", "", q, flags=re.I).strip(" .,-:;")
+    q = re.sub(r"^(?:in\s+|with\s+)?(?:apa\s*7?|mla)\s+(?:citation\s+)?style\b(?:\s+(?:on|about|for))?\s*", "", q,
+               flags=re.I).strip(" .,-:;")
+    q = re.sub(r"^(?:and|aur|with|in|for|on|about)\s+", "", q, flags=re.I)
+    q = re.sub(r"\s+(?:and|aur|with|in|for)$", "", q, flags=re.I).strip(" .,-:;")
     formats: set[str] = set()
     if re.search(r"\b(?:pdf)\b", norm):
         formats.add("pdf")
@@ -1195,22 +1222,23 @@ def merge_chunks(chunks: list[dict]) -> dict:
 def _atomic_write_text(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + "." + uuid.uuid4().hex[:8] + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    # Windows: a concurrent reader (dashboard poll) can briefly hold the target open and make replace fail with
-    # PermissionError/Access denied; retry instead of losing the write (0.43.0 background Auto Research fix).
-    last: Exception | None = None
-    for _ in range(50):
+    with _IO_LOCK:
+        tmp.write_text(text, encoding="utf-8")
+        # Windows: a concurrent reader (dashboard poll) can briefly hold the target open and make replace fail with
+        # PermissionError/Access denied; retry instead of losing the write (0.43.0 background Auto Research fix).
+        last: Exception | None = None
+        for _ in range(80):
+            try:
+                os.replace(str(tmp), str(path))
+                return path
+            except PermissionError as e:
+                last = e
+                time.sleep(0.025)
         try:
-            os.replace(str(tmp), str(path))
-            return path
-        except PermissionError as e:
-            last = e
-            time.sleep(0.02)
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
-    raise last or PermissionError(f"could not replace {path}")
+            tmp.unlink()
+        except OSError:
+            pass
+        raise last or PermissionError(f"could not replace {path}")
 
 
 def _md_plain(text: str) -> str:
@@ -1684,9 +1712,11 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         try:
             if _phone is not None:
                 if len(names) == 1:
-                    _phone.notify("File ready", f"{names[0]} — Phone app → Files tab me download karo.")
+                    _phone.notify("File ready", f"{names[0]} — Phone app → Files tab me download karo.",
+                                  kind="files", files=names)
                 else:
-                    _phone.notify("Files ready", f"{', '.join(names)} — Phone app → Files tab me download karo.")
+                    _phone.notify("Files ready", f"{', '.join(names)} — Phone app → Files tab me download karo.",
+                                  kind="files", files=names)
         except Exception:
             pass
         try:
@@ -2122,6 +2152,64 @@ def _run_auto_research_job(flow_id: str, worker=None) -> dict:
     return {"ok": p.get("status") == "completed", "message": msg, "preview": p}
 
 
+def _handle_research_schedule(r: dict, *, worker=None, background: bool | None = None) -> dict:
+    """0.44.0: execute parsed Auto Research schedule commands (add/list/pause/resume/remove/run now)."""
+    from . import research_schedule as _rs
+    action = str(r.get("action") or "")
+    base = {"handled": True, "quiet": True, "planner_calls": 0, "action": f"research_schedule_{action}"}
+    try:
+        if action == "list":
+            rows = _rs.list_schedules()
+            return {**base, "answer": _rs.summary_text(), "schedules": rows}
+        if action == "invalid":
+            return {**base, "answer": str(r.get("error") or "Schedule command samajh nahi aaya."),
+                    "schedules": _rs.list_schedules()}
+        if action == "add":
+            sched = _rs.add_schedule(str(r.get("topic") or ""), str(r.get("time") or ""), days=r.get("days"),
+                                     formats=r.get("formats"), style=str(r.get("style") or "APA 7"),
+                                     name=str(r.get("name") or ""))
+            ans = (_rs.schedule_brief(sched) + " “auto research schedule list” se dekh sakte ho; "
+                   "“auto research schedule " + str(sched["id"]) + " hatao” se hata sakte ho.")
+            return {**base, "answer": ans, "schedule": sched, "schedules": _rs.list_schedules()}
+        if action in ("remove", "pause", "resume"):
+            sid = int(r.get("id") or 0)
+            if action == "remove":
+                ok = _rs.remove_schedule(sid)
+                ans = f"Research schedule #{sid} hata diya." if ok else f"Research schedule #{sid} nahi mila."
+                return {**base, "answer": ans, "ok": ok, "schedules": _rs.list_schedules()}
+            sched = _rs.update_schedule(sid, enabled=(action == "resume"))
+            label = "resume" if action == "resume" else "pause"
+            return {**base, "answer": f"Research schedule #{sid} {label} ho gaya: {sched['days_label']} {sched['time']} — "
+                                       f"{sched['topic']} ({'ON' if sched['enabled'] else 'PAUSED'}).",
+                    "schedule": sched, "schedules": _rs.list_schedules()}
+        if action == "run_now":
+            sid = int(r.get("id") or 0)
+            sched = _rs.get_schedule(sid)
+            if not sched:
+                return {**base, "answer": f"Research schedule #{sid} nahi mila.", "ok": False,
+                        "schedules": _rs.list_schedules()}
+            use_bg = bool(background) if background is not None else (worker is not None)
+            if use_bg:
+                res = _rs.spawn_run(sid, worker=worker, wait=False)
+                ans = res.get("message") if res.get("ok") else (res.get("error") or "Run start nahi hua.")
+                return {**base, "answer": ans, "ok": bool(res.get("ok")), "background": True,
+                        "schedules": _rs.list_schedules()}
+            res = _rs.spawn_run(sid, worker=worker, wait=True)
+            ans = str(res.get("message") or res.get("error") or "Run finished.")
+            out = {**base, "answer": ans, "ok": bool(res.get("ok")), "background": False,
+                   "outputs": res.get("outputs") or {}, "schedules": _rs.list_schedules()}
+            if res.get("flow_id"):
+                try:
+                    out["flow"] = preview(str(res["flow_id"]))
+                except Exception:
+                    pass
+            return out
+        return {**base, "answer": "Unknown research schedule action."}
+    except Exception as e:
+        return {**base, "answer": f"Research schedule {action} fail: {type(e).__name__}: {str(e)[:160]}",
+                "ok": False, "schedules": _rs.list_schedules()}
+
+
 def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, source: str = "typed",
                 background: bool | None = None) -> dict:
     """Entry-point helper for typed/voice paths. Returns {handled, answer, quiet, action}."""
@@ -2129,6 +2217,8 @@ def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, sour
     kind = r.get("kind")
     if kind == "passthrough":
         return {"handled": False}
+    if kind == "research_schedule":
+        return _handle_research_schedule(r, worker=worker, background=background)
     if kind == "greeting":
         return {"handled": True, "answer": r.get("reply") or "Hi.", "quiet": False, "action": "greeting"}
     if kind == "launch":

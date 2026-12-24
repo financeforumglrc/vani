@@ -1,5 +1,5 @@
-"""0.43.0 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
-combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.32.3 (code 10; bumped in 0.43.0)."""
+"""0.44.0 — Phone-local fast brain (instant, no PC round-trip): LocalBrain parses everyday commands + game macro
+combos; AgentRunner runs them on-device; faster PC-path timings + smaller screenshots; APK 0.33.0 (code 10; bumped in 0.44.0)."""
 from __future__ import annotations
 
 import json
@@ -12,14 +12,14 @@ import vani
 
 
 def test_version_032_and_apk_028_metadata():
-    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
-    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
+    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
-    assert meta["size"] == apk.stat().st_size == 484651 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.3" and phone.apk_meta()["versionCode"] == "19"
+    assert meta["versionName"] == "0.33.0" and meta["versionCode"] == "20"
+    assert meta["size"] == apk.stat().st_size == 492843 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.33.0" and phone.apk_meta()["versionCode"] == "20"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"LocalBrain", b"runLocalFast", b"localReadScreen", b"Local fast mode", b"scrolldown",
@@ -71,7 +71,7 @@ def test_ping_reports_apk_028(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.32.3" and pj["apk_code"] == "19" and pj["apk_size"] == 484651
+        assert pj["apk_version"] == "0.33.0" and pj["apk_code"] == "20" and pj["apk_size"] == 492843
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

@@ -1,4 +1,4 @@
-"""0.42.0 — Crash-proof long tasks: PC task journal + auto/manual resume, portal card/API, phone resume.
+"""0.43.0 — Crash-proof long tasks: PC task journal + auto/manual resume, portal card/API, phone resume.
 
 Covers:
 * task_journal: per-step atomic checkpoints, screenshot stripping, boot marking interrupted, auto-resume cap
@@ -394,7 +394,7 @@ def test_live_portal_task_resume_api_and_card(monkeypatch):
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["portal"] == "portal-v23"
+        assert st == 200 and data["portal"] == "portal-v24"
         tr = data["task_resume"]
         assert tr["enabled"] is True and tr["counts"]["interrupted"] == 1 and tr["interrupted"][0]["id"] == j
         assert tr["interrupted"][0]["command"] == "live portal interrupted research task"
@@ -425,9 +425,9 @@ def test_live_portal_task_resume_api_and_card(monkeypatch):
 def test_version_0380_apk_0322_phone_resume_markers():
     import zipfile
     from vani import providers
-    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
-    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
+    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"

@@ -1,4 +1,4 @@
-"""0.42.0 — No step-by-step chatter ("badbada") + fast local game auto-play: LLM planner keeps intermediate `say`
+"""0.43.0 — No step-by-step chatter ("badbada") + fast local game auto-play: LLM planner keeps intermediate `say`
 empty (phone only hears the final line), phone PC-loop no longer speaks intermediate `say`, "badbada mat/chup/quiet"
 silences routine speech, and "game khelo / Clash Royale khelo 1 ghanta / start kar ... game khel" runs the saved
 tap-picker macro as a silent on-device loop (no PC/LLM round-trips) until stopped; PC rule routes game intents to
@@ -25,9 +25,9 @@ def _step(goal, sess, llm=None, screenshot=None):
 
 
 def test_version_0342_and_apk_0302_metadata():
-    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
-    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
+    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -59,11 +59,11 @@ def test_runner_quiet_mode_and_gameplay_source():
                    '"gameplay".equals(plan.get(0).type)', '"loop: " + macro', "for \" + Math.max(1, gs.ms / 1000) + \" seconds\"",
                    "jab tak main na rokun", "openApp(ctx, gs.text)", "Game tap picker se buttons record karo"):
         assert marker in src, marker
-    # 0.42.0: the PC-brain loop never speaks intermediate `say` lines (log only); only the final line is spoken
+    # 0.43.0: the PC-brain loop never speaks intermediate `say` lines (log only); only the final line is spoken
     assert "speak(lastSay)" not in src
     assert 'log("Deep: " + lastSay);' in src
     assert "if (!say.isEmpty()) speak(say.length() > 200 ? say.substring(0, 200) : say);" in src
-    # 0.42.0: no repeated "Theek hai..." spoken start acknowledgement on every task (final answer only)
+    # 0.43.0: no repeated "Theek hai..." spoken start acknowledgement on every task (final answer only)
     assert 'if (!quietGoal) speak(useGoal.length() > 48 ? "Theek hai, shuru karta hoon." : ("Theek hai. " + useGoal));' not in src
     assert '"Theek hai. " + useGoal' not in src and "shuru karta hoon" not in src
 

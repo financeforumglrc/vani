@@ -239,7 +239,7 @@ def test_portal_remote_only_endpoint_snapshot_apk_meta_and_ui(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v23" and data["remote_only"] is False
+        assert st == 200 and data["portal"] == "portal-v24" and data["remote_only"] is False
         ph = data["remote"]["phone"]
         assert ph["apk_version"] == "0.32.3" and len(ph["apk_sha256"]) >= 16
         # without a connected app the endpoint says remote-only is unavailable
@@ -309,7 +309,7 @@ def test_remote_only_flags_worker_state_and_apk_update_metadata(iso, monkeypatch
     assert w._phone_state()["remote_only"] is False
     w.remote_only = True
     st = w._phone_state()
-    assert st["remote_only"] is True and st["version"] == "0.42.0"
+    assert st["remote_only"] is True and st["version"] == "0.43.0"
     asrc = inspect.getsource(app_mod)
     for marker in ("def enter_remote_only", "def resume_deep", "def _quit_all", "mark_quit_all",
                    "remote_only=remote_mode_handler", "[remote] Deep app quit", 'remote_only["on"] = True',

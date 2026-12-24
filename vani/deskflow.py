@@ -208,9 +208,7 @@ def _save(rec: dict) -> dict:
     path = _path(rec["id"])
     if path is None:
         raise DeskflowError("invalid workflow id")
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_public_storage(rec), ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    _atomic_write_text(path, json.dumps(_public_storage(rec), ensure_ascii=False))
     return rec
 
 
@@ -322,6 +320,11 @@ OPERATIONS: dict[str, dict] = {
                              "required": ()},
     "file.deliver_phone": {"title": "Deliver file to phone / Files tab", "foreground": False, "transfer": False,
                            "required": ()},
+    # 0.43.0: fully automatic research -> cited report -> DOCX/PDF/XLSX -> phone (no manual site step)
+    "research.gather_report": {"title": "Auto research with cited sources", "foreground": False, "transfer": False,
+                               "required": ("topic",)},
+    "document.render_auto": {"title": "Render report DOCX/PDF/XLSX", "foreground": False, "transfer": False,
+                             "required": ("formats",)},
     "manual.review": {"title": "Manual review", "foreground": False, "transfer": False, "required": ()},
 }
 
@@ -388,19 +391,164 @@ def validate_steps(steps: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------ recipes / planning
+_RESEARCH_TRIGGER = re.compile(
+    r"\b(?:auto\s+research|deep\s+research|research\s+report|research\s+(?:karo|kar\s*do|kro|kar\s*ke|karke|karna)|"
+    r"report\s+(?:banao|banake|bana\s*do|banade|make)|par\s+research\s+(?:kar\s*ke|karke|karo))\b", re.I)
+_RESEARCH_OUTPUT = re.compile(
+    r"\b(?:pdf|word|docx|doc|excel|xlsx|spreadsheet|ppt|pptx|presentation|file|document|report|phone|mobile|device|"
+    r"send|deliver|bhej\w*|banao|bana\s*do|banake|banade)\b", re.I)
+_ARENA_RE = re.compile(r"\b(?:arena|lmarena|lm arena|lmarena\.ai|llm arena)\b", re.I)
+_RESEARCH_FORMAT = r"(?:pdf|word|docx|doc|excel|xlsx|spreadsheet|ppt|pptx|presentation|slide(?:s)?|file|document|report)"
+
+
 def detect_recipe(text: str) -> str | None:
     norm = normalize(text)
+    arena = bool(_ARENA_RE.search(norm))
+    explicit_auto = bool(re.search(r"\b(?:auto\s+research|deep\s+research)\b", norm))
+    trigger = explicit_auto or (bool(_RESEARCH_TRIGGER.search(norm)) and bool(_RESEARCH_OUTPUT.search(norm)))
+    # 0.43.0 fully automatic local lane: research command (or explicit auto/deep research) → cited report →
+    # DOCX/PDF/XLSX → phone. No site handoff needed. Arena search tasks stay on the Arena manual-handoff recipe
+    # unless the user explicitly says auto/deep research.
+    if trigger and not re.search(r"\bdissertation\b", norm) and (explicit_auto or not arena):
+        return "auto_research_document"
     # Repeated LM Arena task: search + download/deliver. Check before the ESG recipe so "Arena se ESG ... search ... PDF"
     # becomes the Arena workflow, while "Open Arena ... prepare a dissertation on ESG" still selects the ESG recipe.
-    if (re.search(r"\b(?:arena|lmarena|lm arena|lmarena\.ai|llm arena)\b", norm)
-            and re.search(r"\b(?:search|dhoondo|dhoondh|khojo|query|research\s+karo)\b", norm)
-            and re.search(r"\b(?:download|file|phone|mobile|device|bhej\w*|la\s*do|pdf|word|excel|xlsx|docx|ppt|presentation)\b", norm)):
+    if (arena and re.search(r"\b(?:search|dhoondo|dhoondh|khojo|query|research\s+karo)\b", norm)
+            and _RESEARCH_OUTPUT.search(norm)):
         return "arena_search_download"
     if re.search(r"\besg\b", norm) and re.search(r"\b(?:reporting|report|dissertation|research|draft|2000|2026)\b", norm):
         return "esg_reporting_2000_2026"
     if re.search(r"\bdissertation\b", norm) and re.search(r"\b(?:research|draft|arena|word|pdf|report)\b", norm):
         return "esg_reporting_2000_2026"
+    if trigger:
+        return "auto_research_document"
     return None
+
+
+def _research_query_from_text(raw: str, norm: str) -> str:
+    """Extract the topic from natural Hinglish/English research commands (keeps the user's casing)."""
+    deliver_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir|uske\s+baad|please|pls|also)\s+)*"
+                    r"(?:(?:mujhe|mere\s+liye|is(?:e|ka|ki|ko|se)?|us(?:e|ka|ki|ko)?|ek|a|an|the)\s+)*")
+    creation_tail = (deliver_tail +
+                     rf"(?:(?:{_RESEARCH_FORMAT})(?:\s*(?:aur|and|or|/|,|\+|&)\s*(?:{_RESEARCH_FORMAT}))*"
+                     r"(?:\s+(?:file|format|me|mein|par|pe|style))?\s+)?"
+                     r"(?:bana\s*ke|bana\s*kar|bana\s*do|bana\s*de|bana\s*dena|banao|banake|banade|bana|banado|create|make|"
+                     r"generate|export|download|save|likh\s*do|likho|chahiye)\b"
+                     r"(?:\s+(?:karo|kar\s*do|kro|do|dijiye|de|dena))?[\s.!]*$")
+    make_tail = (deliver_tail +
+                 r"(?:make|create|generate|export|download|save|likho|likh\s*do|bana\s*ke|bana\s*do|banao|banake|banade)\b"
+                 r"(?:\s+(?:karo|kar\s*do|do))?\s*(?:(?:ek|a|an|the)\s+)?"
+                 rf"(?:(?:{_RESEARCH_FORMAT})(?:\s*(?:aur|and|or|/|,|\+|&)\s*(?:{_RESEARCH_FORMAT}))*)"
+                 r"(?:\s+(?:file|format|me|mein|par|pe|style))?[\s.!]*$")
+    phone_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir|uske\s+baad|please|pls|also)\s+)*"
+                  r"(?:(?:mujhe|mere\s+liye|is(?:e|ka|ki|ko)?)\s+)?(?:phone|mobile|device|फोन)\s*"
+                  r"(?:par|pe|me|mein|ko|tak|for)?\s*(?:bhej\w*|send\s*(?:karo|kar\s*do|kro)?|deliver\s*(?:karo|kar\s*do)?|"
+                  r"de\s*do|de|do)?[\s.!]*$")
+    send_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir|uske\s+baad|please|pls|also)\s+)*"
+                 rf"(?:(?:{_RESEARCH_FORMAT}|phone|mobile|device)\s+)*(?:(?:par|pe|me|mein|ko)\s+)?"
+                 r"(?:send|deliver|bhej\w*)\b(?:\s+(?:karo|kar\s*do|kro|do|dijiye|de|dena))?[\s.!]*$")
+    bare_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir)\s+)?(?:phone|mobile|device)\s*(?:par|pe|me|mein|ko)?[\s.!]*$")
+    fmt_tail = (r"[\s,;:.-]*(?:(?:aur|and|then|phir)\s+)?"
+                rf"(?:{_RESEARCH_FORMAT})(?:\s*(?:aur|and|or|/|,|\+|&)\s*(?:{_RESEARCH_FORMAT}))*"
+                r"(?:\s+(?:file|format|me|mein|par|pe))?\s*(?:chahiye|chaiye|de\s*do)?[\s.!]*$")
+    lead_particles1 = (r"^(?:(?:on|about|regarding|for|into|par|pe|is|ispe|is\s+par|iske\s+bare\s+me(?:in)?|"
+                       r"ke\s+bare\s+me(?:in)?|ke\s+liye)\s+)+")
+    lead_particles2 = r"^(?:a|an|the|ek|mujhe|please|pls)\s+"
+
+    def strip_tails(s: str) -> str:
+        for _ in range(12):
+            before = s
+            s = re.sub(phone_tail, "", s)
+            s = re.sub(send_tail, "", s)
+            s = re.sub(creation_tail, "", s)
+            s = re.sub(make_tail, "", s)
+            s = re.sub(bare_tail, "", s)
+            s = re.sub(fmt_tail, "", s)
+            s = s.strip(" .,-:;")
+            if s == before:
+                break
+        for _ in range(2):
+            s = re.sub(lead_particles1, "", s)
+            s = re.sub(lead_particles2, "", s)
+            s = re.sub(r"\s+(?:aur|and|then|phir|ka|ki|ke|ko|se|me|mein|par|pe)$", "", s).strip(" .,-:;")
+        return re.sub(r"\s+", " ", s).strip(" .,-:;")
+
+    q = norm
+    # "LM Arena par auto research karo climate finance 2026 aur PDF phone bhejo" → topic after the trigger verb
+    mid = re.search(r"\b(?:auto\s+|deep\s+)?research\s+(?:karo|kar\s*do|kro|kar\s*ke|karke|kijiye)\b\s*(.+)", q)
+    after = strip_tails(mid.group(1)) if mid else ""
+    if len(after) >= 2 and not re.fullmatch(r"(?:report|file|pdf|word|excel|it|this|ye|yeh|please|pls)", after):
+        q = after
+    else:
+        # leading command phrases
+        for _ in range(3):
+            q = re.sub(r"^(?:hey\s+deep\s+|hey\s+|please\s+|pls\s+|deep\s+ki\s+vani\s+)?"
+                       r"(?:mujhe\s+|mere\s+liye\s+|ek\s+)?(?:auto\s+research|deep\s+research|research)\b"
+                       r"(?:\s+(?:karo|kar\s*do|kro|kar\s*ke|karke|karna|kijiye))?"
+                       r"(?:\s+(?:on|about|regarding|for|into|par|pe|ki|ka|ke\s+bare\s+me(?:in)?))?\s*,?\s*", "", q).strip()
+            q = re.sub(r"^(?:karke|kar\s+ke|karo|kar\s*do)\s+", "", q).strip()
+            q = re.sub(lead_particles2, "", q).strip()
+        # "... topic par research karke ..." → topic (cut the trailing research clause)
+        m = re.search(r"\s+(?:par|pe|on|about|regarding|for)\s+(?:ek\s+)?(?:auto\s+|deep\s+)?research\b.*$", q)
+        if m and m.start() >= 2:
+            q = q[:m.start()]
+        q = strip_tails(q)
+    if not q or len(q) < 2:
+        q = re.sub(r"\b(?:auto|deep|research|report|pdf|word|docx|excel|xlsx|ppt|phone|mobile|device|bhejo|bhej|do|karo|"
+                   r"kar|ke|karke|bana|banake|banao|send|deliver|aur|and|me|par|pe|se|ko)\b", " ", norm)
+        q = re.sub(r"\s+", " ", q).strip(" .,-:;") or norm or "research topic"
+    q = re.sub(r"\s+", " ", q)[:200].strip()
+    try:  # recover the original casing if the phrase exists verbatim in the raw transcript
+        m = re.search(r"\s+".join(re.escape(w) for w in q.split()), raw, re.I)
+        if m:
+            q = m.group(0)
+    except Exception:
+        pass
+    return q
+
+
+def _parse_research_params(text: str, overrides: dict | None = None) -> dict:
+    raw = str(text or "").strip()
+    norm = normalize(raw)
+    q = _research_query_from_text(raw, norm)
+    formats: set[str] = set()
+    if re.search(r"\b(?:pdf)\b", norm):
+        formats.add("pdf")
+    if re.search(r"\b(?:word|docx|doc)\b", norm):
+        formats.add("docx")
+    if re.search(r"\b(?:excel|xlsx|spreadsheet|sheet)\b", norm):
+        formats.add("xlsx")
+    if not formats or formats == {"pdf"} or formats == {"docx"}:
+        formats.update(("docx", "pdf"))
+    fmt_list = [k for k in ("docx", "pdf", "xlsx") if k in formats]
+    style = "MLA" if re.search(r"\bmla\b", norm) else "APA 7"
+    title = f"Deep Research: {q[:80]}"
+    use_ai = str(os.environ.get("VANI_RESEARCH_AI", "true")).strip().lower() not in ("0", "false", "off", "no")
+    use_web = str(os.environ.get("VANI_RESEARCH_WEB", "true")).strip().lower() not in ("0", "false", "off", "no")
+    params = {"topic": q[:300], "formats": fmt_list, "style": style, "title": title, "use_web": use_web,
+              "use_ai": use_ai, "detected_cutoff": time.strftime("%Y-%m-%d")}
+    if overrides:
+        for k, v in overrides.items():
+            if k in params and v not in (None, ""):
+                params[k] = v
+    return params
+
+
+def build_research_steps(params: dict) -> list[dict]:
+    return [
+        {"id": "gather_research", "operation": "research.gather_report", "title": "Auto research with cited sources",
+         "inputs": {"topic": params.get("topic"), "use_web": bool(params.get("use_web", True)),
+                    "use_ai": bool(params.get("use_ai", True)), "style": params.get("style") or "APA 7"},
+         "outputs": ["research.md", "sources.json"]},
+        {"id": "render_files", "operation": "document.render_auto", "title": "Render report DOCX/PDF/XLSX",
+         "depends_on": ["gather_research"],
+         "inputs": {"formats": params.get("formats") or ["docx", "pdf"], "style": params.get("style") or "APA 7",
+                    "title": params.get("title") or "Deep Research", "topic": params.get("topic") or ""},
+         "outputs": ["report files"]},
+        {"id": "deliver_phone", "operation": "file.deliver_phone", "title": "Deliver files to phone (Files tab + notification)",
+         "depends_on": ["render_files"], "inputs": {"artifact": "rendered_files"},
+         "outputs": ["phone_files"]},
+    ]
 
 
 def _parse_arena_params(text: str, overrides: dict | None = None) -> dict:
@@ -576,6 +724,10 @@ def _build_steps(transcript: str, *, recipe_id: str | None = None, planner=None,
         params["source_path"] = source_path or params.get("source_path")
         steps = build_arena_steps(params)
         return recipe, validate_steps(steps), params, "recipe"
+    if recipe == "auto_research_document":
+        params = _parse_research_params(transcript, settings)
+        steps = build_research_steps(params)
+        return recipe, validate_steps(steps), params, "recipe"
     if planner is not None:
         raw_steps = planner(transcript)
         return None, validate_steps(raw_steps), dict(settings or {}), "planner"
@@ -644,7 +796,8 @@ def approve_run(flow_id: str, revision: int | None = None, *,
     meth = str(method or "").strip().lower()
     if meth in ("enter_in_text", "text", "text_field", "typing", "type", "transcript"):
         raise PlanNotApproved("Enter inside the transcript edits it; it cannot start the run.")
-    if meth not in ("run_button", "focused_run", "enter_outside_text", "focused_enter", "api_run_button", "button"):
+    if meth not in ("run_button", "focused_run", "enter_outside_text", "focused_enter", "api_run_button", "button",
+                    "auto_recipe"):
         raise PlanNotApproved("Use the focused Run control or a deliberate Enter outside a text field.")
     if revision is None or int(revision) != int(rec.get("revision") or 0):
         raise StaleRevision("This approval is for an older plan revision. Review the updated plan and approve again.")
@@ -1041,43 +1194,71 @@ def merge_chunks(chunks: list[dict]) -> dict:
 
 def _atomic_write_text(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(path.name + "." + uuid.uuid4().hex[:8] + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-    return path
+    # Windows: a concurrent reader (dashboard poll) can briefly hold the target open and make replace fail with
+    # PermissionError/Access denied; retry instead of losing the write (0.43.0 background Auto Research fix).
+    last: Exception | None = None
+    for _ in range(50):
+        try:
+            os.replace(str(tmp), str(path))
+            return path
+        except PermissionError as e:
+            last = e
+            time.sleep(0.02)
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last or PermissionError(f"could not replace {path}")
+
+
+def _md_plain(text: str) -> str:
+    """Flatten light inline Markdown (links/bold/italic/code) for DOCX/PDF text runs."""
+    t = str(text or "")
+    t = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", r"\1 (\2)", t)
+    t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", t)
+    t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+    t = re.sub(r"__([^_]+)__", r"\1", t)
+    t = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", t)
+    t = re.sub(r"`([^`]+)`", r"\1", t)
+    t = re.sub(r"^_([^_]+)_$", r"\1", t.strip())
+    return re.sub(r"[ \t]+", " ", t).strip()
 
 
 def _template_sections(text: str) -> tuple[str, list[dict]]:
-    """Split markdown into sections for office.create_docx (headings preserved)."""
+    """Split markdown into sections for office.create_docx (headings/bullets/tables preserved; inline md cleaned)."""
     title = ""
     sections: list[dict] = []
     cur = None
     for line in (text or "").splitlines():
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", line)
         if m:
-            lvl, h = len(m.group(1)), m.group(2).strip()
+            lvl, h = len(m.group(1)), _md_plain(m.group(2).strip())
             if lvl == 1 and not title:
                 title = h
                 continue
             cur = {"heading": h, "body": [], "bullets": [], "table": []}
             sections.append(cur)
             continue
+        if not line.strip():
+            continue
         if cur is None:
             cur = {"heading": "", "body": [], "bullets": [], "table": []}
             sections.append(cur)
-        if not line.strip():
-            continue
         if re.match(r"^\s*[-*•]\s+", line):
-            cur["bullets"].append(re.sub(r"^\s*[-*•]\s+", "", line).strip())
+            cur["bullets"].append(_md_plain(re.sub(r"^\s*[-*•]\s+", "", line).strip()))
         elif line.count("|") >= 2 and line.strip().startswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            cells = [_md_plain(c.strip()) for c in line.strip().strip("|").split("|")]
             if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
                 cur["table"].append(cells)
         else:
-            cur["body"].append(line.strip())
+            cleaned = _md_plain(line.strip())
+            if cleaned:
+                cur["body"].append(cleaned)
     for s in sections:
-        s["body"] = "\n".join(s["body"])
-    return title or "ESG Reporting", sections
+        s["body"] = "\n".join(x for x in s["body"] if x)
+    return title or "Research Report", sections
 
 
 def _render_docx_pdf(md: str, out_dir: Path, title: str, style: str, template: str | None = None) -> dict:
@@ -1092,33 +1273,27 @@ def _render_docx_pdf(md: str, out_dir: Path, title: str, style: str, template: s
     if style and style.lower() not in ("apa 7", "apa"):
         sections = [{"heading": "", "body": f"Citation style: {style}" + (f" · Template: {Path(template).name}" if template else ""),
                      "bullets": [], "table": []}] + sections
-    tmp_docx = out_dir / (docx_path.name + ".tmp.docx")
+    tmp_docx = out_dir / (docx_path.name + "." + uuid.uuid4().hex[:6] + ".tmp.docx")
     office.create_docx(tmp_docx, title_use, sections)
     tmp_docx.replace(docx_path)
-    # Try Word/LibreOffice conversion to matching PDF; fall back to local reportlab render.
-    pdf_ok = False
-    try:
-        conv = office.convert_document(docx_path, "pdf", out_dir=out_dir)
-        if conv and Path(conv).is_file():
-            if Path(conv) != pdf_path:
-                try:
-                    Path(conv).replace(pdf_path)
-                except Exception:
-                    pdf_path = Path(conv)
-            pdf_ok = True
-    except Exception:
-        pdf_ok = False
-    if not pdf_ok:
-        paras = []
-        for s in sections:
-            if s.get("heading"):
-                paras.append({"heading": s["heading"]})
-            if s.get("body"):
-                paras.append({"body": s["body"]})
-        tmp_pdf = out_dir / (pdf_path.name + ".tmp.pdf")
-        office.create_pdf(tmp_pdf, title_use, paras)
-        tmp_pdf.replace(pdf_path)
-    return {"docx": str(docx_path), "pdf": str(pdf_path), "pdf_engine": "word/libreoffice" if pdf_ok else "reportlab"}
+    # Matching PDF from the same parsed blocks (headings, paragraphs, bullets, tables) via local reportlab.
+    paras: list[dict] = []
+    for s in sections:
+        block: dict = {}
+        if s.get("heading"):
+            block["heading"] = s["heading"]
+        if s.get("body"):
+            block["body"] = s["body"]
+        if s.get("bullets"):
+            block["bullets"] = s["bullets"]
+        if s.get("table"):
+            block["table"] = s["table"]
+        if block:
+            paras.append(block)
+    tmp_pdf = out_dir / (pdf_path.name + "." + uuid.uuid4().hex[:6] + ".tmp.pdf")
+    office.create_pdf(tmp_pdf, title_use, paras)
+    tmp_pdf.replace(pdf_path)
+    return {"docx": str(docx_path), "pdf": str(pdf_path), "pdf_engine": "reportlab-structured"}
 
 
 # ------------------------------------------------------------------ adapters & executor
@@ -1298,6 +1473,113 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         rs = _atomic_write_text(_artifact_dir(rec) / "review-summary.md", "\n".join(summary) + "\n")
         rec.setdefault("outputs", {}).update({"docx": out["docx"], "pdf": out["pdf"], "review_summary": str(rs)})
         return {"status": "done", "evidence": {**out, "review_summary": str(rs), "words": word_count(md)}}
+    if op == "research.gather_report":
+        topic = str(inputs.get("topic") or "").strip()
+        if not topic:
+            raise DeskflowError("research topic missing")
+        style = str(inputs.get("style") or "APA 7")
+        use_web = bool(inputs.get("use_web", True))
+        use_ai = bool(inputs.get("use_ai", True)) and str(os.environ.get("VANI_RESEARCH_AI", "true")).strip().lower() not in ("0", "false", "off", "no")
+        try:
+            from . import research as _rs
+            web_fn = getattr(_rs, "gather_web", None) or _rs.search_web
+            res = _rs.research(topic, use_web=use_web, web_search_fn=web_fn if use_web else None,
+                               out_dir=str(work / "research"), ingest=not fixture)
+        except Exception as e:
+            raise DeskflowError(f"research failed: {type(e).__name__}: {str(e)[:160]}")
+        if not isinstance(res, dict) or not res.get("ok"):
+            raise DeskflowError(str((res or {}).get("error") if isinstance(res, dict) else "research failed")[:240])
+        md = str(res.get("markdown") or "")
+        if not md and res.get("path") and Path(str(res["path"])).is_file():
+            md = Path(str(res["path"])).read_text(encoding="utf-8", errors="replace")
+        if len(md.strip()) < 20:
+            raise DeskflowError("research returned no usable report")
+        _atomic_write_text(work / "research-extractive.md", md)
+        srcs = res.get("sources") or []
+        if not isinstance(srcs, list):
+            srcs = []
+        engine = "extractive"
+        ai_md = ""
+        if use_ai and srcs:
+            try:
+                synth = getattr(_rs, "synthesize_report", None)
+                if callable(synth):
+                    ai_md = str(synth(topic, srcs, style=style) or "")
+            except Exception as e:
+                print(f"[research] synthesis skipped: {type(e).__name__}: {str(e)[:120]}")
+        if ai_md and len(ai_md.strip()) >= 200:
+            md = ai_md.strip() + "\n"
+            engine = "ai+extractive"
+        _atomic_write_text(work / "research.md", md)
+        _atomic_write_text(work / "sources.json", json.dumps(srcs, ensure_ascii=False, indent=1))
+        title = str(res.get("title") or f"Deep Research: {topic}")
+        return {"status": "done", "evidence": {"markdown_file": str(work / "research.md"),
+                                               "extractive_file": str(work / "research-extractive.md"),
+                                               "sources_count": int(res.get("count") or len(srcs)),
+                                               "local": int(res.get("local") or 0), "web": int(res.get("web") or 0),
+                                               "title": title, "topic": topic[:200], "style": style,
+                                               "engine": engine, "words": word_count(md)}}
+    if op == "document.render_auto":
+        md_path = work / "research.md"
+        if not md_path.is_file():
+            raise DeskflowError("no research report to render")
+        md = md_path.read_text(encoding="utf-8", errors="replace")
+        title = str(inputs.get("title") or rec.get("params", {}).get("title") or "Deep Research")
+        style = str(inputs.get("style") or rec.get("params", {}).get("style") or "APA 7")
+        topic = str(inputs.get("topic") or rec.get("params", {}).get("topic") or "")
+        formats = [str(x).lower() for x in (inputs.get("formats") or ["docx", "pdf"]) if str(x).lower() in ("docx", "pdf", "xlsx")]
+        if not formats:
+            formats = ["docx", "pdf"]
+        gather_ev = _find_evidence(rec, "research.gather_report")
+        engine = str(gather_ev.get("engine") or "extractive")
+        out_dir = _artifact_dir(rec); out_dir.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", title).strip("-")[:80] or "Deep-Research"
+        ev: dict = {"title": title, "style": style, "words": word_count(md), "formats": formats, "engine": engine}
+        if "docx" in formats or "pdf" in formats:
+            rendered = _render_docx_pdf(md, out_dir, title, style)
+            ev.update(rendered)
+        if "xlsx" in formats:
+            try:
+                from . import office as _office
+                srcs = json.loads((work / "sources.json").read_text(encoding="utf-8")) if (work / "sources.json").is_file() else []
+                if not isinstance(srcs, list):
+                    srcs = []
+                rows = [["#", "Title", "URL / Source", "Snippet"]]
+                for i, s in enumerate(srcs, 1):
+                    if isinstance(s, dict):
+                        rows.append([i, str(s.get("title") or "")[:200], str(s.get("url") or s.get("source") or "")[:300],
+                                     str(s.get("snippet") or "")[:500]])
+                _, secs = _template_sections(md)
+                find_rows = [["Section", "Details"]]
+                bullets_only = [b for s in secs for b in (s.get("bullets") or [])]
+                for b in bullets_only[:40]:
+                    find_rows.append(["Key point", b[:600]])
+                for s in secs:
+                    head = str(s.get("heading") or "").strip()
+                    body = str(s.get("body") or "").strip()
+                    if head or body:
+                        find_rows.append([head or "Overview", (body or ", ".join(s.get("bullets") or []))[:1500]])
+                sheets = [{"name": "Summary", "rows": [
+                    ["Title", title], ["Topic", topic], ["Style", style], ["Format", "Research report (auto)"],
+                    ["Engine", engine], ["Words", word_count(md)], ["Sources", max(0, len(rows) - 1)],
+                    ["Generated", time.strftime("%Y-%m-%d %H:%M:%S")]]},
+                    {"name": "Key Points", "rows": find_rows},
+                    {"name": "Sources", "rows": rows}]
+                xp = out_dir / f"{safe}.xlsx"
+                _office.create_xlsx(xp, sheets)
+                ev["xlsx"] = str(xp)
+            except Exception as e:
+                raise DeskflowError(f"xlsx render failed: {type(e).__name__}: {str(e)[:160]}")
+        summary_lines = [f"# Research summary — {title}", "", f"- Topic: {topic}", f"- Style: {style}",
+                         f"- Engine: {engine}", f"- Words: {word_count(md)}",
+                         f"- Files: {', '.join(k for k in ('docx', 'pdf', 'xlsx') if ev.get(k))}",
+                         f"- Sources: {gather_ev.get('sources_count', 0)} ({gather_ev.get('local', 0)} local, {gather_ev.get('web', 0)} web)",
+                         "", "Sources are cited in the report; verify critical claims before submission."]
+        sp = _atomic_write_text(out_dir / "research-summary.md", "\n".join(summary_lines) + "\n")
+        ev["summary"] = str(sp)
+        rec.setdefault("outputs", {}).update({k: v for k, v in ev.items() if k in ("docx", "pdf", "xlsx", "summary")})
+        rec["outputs"]["engine"] = engine
+        return {"status": "done", "evidence": ev}
     if op == "arena.prepare_prompt":
         prompt = str(inputs.get("prompt") or f"Research and answer: {inputs.get('query')}. Provide a downloadable file.")[:4000]
         pf = _atomic_write_text(work / "arena-prompt.txt", prompt)
@@ -1358,30 +1640,58 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         return {"status": "done", "evidence": ev}
     if op == "file.deliver_phone":
         imp = _find_evidence(rec, "file.import_download")
-        src = imp.get("imported_file") or imp.get("source_file")
-        if not src or not Path(src).is_file():
-            raise DeskflowError("deliver karne ke liye imported file nahi mili")
-        p = Path(src)
+        single_mode = bool(imp.get("imported_file") or imp.get("source_file"))
+        files: list[Path] = []
+        if single_mode:
+            src = imp.get("imported_file") or imp.get("source_file")
+            if src and Path(src).is_file():
+                files.append(Path(src))
+        else:
+            evr = _find_evidence(rec, "document.render_auto") or _find_evidence(rec, "document.render")
+            for key in ("docx", "pdf", "xlsx"):
+                v = evr.get(key)
+                if v and Path(str(v)).is_file():
+                    files.append(Path(str(v)))
+            if not files and evr.get("review_summary") and Path(str(evr["review_summary"])).is_file():
+                files.append(Path(str(evr["review_summary"])))
+        if not files:
+            raise DeskflowError("deliver karne ke liye koi file nahi mili")
         try:
             from . import phone as _phone
             dest_dir = Path(_phone.FILES_DIR)
         except Exception:
+            _phone = None
             dest_dir = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Downloads" / "DeepPhone"
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / p.name
-        tmp = dest_dir / (p.name + ".tmp")
-        shutil.copy2(p, tmp); tmp.replace(dest)
-        ev = {**imp, "phone_file": str(dest), "phone_size": dest.stat().st_size}
-        rec.setdefault("outputs", {}).update({"downloaded_file": str(imp.get("source_file") or src),
-                                              "imported_file": str(src),
-                                              "phone_file": str(dest), "filename": p.name})
+        delivered: list[dict] = []
+        for src_p in files:
+            dest = dest_dir / src_p.name
+            tmp = dest_dir / (src_p.name + ".tmp")
+            shutil.copy2(src_p, tmp)
+            tmp.replace(dest)
+            delivered.append({"name": src_p.name, "source_file": str(src_p), "phone_file": str(dest),
+                              "size": dest.stat().st_size})
+        names = [d["name"] for d in delivered]
+        ev = {"files": delivered, "filename": names[0], "phone_file": delivered[0]["phone_file"],
+              "downloaded_file": str(imp.get("source_file") or files[0]) if single_mode else str(files[0]),
+              "source_files": [str(x) for x in files], "phone_files": [d["phone_file"] for d in delivered],
+              "phone_size": sum(d["size"] for d in delivered)}
+        upd = {"filename": names[0], "phone_file": delivered[0]["phone_file"],
+               "phone_files": [d["phone_file"] for d in delivered], "downloaded_file": ev["downloaded_file"]}
+        if single_mode:
+            upd.update({"imported_file": ev["downloaded_file"] if not imp.get("imported_file") else str(imp.get("imported_file"))})
+        rec.setdefault("outputs", {}).update(upd)
         try:
-            _phone.notify("File ready", f"{p.name} — Phone app → Files tab me download karo.")
+            if _phone is not None:
+                if len(names) == 1:
+                    _phone.notify("File ready", f"{names[0]} — Phone app → Files tab me download karo.")
+                else:
+                    _phone.notify("Files ready", f"{', '.join(names)} — Phone app → Files tab me download karo.")
         except Exception:
             pass
         try:
             from . import dashboard as _dash
-            _dash.record_event("deskflow", "file delivered", f"{p.name} ({ev['phone_size']} bytes) → phone Files tab",
+            _dash.record_event("deskflow", "file delivered", f"{', '.join(names)} ({ev['phone_size']} bytes) → phone Files tab",
                                status="ok")
         except Exception:
             pass
@@ -1727,7 +2037,93 @@ def auto_scan_pending_downloads(downloads_dir=None) -> list[dict]:
     return out
 
 
-def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, source: str = "typed") -> dict:
+def _auto_research_enabled() -> bool:
+    return str(os.environ.get("VANI_AUTO_RESEARCH_RUN", "1")).strip().lower() not in ("0", "false", "off", "no")
+
+
+def _research_result_text(p: dict, topic: str = "") -> str:
+    status = str(p.get("status") or "")
+    outs = p.get("outputs") or {}
+    if status == "completed":
+        names = [Path(str(outs[k])).name for k in ("docx", "pdf", "xlsx") if outs.get(k)]
+        if not names and outs.get("filename"):
+            names.append(str(outs.get("filename")))
+        where = ""
+        try:
+            from . import phone as _phone
+            where = f" → {Path(_phone.FILES_DIR)}"
+        except Exception:
+            pass
+        eng = str(outs.get("engine") or "")
+        eng_txt = " (AI-synthesized + cited)" if eng.startswith("ai") else " (cited extractive report)"
+        return (f"Research ready: {topic or 'report'}{eng_txt} · {', '.join(names) if names else 'report'}{where} "
+                "— Deep Phone → Files tab me download karo. Critical claims verify kar lena.")
+    if status in ("awaiting_confirmation", "needs_verification"):
+        pend = p.get("pending") or {}
+        return f"Research plan {status}: {pend.get('message') or 'approval chahiye'}."
+    if status == "failed":
+        err = ""
+        for s in p.get("steps") or []:
+            if s.get("status") == "failed":
+                err = str(s.get("error") or "")
+                break
+        return f"Research plan failed: {err or 'unknown error'}"
+    return f"Research plan status: {status}."
+
+
+def _run_auto_research_job(flow_id: str, worker=None) -> dict:
+    """Run the approved local research→render→phone flow (never called for an unapproved plan)."""
+    p = None
+    try:
+        p = run_flow(flow_id, adapters=DefaultAdapters(fixture=False), fixture=False)
+    except ForegroundBusy:
+        for _ in range(15):
+            time.sleep(2.0)
+            rec = load_flow(flow_id)
+            if not rec or rec.get("status") in ("cancelled", "completed"):
+                if rec:
+                    p = preview(rec)
+                break
+            try:
+                p = run_flow(flow_id, adapters=DefaultAdapters(fixture=False), fixture=False)
+                break
+            except ForegroundBusy:
+                continue
+    except Exception as e:
+        print(f"[research] job error: {type(e).__name__}: {str(e)[:140]}")
+        try:
+            p = preview(flow_id)
+        except Exception:
+            p = {"status": "failed", "outputs": {}, "steps": []}
+        return {"ok": False, "error": str(e)[:180], "message": _research_result_text(p), "preview": p}
+    if p is None:
+        rec = load_flow(flow_id)
+        if rec:
+            rec["status"] = "paused"
+            _event(rec, None, "paused", "Research queued: another foreground run was busy.")
+            _save(rec)
+            p = preview(rec)
+        else:
+            p = {"status": "failed", "outputs": {}, "steps": []}
+    topic = str((p.get("params") or {}).get("topic") or "")
+    msg = _research_result_text(p, topic)
+    print(f"[research] {flow_id} -> {p.get('status')}: {msg[:170]}")
+    if worker is not None:
+        bridge = getattr(worker, "bridge", None)
+        if bridge is not None:
+            try:
+                bridge.answer.emit(msg)
+            except Exception:
+                pass
+        try:
+            setattr(worker, "_last_answer", msg)
+        except Exception:
+            pass
+    return {"ok": p.get("status") == "completed", "message": msg, "preview": p}
+
+
+def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, source: str = "typed",
+                background: bool | None = None) -> dict:
     """Entry-point helper for typed/voice paths. Returns {handled, answer, quiet, action}."""
     r = route(text)
     kind = r.get("kind")
@@ -1773,6 +2169,25 @@ def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, sour
             return {"handled": True, "answer": f"Could not {r.get('action')}: {e}", "quiet": True, "action": "error"}
     if kind == "draft":
         rec = create_draft(text, source=source, planner=None)
+        if rec.get("recipe_id") == "auto_research_document" and _auto_research_enabled():
+            try:
+                approve_run(rec["id"], rec["revision"], method="auto_recipe")
+                use_bg = bool(background) if background is not None else (worker is not None)
+                topic = str((rec.get("params") or {}).get("topic") or "").strip()
+                if use_bg:
+                    threading.Thread(target=_run_auto_research_job, args=(rec["id"], worker), daemon=True,
+                                     name="deep-research-job").start()
+                    ans = (f"Auto research shuru: {topic or 'research'} · cited report → DOCX/PDF/Excel → phone. "
+                           "Background me chal raha hai; ready hote hi Files tab + notification aa jayega.")
+                    return {"handled": True, "answer": ans, "quiet": True, "action": "research_started",
+                            "flow": preview(rec), "planner_calls": 0, "background": True}
+                job = _run_auto_research_job(rec["id"], None)
+                p = job.get("preview") or preview(rec["id"])
+                return {"handled": True, "answer": job.get("message") or _research_result_text(p), "quiet": True,
+                        "action": "research", "flow": p, "planner_calls": 0, "background": False,
+                        "outputs": p.get("outputs") or {}}
+            except Exception as e:
+                print(f"[research] auto-run fallback to draft: {type(e).__name__}: {str(e)[:140]}")
         return {"handled": True, "answer": plan_text(rec), "quiet": True, "action": "draft",
                 "flow": preview(rec), "planner_calls": 0 if rec.get("plan_source") in ("recipe", "deterministic") else 1}
     return {"handled": False}

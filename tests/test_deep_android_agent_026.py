@@ -1,5 +1,5 @@
 """0.26.0 Android agent core: rule + LLM planner, guardrails/confirmations, phone agent endpoints + status,
-Feature flag (48 features), live snapshot & portal Android-agent card (portal-v23), APK 0.26.0 (code 7) with
+Feature flag (48 features), live snapshot & portal Android-agent card (portal-v24), APK 0.26.0 (code 7) with
 AccessibilityService runner / bubble / voice activity and matching source markers."""
 from __future__ import annotations
 
@@ -372,7 +372,7 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v23" and data["version"] == "0.42.0"
+        assert st == 200 and data["portal"] == "portal-v24" and data["version"] == "0.43.0"
         assert len(data["features_detail"]) == 54
         ids = [f["id"] for f in data["features_detail"]]
         assert "android_agent" in ids and len(features.FEATURES) == 54
@@ -383,7 +383,7 @@ def test_live_snapshot_agent_card_portal_v14_and_feature_flag(iso, monkeypatch):
         assert ag["connected"] is True and ag["enabled"] is True and ag["device"]["model"] == "Pixel 8"
         assert len(ag["activity"]) >= 1
         st, raw, _ = _http(base, "/sw.js")
-        assert "deep-portal-v23" in raw.decode()
+        assert "deep-portal-v24" in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ('id="androidAgentBox"', "Android agent (phone control)", "ph.agent||{}", "phone connected",

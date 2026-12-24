@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v23"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v24"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v23';
+const CACHE = 'deep-portal-v24';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -849,7 +849,7 @@ def _deskflow_snapshot() -> dict:
         flows = [_df.preview(r) for r in _df.all_flows()[:6]]
         active = next((f for f in flows if f.get("status") in
                        ("draft", "ready", "running", "paused", "awaiting_confirmation", "needs_verification")), None)
-        return {"enabled": bool(_df.enabled()), "active": active, "flows": flows,
+        return {"enabled": bool(_df.enabled()), "active": active, "latest": flows[0] if flows else None, "flows": flows,
                 "uploads": [f.get("pending") for f in flows if f.get("pending")],
                 "budget": {"incremental_usd": 0.0, "policy": "local + OpenCode Go + verified free only"}}
     except Exception as e:
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v23"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v24"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1360,8 +1360,8 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   <section><h2>Active & queued tasks</h2><div id="cmdTasks"></div></section>
  </div>
  <section id="dfCard"><h2>🧭 Desktop Upgrade — editable plan &amp; Run gate <span class="pill" id="dfPill">—</span></h2>
-  <div class="muted small" style="margin-bottom:6px">Editable Hinglish transcript + numbered plan preview. Kuch bhi execute nahi hota jab tak focused <b>▶ Run plan</b> ya text field ke bahar deliberate Enter na ho. Har upload ke liye alag <b>Allow once</b>. $0 incremental policy: local + OpenCode Go + verified-free only.</div>
-  <textarea id="dfTranscript" rows="3" placeholder="e.g. Open Arena, go to Agent, and prepare a dissertation on ESG reporting from 2000 to 2026…" style="width:100%;box-sizing:border-box" autocomplete="off"></textarea>
+  <div class="muted small" style="margin-bottom:6px">Editable Hinglish transcript + numbered plan preview. <b>Auto Research</b> lane: “Auto research on &lt;topic&gt; aur PDF bana ke phone bhejo” — cited report + DOCX/PDF/XLSX phone Files tab par, bina Arena/manual step ke (local + public reads). Baaki plans ke liye kuch bhi execute nahi hota jab tak focused <b>▶ Run plan</b> ya text field ke bahar deliberate Enter na ho. Har upload ke liye alag <b>Allow once</b>. $0 incremental policy: local + OpenCode Go + verified-free only.</div>
+  <textarea id="dfTranscript" rows="3" placeholder="e.g. Auto research on climate finance 2026 aur PDF bana ke phone bhejo… ya Open Arena, go to Agent, and prepare a dissertation on ESG reporting from 2000 to 2026" style="width:100%;box-sizing:border-box" autocomplete="off"></textarea>
   <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button id="dfDraft" class="btn">Preview plan</button><button id="dfSave" class="btn gray">Save edits</button><button id="dfRun" class="btn good">▶ Run plan</button><button id="dfPause" class="btn gray">Pause</button><button id="dfResume" class="btn gray">Resume</button><button id="dfCancel" class="btn red">Cancel</button></div>
   <div id="dfMsg"></div><div id="dfSteps" class="small" style="margin-top:8px"></div><div id="dfTimeline" class="muted small" style="margin-top:6px"></div>
  </section>
@@ -2212,16 +2212,17 @@ async function dfAction(action,extra){
  }catch(e){msg('dfMsg',e.message,false);return null}
 }
 function renderDeskflow(){
- const x=DATA.deskflow||{},act=x.active||null,box=document.getElementById('dfSteps'),pill=document.getElementById('dfPill'),tl=document.getElementById('dfTimeline'),ta=document.getElementById('dfTranscript');
- if(pill){pill.textContent=x.enabled?(act?(act.status+' · v'+(act.revision||1)):'no plan'):'off';pill.className='pill '+(x.enabled?(act?(act.status==='completed'?'done':(act.status==='failed'||act.status==='cancelled'?'err':'warn')):'done'):'warn')}
+ const x=DATA.deskflow||{},act=x.active||x.latest||null,box=document.getElementById('dfSteps'),dfPillEl=document.getElementById('dfPill'),tl=document.getElementById('dfTimeline'),ta=document.getElementById('dfTranscript');
+ if(dfPillEl){dfPillEl.textContent=x.enabled?(act?(act.status+' · v'+(act.revision||1)):'no plan'):'off';dfPillEl.className='pill '+(x.enabled?(act?(act.status==='completed'?'done':(act.status==='failed'||act.status==='cancelled'?'err':'warn')):'done'):'warn')}
  if(ta&&act&&!ta.dataset.touched&&document.activeElement!==ta){ta.value=act.edited_transcript||''}
  if(!box)return;
  if(!x.enabled){box.innerHTML='<div class="muted small">Desktop Upgrade off hai — Settings → Features → desktop_upgrade ON karo.</div>';if(tl)tl.textContent='';return}
- if(!act){box.innerHTML='<div class="muted small">Koi plan nahi — upar request likh kar <b>Preview plan</b> dabao. Known launches (Arena/ChatGPT/Qwen/DeepSeek/Claude) aur “Hi” bina plan ke local chalte hain.</div>';if(tl)tl.textContent='';return}
+ if(!act){box.innerHTML='<div class="muted small">Koi plan nahi — upar request likh kar <b>Preview plan</b> dabao. “Auto research on &lt;topic&gt; aur PDF bana ke phone bhejo” poora automatic chalta hai; known launches (Arena/ChatGPT/Qwen/DeepSeek/Claude) aur “Hi” bina plan ke local chalte hain.</div>';if(tl)tl.textContent='';return}
  const steps=(act.steps||[]).map(s=>{
   let extra='';if(s.conditional)extra+=' <span class="pill warn">conditional</span>';
   if(s.batch){const b=s.batch;extra+=' <span class="pill">batch '+esc((b.completed||0))+'/'+esc((b.total||b.total===0?'?':b.total))+(b.max_words?' · '+esc(b.max_words)+' words':'')+'</span>'}
-  return `<div style="padding:4px 0;border-bottom:1px solid #1e2c46"><b>${esc(s.number)}. ${esc(s.title)}</b> <span class="muted small">[${esc(s.operation)}]</span> ${pill(s.status)}${extra}<div class="muted small">${esc(s.destination||'')}${s.outputs&&s.outputs.length?' → '+esc(s.outputs.join(', ')):''}</div></div>`;
+  const err=s.error?'<div class="small" style="color:#ff9b9b">⚠ '+esc(s.error)+'</div>':'';
+  return `<div style="padding:4px 0;border-bottom:1px solid #1e2c46"><b>${esc(s.number)}. ${esc(s.title)}</b> <span class="muted small">[${esc(s.operation)}]</span> ${pill(s.status)}${extra}<div class="muted small">${esc(s.destination||'')}${s.outputs&&s.outputs.length?' → '+esc(s.outputs.join(', ')):''}</div>${err}</div>`;
  }).join('');
  let pend='';
  if(act.pending){
@@ -2229,9 +2230,21 @@ function renderDeskflow(){
   if(p.kind==='upload')pend=`<div class="msg err" style="margin-top:6px">📤 Upload approval: <b>${esc(p.service)}</b> (${esc(p.domain)}) · ${esc(p.filename)} · ${esc(p.size)} bytes · ${esc(p.summary)}<div class="row" style="margin-top:4px"><button class="btn good small" data-df-up="allow_once">Allow once</button><button class="btn gray small" data-df-up="skip">Skip</button><button class="btn red small" data-df-up="cancel">Cancel</button></div></div>`;
   else if(p.kind==='handoff')pend=`<div class="msg" style="margin-top:6px">✋ Manual step: ${esc(p.message||'Site par step poora karo')} ${p.url?('· '+esc(p.url)):''}<div class="row" style="margin-top:4px"><button class="btn good small" data-df-handoff="1">Confirm ho gaya</button><button class="btn gray small" data-df-handoff="0">Skip</button></div></div>`;
  }
+ let outs='';
+ const o=act.outputs||{};
+ const report=[['DOCX',o.docx],['PDF',o.pdf],['XLSX',o.xlsx],['Summary',o.summary],['Review',o.review_summary]].filter(x=>x[1]);
+ if(report.length){
+  outs+=`<div class="small" style="margin-top:6px;padding:6px 8px;border:1px solid #1e2c46;border-radius:8px"><b>📄 Report files</b>${report.map(x=>`<div><b>${esc(x[0])}</b> · <code style="word-break:break-all">${esc(String(x[1]))}</code></div>`).join('')}${o.engine?`<div class="muted small">Engine: ${esc(o.engine)}</div>`:''}</div>`;
+ }
+ const ph=Array.isArray(o.phone_files)?o.phone_files:(o.phone_file?[o.phone_file]:[]);
+ if(ph.length){
+  outs+=`<div class="small" style="margin-top:6px;padding:6px 8px;border:1px solid #1e2c46;border-radius:8px"><b>📱 Phone Files tab</b>${ph.map(p=>`<div><code style="word-break:break-all">${esc(String(p))}</code></div>`).join('')}</div>`;
+ } else if(o.filename||o.downloaded_file){
+  outs+=`<div class="small" style="margin-top:6px;padding:6px 8px;border:1px solid #1e2c46;border-radius:8px"><b>📄 Output</b>${o.filename?`<div>${esc(String(o.filename))}</div>`:''}${o.downloaded_file?`<div class="muted"><code style="word-break:break-all">${esc(String(o.downloaded_file))}</code></div>`:''}</div>`;
+ }
  const n=act.step_count||0, c=act.conditional_count||0, rep=act.repeat_estimate?` · <b>${esc(act.repeat_estimate)}</b>`:'';
- const head=`<div class="muted small" style="margin-bottom:4px">Plan <code>${esc(act.id)}</code> · revision <b>${esc(act.revision)}</b> · ${esc(n)} steps (${esc(c)} conditional)${rep}${act.approved?' · <span class="pill done">approved for run</span>':' · <span class="pill warn">not approved</span>'}</div>`;
- box.innerHTML=head+steps+pend;
+ const head=`<div class="muted small" style="margin-bottom:4px">Plan <code>${esc(act.id)}</code> · revision <b>${esc(act.revision)}</b> · ${esc(n)} steps (${esc(c)} conditional)${rep}${act.approved?' · <span class="pill done">approved for run</span>':' · <span class="pill warn">not approved</span>'}${x.active?'':' · <span class="muted">latest run</span>'}</div>`;
+ box.innerHTML=head+steps+pend+outs;
  box.querySelectorAll('[data-df-up]').forEach(b=>b.onclick=()=>dfAction('upload',{id:act.id,approval_id:act.pending.id,decision:b.dataset.dfUp}));
  box.querySelectorAll('[data-df-handoff]').forEach(b=>b.onclick=()=>dfAction('handoff',{id:act.id,confirmed:b.dataset.dfHandoff==='1'}));
  if(tl){const ev=(act.timeline||[]).slice(-10).map(e=>`<div>• <b>${esc(e.kind)}</b> ${e.step_id?'['+esc(e.step_id)+'] ':''}${esc(e.message||'')}</div>`).join('');tl.innerHTML=ev?('<b>Timeline</b>'+ev):''}

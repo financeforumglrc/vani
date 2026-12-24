@@ -1,4 +1,4 @@
-"""0.42.0 — Phone voice & mic overhaul:
+"""0.43.0 — Phone voice & mic overhaul:
 * natural phone voice = Deep's own Gemini voice from the PC (/api/phone/tts, cached) with a high-quality local TTS fallback;
 * no repeated "Theek hai..." spoken acknowledgement on every task (final answer spoken once);
 * compact in-app voice card using SpeechRecognizer (no Google voice full-screen dialog) for the bubble, quick panel,
@@ -60,9 +60,9 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0350_and_apk_0310_metadata():
-    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
-    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.43.0" and providers.VERSION == "0.43.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.43.0"
+    assert '#define AppVersion "0.43.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -75,7 +75,7 @@ def test_version_0350_and_apk_0310_metadata():
                        b"return_to_caller", b"/api/phone/tts", b"AudioTrack", b"Deep sun raha hai",
                        b"Theek hai. "):
             if needle == b"Theek hai. ":
-                assert needle not in dex  # 0.42.0: no spoken "Theek hai. <goal>" start acknowledgement
+                assert needle not in dex  # 0.43.0: no spoken "Theek hai. <goal>" start acknowledgement
             else:
                 assert needle in dex, needle
     assert (b"RECORD_AUDIO" in man) or ("RECORD_AUDIO".encode("utf-16le") in man)
@@ -112,7 +112,7 @@ def test_voice_overlay_source_no_google_fullscreen():
 
 def test_agent_runner_no_theek_hai_and_pc_voice_with_local_fallback():
     ar = (JAVA / "AgentRunner.java").read_text(encoding="utf-8")
-    # 0.42.0: no repeated spoken acknowledgement at task start
+    # 0.43.0: no repeated spoken acknowledgement at task start
     assert '"Theek hai. " + useGoal' not in ar and '"Theek hai, shuru karta hoon."' not in ar
     for marker in ("fetchPcTts(ctx, t)", '"/api/phone/tts?text="', 'c.setRequestProperty("X-Deep-Token", tok)',
                    "playPcmWav(wav, seq)", "new AudioTrack(AudioManager.STREAM_MUSIC, rate, mask",

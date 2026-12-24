@@ -103,15 +103,28 @@ def load_config() -> Config:
     smart = None
     if explicit_smart and explicit_smart.lower() not in ("off", "none") and env("OPENAI_API_KEY") and provider != "opencode":
         smart = (env("OPENAI_API_KEY"), provider_base(BY_ID["openai"], env), explicit_smart)
+    # 0.40.0 local multilingual ASR profile: never an English-only .en model / hard English default in the fast path
+    whisper_model = env("VANI_WHISPER_MODEL", "small")
+    _lang_explicit = env("VANI_LANGUAGE")
+    language = (_lang_explicit if _lang_explicit is not None else "en") or None
+    try:
+        from . import asr_profiles as _asr
+        _prof = _asr.active(env)
+        if _prof.get("id") in ("fast_cpu", "vulkan"):
+            whisper_model = _asr.multilingual_model(whisper_model, _prof)
+            if _lang_explicit is None and _prof.get("language") == "auto":
+                language = None  # automatic multilingual detection (Hindi/Hinglish/English)
+    except Exception as e:
+        print(f"[asr] profile config: {e}")
     return Config(
         api_key=api_key,
         base_url=base_url,
         model=model,
         backup=backup,
         smart=smart,
-        whisper_model=env("VANI_WHISPER_MODEL", "small"),
+        whisper_model=whisper_model,
         whisper_device=env("VANI_WHISPER_DEVICE", "auto"),
-        language=env("VANI_LANGUAGE", "en") or None,
+        language=language,
         hotkey=env("VANI_HOTKEY", "ctrl+alt+space"),
         wake_word=(env("VANI_WAKE_WORD") or "true").lower() in ("1", "true", "yes", "on"),
         listen_engine="local" if (env("VANI_LISTEN") or "gemini").lower() in ("local", "whisper") else "gemini",

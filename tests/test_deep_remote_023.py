@@ -70,7 +70,7 @@ def _hdr(headers, name):
 def test_remote_features_flags(iso, monkeypatch):
     monkeypatch.delenv("VANI_REMOTE_ACCESS", raising=False)
     monkeypatch.delenv("VANI_REMOTE_DESKTOP", raising=False)
-    assert len(features.FEATURES) == 53
+    assert len(features.FEATURES) == 54
     by_id = {f.id: f for f in features.FEATURES}
     assert by_id["remote_access"].env == "VANI_REMOTE_ACCESS" and by_id["remote_access"].default is True
     assert by_id["remote_desktop"].env == "VANI_REMOTE_DESKTOP" and by_id["remote_desktop"].default is True
@@ -368,7 +368,7 @@ def test_portal_remote_access_tunnel_snapshot_qr_and_endpoint(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v21"
+        assert st == 200 and data["portal"] == "portal-v22"
         rem = data["remote"]
         assert rem["phone_url"].endswith("?token=" + tok0) and rem["public_url"] == ""
         assert rem["tunnel"]["state"] == "off" and rem["remote_desktop"]["enabled"] is True
@@ -392,7 +392,7 @@ def test_portal_remote_access_tunnel_snapshot_qr_and_endpoint(iso, monkeypatch):
         rem = _json(raw)["remote"]
         assert rem["public_url"] == pub and rem["tunnel"]["state"] == "running"
         assert rem["phone_url"] == f"http://{phone._lan_ip()}:{info['port']}/?token={tok0}" or f":{info['port']}/?token={tok0}" in rem["phone_url"]
-        assert _http(base, "/api/portal/qr.png?target=phone")[0] == 200 and qrs[-1] == rem["phone_url"]  # 0.39.0: default QR = LAN
+        assert _http(base, "/api/portal/qr.png?target=phone")[0] == 200 and qrs[-1] == rem["phone_url"]  # 0.40.0: default QR = LAN
         assert _http(base, "/api/portal/qr.png?target=phone_lan")[0] == 200 and qrs[-1] == rem["phone_url"]
         assert _http(base, "/api/portal/qr.png?target=phone_public")[0] == 200 and qrs[-1] == pub
 

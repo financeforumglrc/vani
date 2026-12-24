@@ -744,6 +744,11 @@ class Worker(threading.Thread):
             if key == last[1] and time.time() - last[2] < 20 and last[0] in self.tasks:
                 print(f"[guard] same job asked twice: kept task {last[0]}")  # the model called start_task twice
                 return {"result": f"Task {last[0]} is already doing this. Do not start it again.", "task_id": last[0]}
+            if self._deskflow_handle(str(args.get("user_words", "")) or instruction, agent=getattr(self, "agent", None),
+                                     source="live") is not None:
+                # 0.40.0: shared local router handled it silently on screen — never let Live ack/preempt it
+                self.last_activity = time.time()
+                return {"result": "Handled locally on screen. Stay silent and do not acknowledge.", "local_handled": True}
             activity.note(f'You asked: "{args.get("user_words", "")}"')
             if quick.parse(str(args.get("user_words", ""))):
                 instruction = str(args["user_words"])
@@ -789,6 +794,18 @@ class Worker(threading.Thread):
         print(f"[typed] {len(text)} chars: {text[:90]!r}")
         talk = getattr(self, "talk", None)
         if talk is not None and talk.is_open:
+            try:  # 0.40.0: known local/greeting/plan commands never wait for or get acked by Gemini Live
+                from . import deskflow
+                r = deskflow.route(text) if deskflow.enabled() else {"kind": "passthrough"}
+                if r.get("kind") not in (None, "passthrough"):
+                    try:
+                        talk.interrupt(user_talking=False)
+                    except Exception:
+                        pass
+                    self._dispatch(text)
+                    return
+            except Exception as e:
+                print(f"[deskflow] live route check failed: {type(e).__name__}: {e}")
             talk.heard = ((getattr(talk, "heard", "") or "") + " " + text)[-600:]
             talk.last_activity = time.time()
             try:
@@ -1128,6 +1145,11 @@ class Worker(threading.Thread):
             return
         self._services_started = True
         from . import features
+        try:  # 0.40.0 desktop upgrade: let plan launches use the app's attached browser
+            from . import deskflow as _df
+            _df.set_browser_provider(self._deskflow_browser)
+        except Exception:
+            pass
         self._bg_stop = threading.Event()
         try:
             from . import migrations
@@ -1515,8 +1537,15 @@ class Worker(threading.Thread):
         talk_open = bool(getattr(getattr(self, "talk", None), "is_open", False))
         busy = bool(self.busy.is_set())
         state = "paused" if paused else ("working" if busy else ("listening" if talk_open else "idle"))
+        active_flow = None
+        try:
+            from . import deskflow
+            af = deskflow.latest_active()
+            active_flow = deskflow.preview(af) if af else None
+        except Exception:
+            active_flow = None
         return {"ready": True, "busy": busy, "queued": int(self.jobs.qsize()), "active_tasks": tasks,
-                "paused": paused, "talk_open": talk_open, "state": state,
+                "paused": paused, "talk_open": talk_open, "state": state, "active_flow": active_flow,
                 "provider": str(getattr(self.cfg, "provider", "") or ""),
                 "model": str(getattr(self.cfg, "model", "") or "")}
 
@@ -1822,6 +1851,22 @@ class Worker(threading.Thread):
                 self.jobs.put(("text", command))
 
     # ---- the dispatcher: who gets what you just said ----
+    def _deskflow_handle(self, text: str, *, agent=None, source: str = "typed"):
+        """0.40.0 shared local router for typed, voice and Live entry points (greeting/launch/draft/status/flow)."""
+        try:
+            from . import deskflow
+            if not deskflow.enabled():
+                return None
+            res = deskflow.handle_text(text, agent=agent or getattr(self, "agent", None), worker=self, source=source)
+            if not res.get("handled"):
+                return None
+            print(f"[deskflow] {res.get('action')} -> {(res.get('answer') or '')[:100]!r}")
+            self._last_deskflow = res.get("flow")
+            return res
+        except Exception as e:
+            print(f"[deskflow] {type(e).__name__}: {str(e)[:160]}")
+            return None
+
     def _dispatch(self, command: str) -> None:
         if gamehub.HUB.is_active():
             handled = gamehub.HUB.input(command)
@@ -1834,6 +1879,12 @@ class Worker(threading.Thread):
                     except Exception:
                         pass
                 return
+        df_res = self._deskflow_handle(command, agent=getattr(self, "agent", None), source="voice")
+        if df_res is not None:
+            answer = df_res.get("answer") or ""
+            if answer:
+                self.bridge.answer.emit(answer)
+            return
         local = quick.parse(command)
         if local and local[0] == "meeting":
             self._reply(self._meeting_command(local[1]))
@@ -2119,6 +2170,13 @@ class Worker(threading.Thread):
                 continue
             self._start_task(payload)
 
+    def _deskflow_browser(self):
+        """0.40.0: browser object for typed/voice plan launches (falls back to the agent's current browser)."""
+        try:
+            return self._job_browser()
+        except Exception:
+            return getattr(getattr(self, "agent", None), "browser", None) or getattr(self, "browser", None)
+
     def _job_browser(self):
         # Playwright's sync API is thread-bound. Never share it across job threads.
         from .browser import Browser
@@ -2344,7 +2402,7 @@ class Worker(threading.Thread):
             print(f"[greet] voice failed: {e}")
 
     def _finished(self, tid: int, answer: str, started: float, command: str = "", source: str = "",
-                  agent: Agent | None = None, status: str | None = None) -> None:
+                  agent: Agent | None = None, status: str | None = None, quiet: bool = False) -> None:
         """A job ended: the conversation says so in a sentence (or the answer is shown / spoken)."""
         elapsed = time.time() - started
         try:  # 0.38.0: the task thread finalizes the crash-proof journal with this answer
@@ -2384,6 +2442,14 @@ class Worker(threading.Thread):
         except Exception:
             pass
         activity.note(f"Job {tid} done ({elapsed:.0f} s): {answer}")
+        if quiet:
+            # 0.40.0: plan previews / launches stay on screen only — no spoken acknowledgement
+            try:
+                if answer:
+                    self.bridge.answer.emit(answer)
+            except Exception:
+                pass
+            return
         if self.talk is not None and self.talk.is_open:
             self.bridge.answer.emit(answer)
             self.talk.tell(f"[task {tid} finished] Result: {answer}\nTell the user in one short sentence.")
@@ -2402,6 +2468,18 @@ class Worker(threading.Thread):
         except Exception:
             pass
         self.bridge.state.emit("working")
+        df_res = self._deskflow_handle(text, agent=agent, source="typed")
+        if df_res is not None:
+            try:
+                from . import metrics
+                metrics.first_action("task", tid, tool=f"deskflow:{df_res.get('action')}")
+            except Exception:
+                pass
+            ans = df_res.get("answer") or ""
+            self._last_answer = ans
+            self._finished(tid, ans, started, command=text, source="deskflow", agent=agent,
+                           quiet=bool(df_res.get("quiet")), status="done")
+            return
         try:  # 0.18.0 owner lock: sensitive actions need a recent face / voice / PIN verification
             from . import ownerlock
             gate_msg = ownerlock.gate(text)

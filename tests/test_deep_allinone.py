@@ -147,12 +147,12 @@ def test_portal_v5_html_tabs_and_safe_snapshots(store, monkeypatch):
     assert secret_oc not in page and tg_secret not in page and wa_secret not in page
 
     st, sw, _ = _http(port, "/sw.js")
-    assert st == 200 and b"deep-portal-v21" in sw
+    assert st == 200 and b"deep-portal-v22" in sw
 
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v21"
+    assert st == 200 and data["portal"] == "portal-v22"
     assert data["version"] == importlib.import_module("vani").__version__
-    assert len(data["features_detail"]) == 53
+    assert len(data["features_detail"]) == 54
     assert {"id", "label", "group", "env", "default", "enabled", "help"} <= set(data["features_detail"][0])
     s = data["settings"]
     assert s["hotkeys"]["dashboard"] == "ctrl+alt+d" and s["hotkeys"]["appshot"] == "ctrl+alt+s" and len(s["hotkeys"]) == 7
@@ -281,7 +281,7 @@ def test_features_endpoint_toggles_and_validates(store):
     live.start(port=0)
     port = live._STATE["port"]
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and len(data["features_detail"]) == 53
+    assert st == 200 and len(data["features_detail"]) == 54
     feat = next(f for f in data["features_detail"] if f["id"] == "wellness")
     assert feat["enabled"] is True and feat["group"] == "Advanced Packs" and feat["env"] == features.BY_ID["wellness"].env
     st, res, _ = _http(port, "/api/portal/features", "POST", {"id": "wellness", "enabled": False})

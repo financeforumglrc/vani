@@ -1,6 +1,6 @@
-"""0.39.0 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
+"""0.40.0 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
 watching when the user asks ("phone ki screen dekhta raho") until stopped, live viewer card on the dashboard Phone tab
-(portal-v21) with auto-switch, phone voice/quick-panel/Agent-tab start-stop, APK 0.32.3 (code 11)."""
+(portal-v22) with auto-switch, phone voice/quick-panel/Agent-tab start-stop, APK 0.32.3 (code 11)."""
 from __future__ import annotations
 
 import base64
@@ -60,9 +60,9 @@ def _http(base, path, method="GET", data=None, token=None, timeout=15):
 
 
 def test_version_034_and_apk_030_metadata():
-    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
-    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.40.0" and providers.VERSION == "0.40.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.40.0"
+    assert '#define AppVersion "0.40.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -77,7 +77,7 @@ def test_version_034_and_apk_030_metadata():
                        b"Phone screen stream ON", b"Phone screen stream OFF",
                        b"Phone screen PC par live ja rahi hai", b"stopPending"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 53
+    assert len(features.FEATURES) == 54
 
 
 def test_screen_streamer_java_and_bridge_sources():
@@ -260,13 +260,13 @@ def test_live_portal_phone_screen_watch_end_to_end(iso):
     try:
         st, raw, _ = _http(lbase, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.39.0" and data["portal"] == "portal-v21"
+        assert st == 200 and data["version"] == "0.40.0" and data["portal"] == "portal-v22"
         sw = data["remote"]["phone"]["screen_watch"]
         assert sw["watch"] is False and sw["frames"] == 0 and sw["open_seq"] == 0
         assert live._STATE.get("last_client", 0) > 0
         # HTML + SW markers
         st, raw, _ = _http(lbase, "/sw.js")
-        assert st == 200 and "deep-portal-v21" in raw.decode() and "deep-portal-v18" not in raw.decode()
+        assert st == 200 and "deep-portal-v22" in raw.decode() and "deep-portal-v18" not in raw.decode()
         html = _http(lbase, "/")[1].decode("utf-8")
         for marker in ('id="psCard"', 'id="psPill"', 'id="psInfo"', 'id="psStart"', 'id="psStop"', 'id="psLive"',
                        'id="psEmpty"', "Phone screen — live watch", "function psMeta(", "async function psAction(",

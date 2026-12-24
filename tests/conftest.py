@@ -38,7 +38,7 @@ def _isolate_runtime_state(monkeypatch, tmp_path):
                                ("metrics", "DIR", "metrics"), ("bench", "DIR", "bench"),
                                ("safety_review", "JOURNAL", "safety_journal.jsonl"),
                                ("missions", "STORE", "missions.json"), ("research", "OUT_DIR", "research"),
-                               ("task_journal", "DIR", "tasks"),
+                               ("task_journal", "DIR", "tasks"), ("deskflow", "DIR", "flows"),
                                ("imagegen", "OUT_DIR", "studio"), ("analysis", "OUT_DIR", "analysis"),
                                ("tunnel", "BIN", "cloudflared.exe"), ("tunnel", "TOKEN_FILE", "cloudflared_token.txt"), ("tunnel", "HOSTNAME_FILE", "cloudflared_hostname.txt"),
                                ("computer_history", "DB", "computer_history.db"), ("mcp_client", "CONFIG", "mcp_servers.json"),

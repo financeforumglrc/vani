@@ -1,4 +1,4 @@
-"""0.39.0 — No budget / no step cap / NO time limit: run until the task is complete or Stop.
+"""0.40.0 — No budget / no step cap / NO time limit: run until the task is complete or Stop.
 
 * PC agent: VANI_TASK_MINUTES default 0 = unlimited (runs until done/Stop); optional >0 deadline still supported.
   Local .env budgets are 0/0 (unlimited); only a user-set cap would block.
@@ -36,9 +36,9 @@ def _resp_tool(name, args, call_id, sleep_s=0.0):
 
 
 def test_version_0370_apk_0320_metadata():
-    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
-    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.40.0" and providers.VERSION == "0.40.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.40.0"
+    assert '#define AppVersion "0.40.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -202,7 +202,7 @@ def offline_agent(monkeypatch, tmp_path):
 
 
 def test_pc_agent_time_mode_has_no_step_cap_until_done(offline_agent):
-    a = _fake_agent(max_steps=2, time_limit_s=0.0)  # 0.39.0 default: unlimited until done / Stop
+    a = _fake_agent(max_steps=2, time_limit_s=0.0)  # 0.40.0 default: unlimited until done / Stop
     notes = []
 
     def complete(messages):

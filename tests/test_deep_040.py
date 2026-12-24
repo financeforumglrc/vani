@@ -1,4 +1,4 @@
-"""0.39.0 — Long comprehensive tasks + casual, speak-less/do-more assistant.
+"""0.40.0 — Long comprehensive tasks + casual, speak-less/do-more assistant.
 
 * PC agent: 80-step default budget with one automatic 2x extension while it is making progress, no early
   "finish within the next few steps" nudge; long-task prompt (complete every chained stage: open → search →
@@ -25,9 +25,9 @@ from vani import browser as browser_mod, everyday_chrome as ec_mod
 
 
 def test_version_0360_and_apk_unchanged():
-    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
-    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.40.0" and providers.VERSION == "0.40.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.40.0"
+    assert '#define AppVersion "0.40.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
     assert Path("assets/DeepPhone.apk").stat().st_size == 484651

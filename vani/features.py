@@ -145,6 +145,13 @@ FEATURES: tuple[Feature, ...] = (
             "Automation & Recording", True,
             "Every AI task checkpoints after each step in %LOCALAPPDATA%\\Vani\\tasks; if Deep/PC restarts "
             "mid-task it resumes automatically (up to 3 tries, 24 h) or manually from the dashboard."),
+    Feature("desktop_upgrade", "VANI_DESKTOP_UPGRADE",
+            "Deep Desktop Upgrade (quiet local launches, editable plan + Run gate, typed steps, per-upload approval, $0 routing)",
+            "Automation & Recording", True,
+            "Routes typed/voice commands through the shared local router: exact site launches (Arena/ChatGPT/Qwen/"
+            "DeepSeek/Claude) and 'Hi' run silently with zero planner calls; compound requests open an editable "
+            "Hinglish transcript + numbered plan and wait for Run/deliberate Enter; uploads need a fresh Allow once "
+            "per transfer; role routing allows only local/OpenCode-Go/verified-free providers ($0 extra spend)."),
     # ---- Product polish ----
     Feature("auto_update", "VANI_AUTO_UPDATE", "Automatic update check",
             "Updates, Onboarding & More", True,

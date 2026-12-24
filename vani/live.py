@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v21"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v22"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v21';
+const CACHE = 'deep-portal-v22';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -842,6 +842,20 @@ def snapshot(q: str = "") -> dict:
     return out
 
 
+def _deskflow_snapshot() -> dict:
+    """0.40.0: editable plans/previews + pending approvals for the portal (sanitized metadata only)."""
+    try:
+        from . import deskflow as _df
+        flows = [_df.preview(r) for r in _df.all_flows()[:6]]
+        active = next((f for f in flows if f.get("status") in
+                       ("draft", "ready", "running", "paused", "awaiting_confirmation", "needs_verification")), None)
+        return {"enabled": bool(_df.enabled()), "active": active, "flows": flows,
+                "uploads": [f.get("pending") for f in flows if f.get("pending")],
+                "budget": {"incremental_usd": 0.0, "policy": "local + OpenCode Go + verified free only"}}
+    except Exception as e:
+        return {"enabled": False, "active": None, "flows": [], "uploads": [], "error": str(e)[:120]}
+
+
 def portal_snapshot(days: int = 14) -> dict:
     """Everything the unified portal needs: owner, memory, sources, tasks, audit log, charts, agent info."""
     try:
@@ -849,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v21"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v22"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1134,6 +1148,7 @@ def portal_snapshot(days: int = 14) -> dict:
         out["task_resume"] = _tj.summary()
     except Exception as e:
         out["task_resume"] = {"enabled": False, "counts": {}, "interrupted": [], "recent": [], "error": str(e)[:120]}
+    out["deskflow"] = _deskflow_snapshot()  # 0.40.0 desktop upgrade plans + approvals
     try:
         from . import listener as _listener
         out["mic"] = _listener.mic_status()
@@ -1344,6 +1359,12 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   <section><h2>Live status</h2><div id="cmdStatus"></div></section>
   <section><h2>Active & queued tasks</h2><div id="cmdTasks"></div></section>
  </div>
+ <section id="dfCard"><h2>🧭 Desktop Upgrade — editable plan &amp; Run gate <span class="pill" id="dfPill">—</span></h2>
+  <div class="muted small" style="margin-bottom:6px">Editable Hinglish transcript + numbered plan preview. Kuch bhi execute nahi hota jab tak focused <b>▶ Run plan</b> ya text field ke bahar deliberate Enter na ho. Har upload ke liye alag <b>Allow once</b>. $0 incremental policy: local + OpenCode Go + verified-free only.</div>
+  <textarea id="dfTranscript" rows="3" placeholder="e.g. Open Arena, go to Agent, and prepare a dissertation on ESG reporting from 2000 to 2026…" style="width:100%;box-sizing:border-box" autocomplete="off"></textarea>
+  <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button id="dfDraft" class="btn">Preview plan</button><button id="dfSave" class="btn gray">Save edits</button><button id="dfRun" class="btn good">▶ Run plan</button><button id="dfPause" class="btn gray">Pause</button><button id="dfResume" class="btn gray">Resume</button><button id="dfCancel" class="btn red">Cancel</button></div>
+  <div id="dfMsg"></div><div id="dfSteps" class="small" style="margin-top:8px"></div><div id="dfTimeline" class="muted small" style="margin-top:6px"></div>
+ </section>
 </div>
 
 <div class="tab" id="tab-today">
@@ -2184,12 +2205,49 @@ function renderResume(){
   try{const j=await jfetch('/api/portal/task-resume',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,id})});msg('resumeMsg',j.message||(action+' ok'),j.ok!==false);await refresh()}catch(e){msg('resumeMsg',e.message,false)}
  });
 }
+async function dfAction(action,extra){
+ try{
+  const j=await jfetch('/api/portal/deskflow',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});
+  if(j.deskflow)DATA.deskflow=j.deskflow;msg('dfMsg',j.message||(action+' ok'),j.ok!==false);renderDeskflow();await refresh();return j;
+ }catch(e){msg('dfMsg',e.message,false);return null}
+}
+function renderDeskflow(){
+ const x=DATA.deskflow||{},act=x.active||null,box=document.getElementById('dfSteps'),pill=document.getElementById('dfPill'),tl=document.getElementById('dfTimeline'),ta=document.getElementById('dfTranscript');
+ if(pill){pill.textContent=x.enabled?(act?(act.status+' · v'+(act.revision||1)):'no plan'):'off';pill.className='pill '+(x.enabled?(act?(act.status==='completed'?'done':(act.status==='failed'||act.status==='cancelled'?'err':'warn')):'done'):'warn')}
+ if(ta&&act&&!ta.dataset.touched&&document.activeElement!==ta){ta.value=act.edited_transcript||''}
+ if(!box)return;
+ if(!x.enabled){box.innerHTML='<div class="muted small">Desktop Upgrade off hai — Settings → Features → desktop_upgrade ON karo.</div>';if(tl)tl.textContent='';return}
+ if(!act){box.innerHTML='<div class="muted small">Koi plan nahi — upar request likh kar <b>Preview plan</b> dabao. Known launches (Arena/ChatGPT/Qwen/DeepSeek/Claude) aur “Hi” bina plan ke local chalte hain.</div>';if(tl)tl.textContent='';return}
+ const steps=(act.steps||[]).map(s=>{
+  let extra='';if(s.conditional)extra+=' <span class="pill warn">conditional</span>';
+  if(s.batch){const b=s.batch;extra+=' <span class="pill">batch '+esc((b.completed||0))+'/'+esc((b.total||b.total===0?'?':b.total))+(b.max_words?' · '+esc(b.max_words)+' words':'')+'</span>'}
+  return `<div style="padding:4px 0;border-bottom:1px solid #1e2c46"><b>${esc(s.number)}. ${esc(s.title)}</b> <span class="muted small">[${esc(s.operation)}]</span> ${pill(s.status)}${extra}<div class="muted small">${esc(s.destination||'')}${s.outputs&&s.outputs.length?' → '+esc(s.outputs.join(', ')):''}</div></div>`;
+ }).join('');
+ let pend='';
+ if(act.pending){
+  const p=act.pending;
+  if(p.kind==='upload')pend=`<div class="msg err" style="margin-top:6px">📤 Upload approval: <b>${esc(p.service)}</b> (${esc(p.domain)}) · ${esc(p.filename)} · ${esc(p.size)} bytes · ${esc(p.summary)}<div class="row" style="margin-top:4px"><button class="btn good small" data-df-up="allow_once">Allow once</button><button class="btn gray small" data-df-up="skip">Skip</button><button class="btn red small" data-df-up="cancel">Cancel</button></div></div>`;
+  else if(p.kind==='handoff')pend=`<div class="msg" style="margin-top:6px">✋ Manual step: ${esc(p.message||'Site par step poora karo')} ${p.url?('· '+esc(p.url)):''}<div class="row" style="margin-top:4px"><button class="btn good small" data-df-handoff="1">Confirm ho gaya</button><button class="btn gray small" data-df-handoff="0">Skip</button></div></div>`;
+ }
+ const n=act.step_count||0, c=act.conditional_count||0, rep=act.repeat_estimate?` · <b>${esc(act.repeat_estimate)}</b>`:'';
+ const head=`<div class="muted small" style="margin-bottom:4px">Plan <code>${esc(act.id)}</code> · revision <b>${esc(act.revision)}</b> · ${esc(n)} steps (${esc(c)} conditional)${rep}${act.approved?' · <span class="pill done">approved for run</span>':' · <span class="pill warn">not approved</span>'}</div>`;
+ box.innerHTML=head+steps+pend;
+ box.querySelectorAll('[data-df-up]').forEach(b=>b.onclick=()=>dfAction('upload',{id:act.id,approval_id:act.pending.id,decision:b.dataset.dfUp}));
+ box.querySelectorAll('[data-df-handoff]').forEach(b=>b.onclick=()=>dfAction('handoff',{id:act.id,confirmed:b.dataset.dfHandoff==='1'}));
+ if(tl){const ev=(act.timeline||[]).slice(-10).map(e=>`<div>• <b>${esc(e.kind)}</b> ${e.step_id?'['+esc(e.step_id)+'] ':''}${esc(e.message||'')}</div>`).join('');tl.innerHTML=ev?('<b>Timeline</b>'+ev):''}
+}
+document.getElementById('dfDraft').onclick=async()=>{const ta=document.getElementById('dfTranscript'),text=(ta.value||'').trim();if(!text){msg('dfMsg','Pehle request likho.',false);return}const j=await dfAction('draft',{text});if(j){ta.dataset.touched='';ta.value=(DATA.deskflow.active||{}).edited_transcript||text}};
+document.getElementById('dfSave').onclick=async()=>{const act=(DATA.deskflow||{}).active,ta=document.getElementById('dfTranscript');if(!act){msg('dfMsg','Pehle plan preview banao.',false);return}const j=await dfAction('edit',{id:act.id,text:(ta.value||'').trim()});if(j)ta.dataset.touched=''};
+document.getElementById('dfRun').onclick=async()=>{const act=(DATA.deskflow||{}).active,ta=document.getElementById('dfTranscript');if(!act){msg('dfMsg','Pehle plan preview banao.',false);return}if((ta.value||'').trim()!==(act.edited_transcript||'')){msg('dfMsg','Transcript badla hai — pehle Save edits dabao (purani approval invalid).',false);return}await dfAction('run',{id:act.id,revision:act.revision,method:'run_button'})};
+document.getElementById('dfPause').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('pause',{id:act.id})};
+document.getElementById('dfResume').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('resume',{id:act.id})};
+document.getElementById('dfCancel').onclick=()=>{const act=(DATA.deskflow||{}).active;if(act)dfAction('cancel',{id:act.id})};
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
  document.getElementById('autologin').textContent='Auto-login: '+((d.owner||{}).name||'Deepanshu Sharma');
  document.getElementById('upd').textContent='updated '+new Date().toLocaleTimeString();
- renderCards();renderResume();renderOverview();renderAz();renderCommand();renderToday();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
+ renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
 }
 function renderConnectors(){const b=document.getElementById('connBox');if(!b)return;const m=DATA.mcp_client||{},cs=DATA.connectors||[];const srv=m.servers||[];b.innerHTML=`<div class=\"muted small\">MCP client: ${m.enabled?'<span class=\"pill done\">on</span>':'<span class=\"pill warn\">off</span>'} · external servers: ${srv.length?srv.map(x=>'<code>'+esc(x)+'</code>').join(' '):'koi nahi — <code>Vani/mcp_servers.json</code> me add karo'}</div>`+`<div class=\"muted small\" style=\"margin-top:4px\">Connectors: ${cs.length?cs.map(c=>'<span class=\"pill '+(c.configured?'done':'')+'\">'+esc(c.label||c.id)+'</span>').join(' '):'—'}</div>`+`<div class=\"muted tiny\" style=\"margin-top:4px\">Env keys: SLACK_BOT_TOKEN · NOTION_TOKEN · GITHUB_TOKEN · VANI_TELEGRAM_TOKEN · MCP tools: deep_connector_list / deep_connector_call / deep_mcp_servers</div>`;}
 function renderHistory(){const b=document.getElementById('histBox');if(!b)return;const h=DATA.computer_history||{};const apps=(h.apps||[]).map(a=>`<span class="pill">${esc(a.app)} · ${esc(a.count)}</span>`).join(' ');const items=(h.items||[]).slice(0,10).map(it=>{let tm='';try{tm=new Date(it.ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(e){}return `<div class="task">${esc(tm)} · <b>${esc(it.app||'—')}</b>${it.title?' — '+esc(it.title):''}</div>`}).join('');b.innerHTML=(h.total?`<div style="margin-bottom:6px">${apps}</div>${items}`:'Abhi koi Computer History nahi — collector background me foreground windows record karta hai (private/incognito/password windows skip hote hain).')+`<div class="muted tiny" style="margin-top:6px">Local SQLite only · collector: ${h.collector?'on':'off'} · MCP tool: <code>deep_computer_history</code></div>`;}
@@ -2463,6 +2521,67 @@ class _Handler(BaseHTTPRequestHandler):
                                    (f"#{ident} " if ident else "") + str(res.get("message") or "")[:200],
                                    status="ok" if res.get("ok", True) else "failed", duration_ms=ms)
             return self._send(200, res)
+        if path == "/api/portal/deskflow":
+            from . import deskflow as _df
+            action = str(body.get("action") or "status").strip().lower()
+            fid = str(body.get("id") or "").strip()[:80]
+            ms = round((time.time() - t0) * 1000, 1)
+            try:
+                if action in ("status", "list"):
+                    return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot()})
+                if action in ("draft", "transcript"):
+                    text = str(body.get("text") or "").strip()
+                    if not text:
+                        raise ValueError("Type a request first.")
+                    rec = _df.create_draft(text, source="portal", out_root=str(body.get("out_root") or "") or None,
+                                           settings=body.get("settings") if isinstance(body.get("settings"), dict) else None)
+                    dashboard.record_event("deskflow", "draft preview", f"{rec['id']} rev {rec['revision']} ({len(rec['steps'])} steps)",
+                                           status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot(),
+                                            "message": f"Plan preview ready (revision {rec['revision']}, {len(rec['steps'])} steps). Run dabao."})
+                if action == "edit":
+                    text = str(body.get("text") or "").strip()
+                    if not text:
+                        raise ValueError("Transcript is empty.")
+                    rec = _df.edit_transcript(fid, text)
+                    dashboard.record_event("deskflow", "transcript edited", f"{fid} rev {rec['revision']} (approval invalidated)",
+                                           status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot(),
+                                            "message": f"Transcript saved; revision {rec['revision']} — Run dabao."})
+                if action in ("approve", "run"):
+                    rec0 = _df.load_flow(fid)
+                    if not rec0:
+                        raise ValueError("Plan not found.")
+                    rev = body.get("revision")
+                    rev = rec0["revision"] if rev in (None, "") else int(rev)
+                    meth = str(body.get("method") or ("run_button" if action == "run" else "run_button")).strip().lower()
+                    _df.approve_run(fid, rev, method=meth)
+                    if action == "run":
+                        out = _df.run_flow(fid)
+                        dashboard.record_event("deskflow", "run approved", f"{fid} rev {rec0['revision']} -> {out.get('status')}",
+                                               status="ok", duration_ms=round((time.time() - t0) * 1000, 1))
+                        return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot(),
+                                                "message": f"Run: {out.get('status')}. {out.get('pending', {}).get('message', '') if out.get('pending') else ''}".strip()})
+                    dashboard.record_event("deskflow", "plan approved", f"{fid} rev {rec0['revision']}", status="ok", duration_ms=ms)
+                    return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot(),
+                                            "message": f"Revision {rec0['revision']} approved — Run dabao."})
+                if action == "pause":
+                    _df.pause_flow(fid)
+                elif action == "resume":
+                    _df.resume_flow(fid)
+                elif action == "cancel":
+                    _df.cancel_flow(fid)
+                elif action == "handoff":
+                    _df.resolve_handoff(fid, confirmed=bool(body.get("confirmed")), selected_file=body.get("selected_file"))
+                elif action == "upload":
+                    _df.resolve_upload(fid, str(body.get("approval_id") or ""), str(body.get("decision") or ""))
+                else:
+                    raise ValueError(f"Unknown deskflow action: {action}")
+                dashboard.record_event("deskflow", action, fid or "-", status="ok", duration_ms=ms)
+                return self._send(200, {"ok": True, "deskflow": _deskflow_snapshot(), "message": f"Plan {action}: ok."})
+            except Exception as e:
+                dashboard.record_event("deskflow", action, str(e)[:200], status="failed", duration_ms=ms)
+                return self._send(400, {"ok": False, "error": str(e)[:220], "deskflow": _deskflow_snapshot()})
         if path == "/api/portal/pause":
             from . import trust
             paused = bool(body.get("paused"))

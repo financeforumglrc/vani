@@ -1,6 +1,6 @@
-"""0.39.0 — Live Task Mirror + fast phone mode: phone auto-streams its screen to the PC dashboard while a task
+"""0.40.0 — Live Task Mirror + fast phone mode: phone auto-streams its screen to the PC dashboard while a task
 runs (source=phone_task, mirror=true, screen kept on with Deep:mirror wake lock), stops when the task ends,
-PC/user can take over; faster PC-loop/local action pacing; APK 0.32.3 (19); 53 features, portal-v21.
+PC/user can take over; faster PC-loop/local action pacing; APK 0.32.3 (19); 53 features, portal-v22.
 """
 from __future__ import annotations
 
@@ -62,9 +62,9 @@ def _http(base, path, method="GET", data=None, token=None, timeout=15):
 
 # ---------------- version + artifacts + source markers ----------------
 def test_version_0390_apk_0323_and_mirror_markers():
-    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
-    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.40.0" and providers.VERSION == "0.40.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.40.0"
+    assert '#define AppVersion "0.40.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -211,12 +211,12 @@ def test_live_portal_snapshot_and_ui_mirror(iso):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.39.0" and data["portal"] == "portal-v21"
+        assert st == 200 and data["version"] == "0.40.0" and data["portal"] == "portal-v22"
         sw = data["remote"]["phone"]["screen_watch"]
         assert sw["watch"] is True and sw["mirror"] is True and sw["source"] == "phone_task"
         assert sw["frames"] == 1 and sw["device"] == "Test Phone" and "mirror_since" in sw
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v21" in raw.decode() and "deep-portal-v20" not in raw.decode()
+        assert st == 200 and "deep-portal-v22" in raw.decode() and "deep-portal-v20" not in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ("LIVE - TASK MIRROR", "task mirror ON", "Live task mirror", "psMeta(sw)"):
@@ -274,4 +274,4 @@ def test_android_agent_status_still_clean_with_mirror_absent():
         assert st["goal"] == "Reels chalao" and st["steps"] == 3 and st["resumable"] is None
     finally:
         android_agent.reset_for_tests()
-    assert len(features.FEATURES) == 53
+    assert len(features.FEATURES) == 54

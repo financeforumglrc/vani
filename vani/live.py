@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v22"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v23"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v22';
+const CACHE = 'deep-portal-v23';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v22"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v23"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()

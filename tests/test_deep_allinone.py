@@ -147,10 +147,10 @@ def test_portal_v5_html_tabs_and_safe_snapshots(store, monkeypatch):
     assert secret_oc not in page and tg_secret not in page and wa_secret not in page
 
     st, sw, _ = _http(port, "/sw.js")
-    assert st == 200 and b"deep-portal-v22" in sw
+    assert st == 200 and b"deep-portal-v23" in sw
 
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v22"
+    assert st == 200 and data["portal"] == "portal-v23"
     assert data["version"] == importlib.import_module("vani").__version__
     assert len(data["features_detail"]) == 54
     assert {"id", "label", "group", "env", "default", "enabled", "help"} <= set(data["features_detail"][0])

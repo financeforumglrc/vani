@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -27,8 +28,8 @@ SESSION = uuid.uuid4().hex
 
 # ------------------------------------------------------------------ services & aliases
 SERVICES: dict[str, dict] = {
-    "arena": {"id": "arena", "name": "Arena (LM Arena)", "url": "https://arena.ai/",
-              "agent_url": "https://arena.ai/agent", "policy": "manual_handoff",
+    "arena": {"id": "arena", "name": "Arena (LM Arena)", "url": "https://lmarena.ai/",
+              "agent_url": "https://lmarena.ai/agent", "policy": "manual_handoff",
               "note": "Website terms restrict automated access; Agent Mode is a visible user handoff."},
     "chatgpt": {"id": "chatgpt", "name": "ChatGPT", "url": "https://chatgpt.com/",
                 "policy": "manual_handoff", "note": "Consumer chat stays a launch/manual handoff."},
@@ -46,6 +47,8 @@ ALIASES = {
     "arena": "arena", "lm arena": "arena", "lmarena": "arena", "lma arena": "arena", "l m arena": "arena",
     "l.m. arena": "arena", "elemarina": "arena", "elemarina ai": "arena", "एलेमरीना": "arena",
     "एल एम एरिना": "arena", "एरिना": "arena", "lm-arena": "arena", "lm_arena": "arena",
+    "lmarena.ai": "arena", "lm arena.ai": "arena", "lm arena ai": "arena", "lmarena ai": "arena",
+    "llm arena": "arena", "ll arena": "arena",
     "chatgpt": "chatgpt", "chat gpt": "chatgpt", "chat g p t": "chatgpt", "gpt chat": "chatgpt",
     "openai chatgpt": "chatgpt", "चैट जी पी टी": "chatgpt", "चैटजीपीटी": "chatgpt",
     "qwen": "qwen", "qwen chat": "qwen", "क्वेन": "qwen", "क्वेन चैट": "qwen",
@@ -312,6 +315,13 @@ OPERATIONS: dict[str, dict] = {
                        "required": ()},
     "document.render": {"title": "Render Word and PDF outputs", "foreground": False, "transfer": False,
                         "required": ("outputs",)},
+    # 0.41.0: repeatable Arena Agent Mode search -> download -> deliver to phone (site steps stay manual handoff)
+    "arena.prepare_prompt": {"title": "Prepare Arena prompt", "foreground": False, "transfer": False,
+                             "required": ("query",)},
+    "file.import_download": {"title": "Import downloaded file", "foreground": False, "transfer": False,
+                             "required": ()},
+    "file.deliver_phone": {"title": "Deliver file to phone / Files tab", "foreground": False, "transfer": False,
+                           "required": ()},
     "manual.review": {"title": "Manual review", "foreground": False, "transfer": False, "required": ()},
 }
 
@@ -380,11 +390,84 @@ def validate_steps(steps: list[dict]) -> list[dict]:
 # ------------------------------------------------------------------ recipes / planning
 def detect_recipe(text: str) -> str | None:
     norm = normalize(text)
+    # Repeated LM Arena task: search + download/deliver. Check before the ESG recipe so "Arena se ESG ... search ... PDF"
+    # becomes the Arena workflow, while "Open Arena ... prepare a dissertation on ESG" still selects the ESG recipe.
+    if (re.search(r"\b(?:arena|lmarena|lm arena|lmarena\.ai|llm arena)\b", norm)
+            and re.search(r"\b(?:search|dhoondo|dhoondh|khojo|query|research\s+karo)\b", norm)
+            and re.search(r"\b(?:download|file|phone|mobile|device|bhej\w*|la\s*do|pdf|word|excel|xlsx|docx|ppt|presentation)\b", norm)):
+        return "arena_search_download"
     if re.search(r"\besg\b", norm) and re.search(r"\b(?:reporting|report|dissertation|research|draft|2000|2026)\b", norm):
         return "esg_reporting_2000_2026"
     if re.search(r"\bdissertation\b", norm) and re.search(r"\b(?:research|draft|arena|word|pdf|report)\b", norm):
         return "esg_reporting_2000_2026"
     return None
+
+
+def _parse_arena_params(text: str, overrides: dict | None = None) -> dict:
+    raw = str(text or "")
+    norm = normalize(raw)
+    q = norm
+    # remove wake/launch words around the query
+    q = re.sub(r"^(?:please\s+)?(?:open\s+)?(?:lmarena|lm arena|lmarena\.ai|arena|llm arena)(?:\.ai)?(?:\s+(?:agent(?:\s+mode)?|me|mein|par|pe|se|from|on))?\s*", "", q).strip()
+    q = re.sub(r"\b(?:search|research|query|dhoondo|dhoondh|khojo|find)\b(?:\s+(?:for|karo|kar\s+do|kro))?", " ", q)
+    q = re.sub(r"\b(?:and|aur|then|phir)?\s*(?:download|file|pdf|word|excel|xlsx|docx|ppt|phone|mobile|device|bhej\w*|bhejo|bhej\s*do|la\s*do|kar\s*do|karo|kro)\b.*$", " ", q)
+    q = re.sub(r"\s+", " ", q).strip(" .,-:;")
+    if not q or len(q) < 2:
+        q = re.sub(r"\s+", " ", re.sub(r"\b(?:arena|lmarena|search|download|phone|bhejo|karo)\b", " ", norm)).strip(" .,-") or norm
+    try:  # keep the user's original casing in the prepared query when possible
+        _m = re.search(r"\s+".join(re.escape(w) for w in q.split()), raw, re.I)
+        if _m:
+            q = _m.group(0)
+    except Exception:
+        pass
+    fmt = "PDF/Word/Excel (jo mile)"
+    if re.search(r"\bpdf\b", norm):
+        fmt = "PDF"
+    elif re.search(r"\b(?:excel|xlsx|spreadsheet|sheet)\b", norm):
+        fmt = "Excel (XLSX)"
+    elif re.search(r"\b(?:word|docx|doc)\b", norm):
+        fmt = "Word (DOCX)"
+    elif re.search(r"\b(?:ppt|powerpoint|pptx|presentation)\b", norm):
+        fmt = "PowerPoint (PPTX)"
+    prompt = (f"Research and answer this request: {q}. Provide a thorough, well-structured answer with sources, "
+              f"and create a downloadable {fmt} file with the result.")
+    params = {"query": q[:400], "output_format": fmt, "prompt": prompt,
+              "downloads_dir": str(Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Downloads"),
+              "since": time.time(), "title": f"Arena search: {q[:60]}"}
+    if overrides:
+        for k, v in overrides.items():
+            if k in params and v not in (None, ""):
+                params[k] = v
+        if overrides.get("query"):
+            params["prompt"] = (f"Research and answer this request: {params['query']}. Provide a thorough, well-structured "
+                                f"answer with sources, and create a downloadable {params['output_format']} file with the result.")
+    return params
+
+
+def build_arena_steps(params: dict) -> list[dict]:
+    return [
+        {"id": "prepare_prompt", "operation": "arena.prepare_prompt", "title": "Prepare Arena prompt (clipboard-ready)",
+         "inputs": {"query": params.get("query"), "format": params.get("output_format", "PDF/Word/Excel"),
+                    "prompt": params.get("prompt")},
+         "outputs": ["arena_prompt.txt"]},
+        {"id": "open_arena", "operation": "site.open", "title": "Open LM Arena Agent Mode",
+         "depends_on": ["prepare_prompt"],
+         "inputs": {"url": SERVICES["arena"].get("agent_url") or "https://lmarena.ai/agent", "service": "arena"},
+         "outputs": ["arena_tab"]},
+        {"id": "arena_handoff", "operation": "site.manual_handoff", "title": "Submit prompt on Arena & download the file",
+         "depends_on": ["open_arena"],
+         "inputs": {"service": "arena", "url": "https://lmarena.ai/agent", "brief": "arena_prompt.txt",
+                    "message": "Arena Agent Mode me prompt paste/submit karo. Answer ready hone par PDF/Word/Excel download karo, "
+                               "phir Confirm dabao (ya downloaded file select karo)."},
+         "outputs": ["downloaded_file"], "success": "user_selected_and_verified_download"},
+        {"id": "import_download", "operation": "file.import_download", "title": "Import newest downloaded file",
+         "depends_on": ["arena_handoff"],
+         "inputs": {"downloads_dir": params.get("downloads_dir"), "since": params.get("since")},
+         "outputs": ["imported_file"]},
+        {"id": "deliver_phone", "operation": "file.deliver_phone", "title": "Deliver file to phone (Files tab + notification)",
+         "depends_on": ["import_download"], "inputs": {"artifact": "imported_file"},
+         "outputs": ["phone_file"]},
+    ]
 
 
 def _parse_esg_params(text: str, overrides: dict | None = None) -> dict:
@@ -488,6 +571,11 @@ def _build_steps(transcript: str, *, recipe_id: str | None = None, planner=None,
         params["source_path"] = source_path or params.get("source_path")
         steps = build_esg_steps(params, source_path=source_path or params.get("source_path"))
         return recipe, validate_steps(steps), params, "recipe"
+    if recipe == "arena_search_download":
+        params = _parse_arena_params(transcript, settings)
+        params["source_path"] = source_path or params.get("source_path")
+        steps = build_arena_steps(params)
+        return recipe, validate_steps(steps), params, "recipe"
     if planner is not None:
         raw_steps = planner(transcript)
         return None, validate_steps(raw_steps), dict(settings or {}), "planner"
@@ -589,6 +677,7 @@ def preview(rec_or_id: dict | str) -> dict:
             "destination": s.get("destination"), "data_class": s.get("data_class"),
             "conditional": bool(s.get("conditional")), "status": s.get("status") or "pending",
             "batch": batch, "success": s.get("success"), "evidence": s.get("evidence"),
+            "error": ((s.get("result") or {}) if isinstance(s.get("result"), dict) else {}).get("error", ""),
         })
     cond = sum(1 for s in steps_out if s["conditional"])
     batch_max = next((int(s["batch"].get("max_words")) for s in steps_out
@@ -1209,6 +1298,94 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         rs = _atomic_write_text(_artifact_dir(rec) / "review-summary.md", "\n".join(summary) + "\n")
         rec.setdefault("outputs", {}).update({"docx": out["docx"], "pdf": out["pdf"], "review_summary": str(rs)})
         return {"status": "done", "evidence": {**out, "review_summary": str(rs), "words": word_count(md)}}
+    if op == "arena.prepare_prompt":
+        prompt = str(inputs.get("prompt") or f"Research and answer: {inputs.get('query')}. Provide a downloadable file.")[:4000]
+        pf = _atomic_write_text(work / "arena-prompt.txt", prompt)
+        copied = False
+        try:  # clipboard is a convenience only; failure never blocks the plan
+            import win32clipboard
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardText(prompt, win32clipboard.CF_UNICODETEXT)
+                copied = True
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            copied = False
+        return {"status": "done", "evidence": {"prompt_file": str(pf), "clipboard": copied,
+                                               "query": str(inputs.get("query") or "")[:200],
+                                               "format": str(inputs.get("format") or "")}}
+    if op == "file.import_download":
+        params = rec.get("params") or {}
+        src = inputs.get("source_path") or params.get("source_path")
+        if not src:
+            for s in reversed(rec.get("steps") or []):
+                if s.get("operation") == "site.manual_handoff" and s.get("status") == "done":
+                    sf = (s.get("evidence") or {}).get("selected_file")
+                    if sf:
+                        src = sf
+                        break
+        allowed = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".csv", ".pptx", ".ppt", ".txt", ".md", ".zip", ".rtf", ".odt"}
+        if not src:
+            dl = Path(str(inputs.get("downloads_dir") or params.get("downloads_dir") or
+                          (Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Downloads")))
+            since = float(inputs.get("since") or rec.get("created") or 0.0) - 5.0
+            cands = []
+            if dl.is_dir():
+                for p in dl.iterdir():
+                    try:
+                        if (p.is_file() and p.suffix.lower() in allowed and p.stat().st_size > 0
+                                and p.stat().st_mtime >= since):
+                            cands.append(p)
+                    except OSError:
+                        continue
+            if not cands:
+                raise DeskflowError("Downloads me nayi PDF/Word/Excel file nahi mili — Arena me file download karke Confirm dabao.")
+            src = str(max(cands, key=lambda p: p.stat().st_mtime))
+        p = Path(str(src))
+        if not p.is_file():
+            raise DeskflowError(f"downloaded file nahi mili: {p}")
+        if p.suffix.lower() not in allowed:
+            raise DeskflowError(f"file type supported nahi: {p.suffix}")
+        imp_dir = work / "downloads"; imp_dir.mkdir(parents=True, exist_ok=True)
+        dest = imp_dir / p.name
+        shutil.copy2(p, dest)
+        blob = dest.read_bytes()
+        ev = {"source_file": str(p), "imported_file": str(dest), "filename": p.name, "size": len(blob),
+              "fingerprint": hashlib.sha256(blob).hexdigest()}
+        _atomic_write_text(work / "download-manifest.json", json.dumps(ev, ensure_ascii=False, indent=1))
+        return {"status": "done", "evidence": ev}
+    if op == "file.deliver_phone":
+        imp = _find_evidence(rec, "file.import_download")
+        src = imp.get("imported_file") or imp.get("source_file")
+        if not src or not Path(src).is_file():
+            raise DeskflowError("deliver karne ke liye imported file nahi mili")
+        p = Path(src)
+        try:
+            from . import phone as _phone
+            dest_dir = Path(_phone.FILES_DIR)
+        except Exception:
+            dest_dir = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Downloads" / "DeepPhone"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / p.name
+        tmp = dest_dir / (p.name + ".tmp")
+        shutil.copy2(p, tmp); tmp.replace(dest)
+        ev = {**imp, "phone_file": str(dest), "phone_size": dest.stat().st_size}
+        rec.setdefault("outputs", {}).update({"downloaded_file": str(imp.get("source_file") or src),
+                                              "imported_file": str(src),
+                                              "phone_file": str(dest), "filename": p.name})
+        try:
+            _phone.notify("File ready", f"{p.name} — Phone app → Files tab me download karo.")
+        except Exception:
+            pass
+        try:
+            from . import dashboard as _dash
+            _dash.record_event("deskflow", "file delivered", f"{p.name} ({ev['phone_size']} bytes) → phone Files tab",
+                               status="ok")
+        except Exception:
+            pass
+        return {"status": "done", "evidence": ev}
     if op == "site.upload":
         return {"status": "awaiting_confirmation", "transfer": {"step_id": step["id"], "service": inputs.get("service"),
                                                                "domain": inputs.get("domain")}}

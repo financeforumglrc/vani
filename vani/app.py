@@ -299,6 +299,14 @@ class Worker(threading.Thread):
         if called and SLEEP.fullmatch(words.strip(" .!")):
             self.close_talk("you said so")
             return
+        if words:
+            try:  # 0.40.0: greeting/launch/draft/flow commands handled locally, never opening/acking via Gemini Live
+                from . import deskflow
+                if deskflow.enabled() and deskflow.route(words).get("kind") not in (None, "passthrough"):
+                    self._dispatch(words)
+                    return
+            except Exception as e:
+                print(f"[deskflow] wake route: {type(e).__name__}: {e}")
         if called:
             expanded = self._alias(words)
             if expanded:

@@ -1,4 +1,4 @@
-"""0.40.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
+"""0.41.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
 typed step registry, per-upload Allow once approvals, foreground serialization, durable resume, zero-extra-cost
 role routing, parallel bounded workers, local multilingual ASR profiles and the ESG reporting fixture recipe."""
 from __future__ import annotations
@@ -41,7 +41,8 @@ def test_greeting_and_exact_launch_aliases_are_quiet_and_zero_planner():
     assert both["kind"] == "launch" and both["services"] == ["chatgpt", "qwen"]
     assert both["urls"] == ["https://chatgpt.com/", "https://chat.qwen.ai/"]
     agent = df.route("Arena Agent Mode kholo")
-    assert agent["kind"] == "launch" and agent["urls"] == ["https://arena.ai/agent"]
+    assert agent["kind"] == "launch" and agent["urls"] == ["https://lmarena.ai/agent"]
+    assert df.route("lmarena.ai kholo")["urls"] == ["https://lmarena.ai/"]
     # unknown/ambiguous names never launch
     assert df.route("open My Bank")["kind"] == "passthrough"
     assert df.route("open Arena then prepare a research plan")["kind"] == "draft"
@@ -85,7 +86,7 @@ def test_compound_request_enters_draft_and_never_partially_executes():
 
 
 def test_quick_aliases_and_planner_validation():
-    assert quick.parse("open LM Arena") == ("sites", ["https://arena.ai/"])
+    assert quick.parse("open LM Arena") == ("sites", ["https://lmarena.ai/"])
     assert quick.parse("Qwen kholo") == ("sites", ["https://chat.qwen.ai/"])
     assert quick.parse("Claude open karo") == ("sites", ["https://claude.ai/"])
     # planner steps are validated and untrusted permission/approval fields stripped
@@ -420,7 +421,7 @@ def test_deskflow_portal_api_and_card(monkeypatch, tmp_path, env_sandbox):
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["portal"] == "portal-v22" and data["deskflow"]["enabled"] is True
+        assert st == 200 and data["portal"] == "portal-v23" and data["deskflow"]["enabled"] is True
         for k in ("active", "flows", "uploads", "budget"):
             assert k in data["deskflow"]
         # draft preview through API never runs anything until focused Run approval
@@ -454,11 +455,90 @@ def test_deskflow_portal_api_and_card(monkeypatch, tmp_path, env_sandbox):
         live.stop()
 
 
+def test_arena_search_download_recipe_fixture_and_manual_handoff_delivery(tmp_path, monkeypatch):
+    from vani import phone
+    dl = tmp_path / "Downloads"; dl.mkdir()
+    phone_dir = tmp_path / "PhoneFiles"
+    monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
+    notes = []
+    monkeypatch.setattr(phone, "notify", lambda title, msg: notes.append((title, msg)))
+    # 1) fixture run: prompt prepared + open Arena Agent Mode + manual handoff + import chosen PDF + deliver to phone Files
+    rec = df.create_draft("Arena se ESG reporting 2025 search karo aur PDF download karke phone par bhejo",
+                          source="typed", settings={"downloads_dir": str(dl)})
+    p = df.preview(rec)
+    assert p["recipe_id"] == "arena_search_download" and p["step_count"] == 5
+    assert rec["params"]["query"] == "ESG reporting 2025" and rec["params"]["output_format"] == "PDF", rec["params"]
+    assert "Research and answer this request: ESG reporting 2025" in rec["params"]["prompt"]
+    pdf = dl / "esg-result.pdf"; pdf.write_bytes(b"%PDF-1.4 test arena result\n")
+    df.approve_run(rec["id"], rec["revision"], method="run_button")
+    out = df.run_flow(rec["id"], adapters=df.DefaultAdapters(fixture=True), fixture=True, fixture_source=str(pdf))
+    assert out["status"] == "completed", [(s["id"], s["status"]) for s in out["steps"]]
+    assert out["outputs"]["downloaded_file"] == str(pdf) and Path(out["outputs"]["phone_file"]).is_file()
+    delivered = Path(out["outputs"]["phone_file"])
+    assert delivered.read_bytes() == pdf.read_bytes() and delivered.parent == phone_dir and delivered.name == "esg-result.pdf"
+    assert notes and "esg-result.pdf" in notes[-1][1] and "Files" in notes[-1][1]
+    steps = {s["id"]: s for s in out["steps"]}
+    assert steps["prepare_prompt"]["evidence"]["prompt_file"] and "query" in steps["prepare_prompt"]["evidence"]
+    assert steps["open_arena"]["evidence"]["opened"] == "https://lmarena.ai/agent"
+    assert steps["arena_handoff"]["evidence"]["selected_file"] == str(pdf)
+    assert steps["deliver_phone"]["evidence"]["filename"] == "esg-result.pdf"
+
+    # 2) non-fixture: manual handoff pauses, then auto-detects newest new download in Downloads and delivers it
+    dl2 = tmp_path / "Downloads2"; dl2.mkdir()
+    rec2 = df.create_draft("LM Arena me climate finance 2026 search karo aur Excel download karke phone par bhejo",
+                           source="voice", settings={"downloads_dir": str(dl2)})
+    assert rec2["params"]["output_format"] == "Excel (XLSX)" and "climate finance 2026" in rec2["params"]["query"], rec2["params"]
+    (dl2 / "old.pdf").write_bytes(b"%PDF old"); os.utime(dl2 / "old.pdf", (time.time() - 3600, time.time() - 3600))
+    df.approve_run(rec2["id"], rec2["revision"], method="focused_enter")
+    calls = []
+    out2 = df.run_flow(rec2["id"], adapters=df.DefaultAdapters(fixture=False, recorder=calls), fixture=False)
+    assert out2["status"] == "awaiting_confirmation" and out2["pending"]["kind"] == "handoff"
+    assert any(c["op"] == "open_url" and c["url"] == "https://lmarena.ai/agent" for c in calls)
+    # user downloads a fresh xlsx and confirms without selecting a file → watcher imports newest (not old.pdf)
+    fresh = dl2 / "climate-finance.xlsx"; fresh.write_bytes(b"PK\x03\x04 fake xlsx data")
+    os.utime(fresh, (time.time() + 2, time.time() + 2))
+    df.resolve_handoff(rec2["id"], confirmed=True, selected_file="")
+    out3 = df.run_flow(rec2["id"], adapters=df.DefaultAdapters(fixture=False, recorder=calls), fixture=False)
+    assert out3["status"] == "completed", [(s["id"], s["status"]) for s in out3["steps"]]
+    assert out3["outputs"]["filename"] == "climate-finance.xlsx" and out3["outputs"]["downloaded_file"] == str(fresh)
+    assert (phone_dir / "climate-finance.xlsx").read_bytes() == fresh.read_bytes()
+
+
+def test_arena_recipe_without_download_gives_honest_error(tmp_path, monkeypatch):
+    from vani import phone
+    monkeypatch.setattr(phone, "FILES_DIR", tmp_path / "PhoneFiles")
+    monkeypatch.setattr(phone, "notify", lambda *a, **k: None)
+    dl = tmp_path / "EmptyDownloads"; dl.mkdir()
+    rec = df.create_draft("Arena se unique topic 2026 search karo aur word file phone par bhejo",
+                          settings={"downloads_dir": str(dl)})
+    assert rec["recipe_id"] == "arena_search_download" and rec["params"]["output_format"].startswith("Word")
+    df.approve_run(rec["id"], rec["revision"], method="run_button")
+    out = df.run_flow(rec["id"], adapters=df.DefaultAdapters(fixture=True), fixture=True, fixture_source="")
+    # no downloaded file provided and Downloads empty → failed at import with clear message, nothing delivered
+    assert out["status"] == "failed" or any(s["status"] == "failed" for s in out["steps"])
+    imp = next(s for s in out["steps"] if s["id"] == "import_download")
+    assert imp["status"] == "failed" and ("nahi mili" in str(imp.get("error", "")) or "nahi mili" in str((imp.get("result") or {}).get("error", "")))
+
+
+def test_fast_voice_config_base_multilingual_auto_language(env_sandbox, monkeypatch):
+    from vani import config
+    monkeypatch.delenv("VANI_LANGUAGE", raising=False)
+    monkeypatch.setenv("VANI_WHISPER_MODEL", "small.en")
+    monkeypatch.setenv("VANI_WHISPER_BEAM", "1")
+    monkeypatch.setenv("VANI_ASR_PROFILE", "fast_cpu")
+    monkeypatch.setenv("VANI_LISTEN", "local")
+    cfg = config.load_config()
+    assert cfg.whisper_model == "small" and cfg.language is None and cfg.listen_engine == "local"
+    monkeypatch.setenv("VANI_LANGUAGE", "en")
+    cfg2 = config.load_config()
+    assert cfg2.language == "en" and cfg2.whisper_model == "small"
+
+
 def test_version_040_release_feature_and_integration_markers(env_sandbox, monkeypatch):
     import vani
     from vani import config, providers
-    assert vani.__version__ == "0.40.0" and providers.VERSION == "0.40.0"
-    assert '#define AppVersion "0.40.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.41.0" and providers.VERSION == "0.41.0"
+    assert '#define AppVersion "0.41.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19" and meta["size"] == 484651
     assert "desktop_upgrade" in features.BY_ID and features.BY_ID["desktop_upgrade"].env == "VANI_DESKTOP_UPGRADE"
@@ -471,7 +551,7 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
                    "quiet: bool = False"):
         assert marker in app_src, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v22", "deep-portal-v22", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
+    for marker in ("portal-v23", "deep-portal-v23", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
                    'id="dfCard"', 'id="dfTranscript"', 'id="dfRun"', "renderDeskflow()", "Allow once"):
         assert marker in live_src, marker
     env = dict(os.environ)
@@ -480,6 +560,6 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
     env["PYTHON_DOTENV_DISABLED"] = "1"
     monkeypatch.delenv("VANI_LANGUAGE", raising=False)
     cfg = config.load_config()
-    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.40.0 fast path
+    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.41.0 fast path
     assert config.load_config is not None
     assert ".env.example" and "VANI_DESKTOP_UPGRADE=true" in Path(".env.example").read_text(encoding="utf-8")

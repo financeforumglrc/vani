@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.40.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.41.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,24 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.41.0 (Fast local voice model + repeatable LM Arena search→download→phone delivery): `base` multilingual Whisper downloaded + local command listening ~1.3 s warm, LM Arena `lmarena.ai` recipe (prompt prepared → Agent Mode manual handoff → newest downloaded PDF/Word/Excel auto-import → phone Files tab + notification); Obscura v0.2.9 installed as external tool
+
+- **Fast local voice (`base` multilingual, local listening):**
+  - Downloaded/verified the multilingual faster-whisper **`base`** model into the local HuggingFace cache (the earlier `small` model was 4–6 s warm on this Intel UHD laptop). Benchmark on this PC (synthetic English/Hinglish commands, CPU INT8, beam 1): **base 1.26–1.40 s warm (load 2.4 s)** vs **small 4.0–6.0 s warm (load 4.9–16.7 s)** — roughly **3–4× faster** with comparable command accuracy.
+  - Local `.env` (and `.env.example` defaults) updated for speed: `VANI_LISTEN=local` (commands are recognized locally; Gemini Live conversation remains available separately), `VANI_WHISPER_MODEL=base`, `VANI_WHISPER_BEAM=1`, `VANI_LANGUAGE=` (auto multilingual Hindi/Hinglish/English), `VANI_ASR_PROFILE=fast_cpu`. `vani/voice.py`/config still honor explicit overrides; fallback `small` stays cached.
+  - Wake/typed local routes (greeting/launch/plan/status) are handled **before** opening Gemini Live (`_on_wake` + `type_command` bypass), so “Hey Deep, hi / LM Arena kholo / plan” never waits for a cloud conversation ack.
+- **Repeatable LM Arena task — `arena_search_download` recipe (`vani/deskflow.py`):**
+  - Say/type: **“Arena se `<query>` search karo aur PDF/Word/Excel download karke phone par bhejo”** (or “LM Arena me `<query>` …”). Router detects `arena/lmarena/lm arena/lmarena.ai` + search + file/phone intent → editable draft plan with 5 numbered steps:
+    1. `prepare_prompt` — prepares a research prompt with your query + requested output format (`PDF` / `Word` / `Excel` / `PowerPoint` / generic) and copies it to the clipboard (prompt file also saved in the flow work folder).
+    2. `open_arena` — opens **`https://lmarena.ai/agent`** (Agent Mode; `lmarena.ai` aliases added to services + quick parser; plain “LM Arena kholo” opens `https://lmarena.ai/`).
+    3. `arena_handoff` — **manual handoff** (site terms restrict automated access): paste/submit the prompt in Agent Mode, download the resulting PDF/Word/Excel, then press **Confirm ho gaya** in the Desktop Upgrade card (or select the file).
+    4. `import_download` — picks the selected file, or scans your `Downloads` folder for the newest new `.pdf/.docx/.xlsx/.pptx/.csv/.txt/.zip` created after the task started; copies it into the flow work folder, records SHA-256 + size. If no new file: honest error “Downloads me nayi PDF/Word/Excel file nahi mili…”.
+    5. `deliver_phone` — copies the file atomically to **`Downloads\DeepPhone`** (the phone app's **Files** tab), sends a phone notification “File ready — Phone app → Files tab me download karo”, and shows the downloaded/phone paths in the plan outputs/timeline (PC dashboard + phone Files tab — dono jagah).
+  - Repeatable with any new query — each run gets its own plan/output; history stays in the dashboard. Fixture regression covers PDF + Excel + watcher + missing-file error; manual handoff/confirm keeps compliance with Arena's terms.
+- **Obscura v0.2.9 (optional external tool, installed on this PC):** official Windows x64 release `h4ckf0r0day/obscura` SHA-256 verified (`3f0b770e…9554e9`) → `%LOCALAPPDATA%\Programs\Obscura`, user PATH; `obscura fetch https://example.com --eval "document.title"` works. Not bundled in Deep installer/repo.
+- **Tests/verification:** `tests/test_deep_044.py` now **18 tests** (added Arena recipe fixture + manual-handoff download watcher delivery to phone + missing-download honest error + fast multilingual config). Full offline pytest **831 passed** · UI smoke **PASS** · live portal E2E **89/89** (final live checks below) · versions 0.41.0 / portal-v23; APK unchanged 0.32.3 (19) 484,651 bytes.
+- **Honest limits:** Arena Agent Mode submission and file download remain **manual** (no automated site queries/upload; terms/anti-bot respected). Phone delivery is the existing Deep Phone **Files** tab pull (copy in `Downloads\DeepPhone` + notification); phone must be paired/reachable (LAN or tunnel) and user taps Download in Files tab. Voice benchmark used synthetic SAPI audio, not your live microphone; real microphone/Vulkan GPU measurements remain pending. Live `Obscura` installed outside installer; not a Deep dependency.
 
 ## New in 0.40.0 (Deep Desktop Upgrade — quiet local router, editable plan + Run gate, typed steps + per-upload Allow once, $0 role routing, ASR profiles, ESG reporting recipe): **54 features**, portal-v22; APK unchanged 0.32.3 (19)
 
@@ -2439,7 +2457,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.40.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.41.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

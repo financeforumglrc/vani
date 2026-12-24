@@ -37,8 +37,9 @@ SITES = {
     "quora": "quora.com", "medium": "medium.com", "telegram": "web.telegram.org",
     "outlook": "outlook.live.com", "teams": "teams.microsoft.com", "microsoft teams": "teams.microsoft.com",
     "zoom": "zoom.us", "canva": "canva.com", "notion": "notion.so",
-    # 0.40.0 Desktop Upgrade: saved local launch aliases (service registry in vani/deskflow.py)
-    "arena": "arena.ai", "lm arena": "arena.ai", "lmarena": "arena.ai", "elemarina": "arena.ai",
+    # 0.40.0/0.41.0 Desktop Upgrade: saved local launch aliases (service registry in vani/deskflow.py)
+    "arena": "lmarena.ai", "lm arena": "lmarena.ai", "lmarena": "lmarena.ai", "lmarena.ai": "lmarena.ai",
+    "elemarina": "lmarena.ai", "llm arena": "lmarena.ai",
     "claude": "claude.ai", "qwen": "chat.qwen.ai", "deepseek": "chat.deepseek.com",
     "stealthwriter": "stealthwriter.ai",
 }

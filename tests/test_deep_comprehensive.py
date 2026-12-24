@@ -129,7 +129,7 @@ def test_portal_pwa_manifest_sw_icons_mobile_ui_and_range(store):
         assert {i["sizes"] for i in man["icons"]} == {"192x192", "512x512"}
         assert "manifest+json" in hdrs.get("Content-Type", "")
         st, sw, hdrs = _http(port, "/sw.js")
-        assert st == 200 and "deep-portal-v20" in sw and "caches" in sw and "Deep is offline" in sw
+        assert st == 200 and "deep-portal-v21" in sw and "caches" in sw and "Deep is offline" in sw
         assert hdrs.get("Service-Worker-Allowed") == "/" and "javascript" in hdrs.get("Content-Type", "")
         for path in ("/pwa-192.png", "/pwa-512.png"):
             st, hdrs, raw_icon = _raw(port, "GET", path)

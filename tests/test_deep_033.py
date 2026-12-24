@@ -1,6 +1,6 @@
-"""0.38.0 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
+"""0.39.0 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
 punch-hole drag + edge/island dock, notification quick-features panel, in-overlay game tap picker → macro → loop;
-APK 0.32.2 (code 10)."""
+APK 0.32.3 (code 10)."""
 from __future__ import annotations
 
 import json
@@ -13,14 +13,14 @@ import vani
 
 
 def test_version_033_and_apk_029_metadata():
-    assert vani.__version__ == "0.38.0" and providers.VERSION == "0.38.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.38.0"
-    assert '#define AppVersion "0.38.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
+    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.2" and meta["versionCode"] == "18"
-    assert meta["size"] == apk.stat().st_size == 480555 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.2" and phone.apk_meta()["versionCode"] == "18"
+    assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
+    assert meta["size"] == apk.stat().st_size == 484651 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.32.3" and phone.apk_meta()["versionCode"] == "19"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"LocalBrain", b"runLocalFast", b"runLocalLoop", b"execLocalSteps", b"P_LOOP_TIMES",
@@ -30,7 +30,7 @@ def test_version_033_and_apk_029_metadata():
                        b"Last macro 1 ghanta", b"Last macro chalte raho", b"Loop chal raha hai",
                        b"DeepAgentService", b"deep-agent", b"agent_last_macro"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 53  # no new feature flag in 0.38.0
+    assert len(features.FEATURES) == 53  # no new feature flag in 0.39.0
 
 
 def test_local_brain_loops_duration_and_game_verbs_source():
@@ -46,10 +46,10 @@ def test_runner_local_loop_aliases_and_faster_tts_source():
     src = Path("android/app/src/main/java/com/deep/phone/AgentRunner.java").read_text(encoding="utf-8")
     for marker in ("private static void runLocalFast(", "private static String runLocalLoop(",
                    "private static boolean execLocalSteps(", "String[] opened", "opened[0] = s.text",
-                   "Loop chal raha hai", "sleep(80);", "s.text.equals(opened[0])",
+                   "Loop chal raha hai", "sleep(40);", "s.text.equals(opened[0])",
                    "com.supercell.clashofclans", "com.supercell.clashroyale", "com.pubg.imobile",
                    "com.dts.freefireth", "com.kiloo.subwaysurf", "com.mojang.minecraftpe", "com.roblox.client",
-                   "svc.screenshotJpeg(640, 55)", "long pause = 260;", "pause = 1500;",
+                   "svc.screenshotJpeg(640, 55)", "long pause = 160;", "pause = 1150;",
                    "new Intent(c, AgentActionReceiver.class).setAction(\"com.deep.phone.AGENT_PANEL\")"):
         assert marker in src, marker
 
@@ -88,7 +88,7 @@ def test_ping_reports_apk_029(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.32.2" and pj["apk_code"] == "18" and pj["apk_size"] == 480555
+        assert pj["apk_version"] == "0.32.3" and pj["apk_code"] == "19" and pj["apk_size"] == 484651
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

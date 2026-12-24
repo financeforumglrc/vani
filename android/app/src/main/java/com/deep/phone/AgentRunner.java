@@ -361,6 +361,8 @@ final class AgentRunner {
             JSONObject rz = resumableRecord(ctx);
             o.put("resumable", rz == null ? JSONObject.NULL : rz);
             o.put("resume_available", rz != null);
+            o.put("fast", true);
+            o.put("mirror", ScreenStreamer.isMirroring());
         } catch (Throwable ignored) {
         }
         return o.toString();
@@ -468,6 +470,10 @@ final class AgentRunner {
     static String discardResumable(Context ctx) {
         init(ctx);
         clearActiveRecord(ctx);
+        try {
+            ScreenStreamer.taskEnd(ctx);
+        } catch (Throwable ignored) {
+        }
         refreshUi();
         return ok("Adhura task discard kar diya.");
     }
@@ -596,6 +602,10 @@ final class AgentRunner {
         }
         Log.i(TAG, (resumed ? "Task resume step " + startStep + ": " : "Task start: ") + useGoal);
         saveActiveRecord(ctx);
+        try {
+            ScreenStreamer.taskStart(ctx);  // 0.39.0: live task mirror ? phone screen visible on PC dashboard
+        } catch (Throwable ignored) {
+        }
         quietGoal = QUIET_RE.matcher(useGoal).find();   // "badbada mat" / "chup raho" -> silent run
         try {
             DeepKeepAliveService.start(ctx, "Phone task");
@@ -651,6 +661,10 @@ final class AgentRunner {
         if (had) {
             recordHistory(ctx, g, "stopped", st);
             clearActiveRecord(ctx);
+            try {
+                ScreenStreamer.taskEnd(ctx);
+            } catch (Throwable ignored) {
+            }
             stopKeepAlive(ctx);
             refreshUi();
             stopSpeaking();
@@ -678,6 +692,10 @@ final class AgentRunner {
         if (had) {
             recordHistory(ctx, g, "cancelled", st);
             clearActiveRecord(ctx);
+            try {
+                ScreenStreamer.taskEnd(ctx);
+            } catch (Throwable ignored) {
+            }
             stopKeepAlive(ctx);
             refreshUi();
             if (announce) speak("Cancel kar diya.");
@@ -876,7 +894,7 @@ final class AgentRunner {
                     finishStopped(ctx, gen);
                     return;
                 }
-                sleep(160);
+                sleep(70);
             }
             int extraPause = Math.max(0, Math.min(8000, resp.optInt("pause_ms", 0)));
             if (extraPause > 0) {
@@ -891,7 +909,7 @@ final class AgentRunner {
                 finishDone(ctx, gen, say);
                 return;
             }
-            sleep(120);
+            sleep(50);
             step++;
             if (gen == runGen) saveActiveRecord(ctx);
         }
@@ -928,6 +946,10 @@ final class AgentRunner {
         }
         recordHistory(ctx, g, "done", st);
         clearActiveRecord(ctx);
+        try {
+            ScreenStreamer.taskEnd(ctx);
+        } catch (Throwable ignored) {
+        }
         stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
@@ -949,6 +971,10 @@ final class AgentRunner {
         }
         recordHistory(ctx, g, "error", st);
         clearActiveRecord(ctx);
+        try {
+            ScreenStreamer.taskEnd(ctx);
+        } catch (Throwable ignored) {
+        }
         stopKeepAlive(ctx);
         Log.i(TAG, "Error: " + msg);
         refreshUi();
@@ -969,6 +995,10 @@ final class AgentRunner {
         }
         recordHistory(ctx, g, "stopped", st);
         clearActiveRecord(ctx);
+        try {
+            ScreenStreamer.taskEnd(ctx);
+        } catch (Throwable ignored) {
+        }
         stopKeepAlive(ctx);
         refreshUi();
         quietGoal = false;
@@ -1033,7 +1063,7 @@ final class AgentRunner {
         if (gs.text != null && !gs.text.trim().isEmpty()) {
             boolean ok = openApp(ctx, gs.text);
             log((ok ? "\u2713 " : "\u2717 ") + "open " + gs.text + " (gameplay)");
-            if (ok) sleep(1400);
+            if (ok) sleep(1050);
         }
         macro = macro == null ? "" : macro.trim();
         if (macro.isEmpty()) {
@@ -1070,7 +1100,7 @@ final class AgentRunner {
                 nextLog = now + 30000;
                 log("Loop chal raha hai \u2014 " + done + " baar, " + ((now - start) / 1000) + "s");
             }
-            sleep(80);
+            sleep(40);
         }
         long secs = Math.max(1, (System.currentTimeMillis() - start) / 1000);
         if (gen != runGen || stopRequested) return last;  // finishStopped called by runLocalFast
@@ -1091,14 +1121,14 @@ final class AgentRunner {
                 log((ok ? "\u2713 " : "\u2717 ") + "open " + s.text + " (local)");
                 if (ok) opened[0] = s.text;
                 if (!ok) sayOut[0] = "App nahi mila: " + s.text;
-                sleep(900);
+                sleep(650);
             } else if ("tap".equals(t)) {
                 for (int i = 0; i < s.count; i++) {
                     svc.gestureTap(s.x1, s.y1);
-                    sleep(45);
+                    sleep(30);
                 }
                 log("\u2713 tap " + (int) s.x1 + "," + (int) s.y1 + " x" + s.count + " (local)");
-                sleep(80);
+                sleep(50);
             } else if ("swipe".equals(t)) {
                 if ("scrolldown".equals(s.text) || "scrollup".equals(s.text)) {
                     float cx = sc[0] / 2f;
@@ -1110,18 +1140,18 @@ final class AgentRunner {
                         if (gen != runGen || stopRequested) return false;
                         if (up) svc.gestureSwipe(cx, top, cx, bot, 180);
                         else svc.gestureSwipe(cx, bot, cx, top, 180);
-                        sleep(160);
+                        sleep(110);
                     }
                     log("\u2713 scroll " + (up ? "up" : "down") + " x" + n + " (local)");
                     sayOut[0] = n > 1 ? ("Ho gaya \u2014 " + n + " baar scroll kar diya (fast).") : "Scroll kar diya (fast).";
                 } else {
                     for (int i = 0; i < s.count; i++) {
                         svc.gestureSwipe(s.x1, s.y1, s.x2, s.y2, s.ms);
-                        sleep(70);
+                        sleep(50);
                     }
                     log("\u2713 swipe " + (int) s.x1 + "," + (int) s.y1 + " to " + (int) s.x2 + "," + (int) s.y2 + " x" + s.count + " (local)");
                 }
-                sleep(60);
+                sleep(40);
             } else if ("wait".equals(t)) {
                 long end = System.currentTimeMillis() + Math.max(0, s.ms);
                 while (System.currentTimeMillis() < end) {
@@ -1131,18 +1161,18 @@ final class AgentRunner {
             } else if ("key".equals(t)) {
                 boolean ok = svc.key(s.text);
                 log((ok ? "\u2713 " : "\u2717 ") + "key " + s.text + " (local)");
-                sleep(220);
+                sleep(150);
             } else if ("type".equals(t)) {
                 String err = svc.typeText(s.text);
                 boolean ok = err == null || err.isEmpty();
                 if (!ok) log("Type: " + err);
                 log((ok ? "\u2713 " : "\u2717 ") + "type " + s.text.length() + " chars (local)");
-                sleep(140);
+                sleep(90);
             } else if ("tap_text".equals(t)) {
                 boolean ok = svc.clickByText(s.text);
                 log((ok ? "\u2713 tap '" : "\u2717 tap '") + s.text + "' (local)");
                 sayOut[0] = ok ? ("'" + s.text + "' par tap kar diya (fast).") : ("Screen par '" + s.text + "' nahi mila.");
-                sleep(250);
+                sleep(170);
             } else if ("watch".equals(t)) {
                 boolean ok = ScreenStreamer.localStart(ctx);
                 log((ok ? "\u2713 " : "\u2717 ") + "screen stream ON (local)" + (ok ? "" : " — " + ScreenStreamer.errorText()));
@@ -1161,7 +1191,7 @@ final class AgentRunner {
                     ok = openApp(ctx, s.text);
                     log((ok ? "\u2713 " : "\u2717 ") + "open " + s.text + " (local)");
                     opened[0] = s.text;
-                    sleep(ok ? 1100 : 150);
+                    sleep(ok ? 750 : 100);
                 }
                 int n = Math.max(1, s.count);
                 float cx = sc[0] / 2f;
@@ -1223,15 +1253,15 @@ final class AgentRunner {
                 log("Action error: " + e.getClass().getSimpleName());
             }
             log((ok ? "✓ " : "✗ ") + describe(a));
-            long pause = 260;
-            if ("open_app".equals(type)) pause = 1500;
+            long pause = 160;
+            if ("open_app".equals(type)) pause = 1150;
             else if ("wait".equals(type)) pause = 0;
-            else if ("scroll".equals(type)) pause = 420;
-            else if ("swipe".equals(type)) pause = 320;
-            else if ("key".equals(type)) pause = 330;
-            else if ("type".equals(type)) pause = 340;
-            else if ("set_text".equals(type)) pause = 300;
-            else if ("tap_text".equals(type)) pause = 330;
+            else if ("scroll".equals(type)) pause = 270;
+            else if ("swipe".equals(type)) pause = 220;
+            else if ("key".equals(type)) pause = 200;
+            else if ("type".equals(type)) pause = 220;
+            else if ("set_text".equals(type)) pause = 200;
+            else if ("tap_text".equals(type)) pause = 230;
             if (pause > 0) sleep(pause);
         }
     }

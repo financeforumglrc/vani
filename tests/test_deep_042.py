@@ -1,4 +1,4 @@
-"""0.38.0 — Crash-proof long tasks: PC task journal + auto/manual resume, portal card/API, phone resume.
+"""0.39.0 — Crash-proof long tasks: PC task journal + auto/manual resume, portal card/API, phone resume.
 
 Covers:
 * task_journal: per-step atomic checkpoints, screenshot stripping, boot marking interrupted, auto-resume cap
@@ -394,7 +394,7 @@ def test_live_portal_task_resume_api_and_card(monkeypatch):
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["portal"] == "portal-v20"
+        assert st == 200 and data["portal"] == "portal-v21"
         tr = data["task_resume"]
         assert tr["enabled"] is True and tr["counts"]["interrupted"] == 1 and tr["interrupted"][0]["id"] == j
         assert tr["interrupted"][0]["command"] == "live portal interrupted research task"
@@ -425,14 +425,14 @@ def test_live_portal_task_resume_api_and_card(monkeypatch):
 def test_version_0380_apk_0322_phone_resume_markers():
     import zipfile
     from vani import providers
-    assert vani.__version__ == "0.38.0" and providers.VERSION == "0.38.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.38.0"
-    assert '#define AppVersion "0.38.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.39.0" and providers.VERSION == "0.39.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.39.0"
+    assert '#define AppVersion "0.39.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.32.2" and meta["versionCode"] == "18"
-    assert meta["size"] == apk.stat().st_size == 480555 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.32.2" and phone.apk_meta()["versionCode"] == "18"
+    assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
+    assert meta["size"] == apk.stat().st_size == 484651 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.32.3" and phone.apk_meta()["versionCode"] == "19"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         man = z.read("AndroidManifest.xml")
@@ -446,7 +446,7 @@ def test_version_0380_apk_0322_phone_resume_markers():
         for perm in (b"WAKE_LOCK", b"FOREGROUND_SERVICE_SPECIAL_USE", b"REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"):
             assert (perm in man) or (perm.decode().encode("utf-16le") in man), perm
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.32.2"' in build and 'VERSION_CODE = "18"' in build
+    assert 'VERSION_NAME = "0.32.3"' in build and 'VERSION_CODE = "19"' in build
     java = Path("android/app/src/main/java/com/deep/phone")
     ar = (java / "AgentRunner.java").read_text(encoding="utf-8")
     for marker in ('PREFS_RESUME = "agent_task_resume"', "saveActiveRecord(ctx);", "clearActiveRecord(ctx);",

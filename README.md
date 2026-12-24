@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.38.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.39.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,25 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.39.0 (Display access + Fast Mode — Live Task Mirror on PC dashboard, auto screen-on task view, ~40% faster phone actions; APK 0.32.3/19, portal-v21)
+
+- **Aapki baat:** “Yeh display ka access le toh muje dikha aye fast fast kaam karna.”
+- **Live Task Mirror (phone → PC dashboard):**
+  - Jab bhi phone par agent task start hota hai (`AgentRunner.startTaskInternal`, fresh ya resume), `ScreenStreamer.taskStart(ctx)` khud phone display PC ko stream karna shuru karta hai — **PC ka Live Dashboard → Phone tab** par task ki screen **LIVE · TASK MIRROR** dikhti hai (source `phone_task`, `mirror=true`, `open_seq++` se dashboard apne aap Phone tab par switch hota hai). Pehle manual "Screen PC ko bhejo" dabana nahi padta.
+  - Task mirror ke dauran `Deep:mirror` **SCREEN_BRIGHT_WAKE_LOCK + ACQUIRE_CAUSES_WAKEUP** display ko on rakhta hai (jab tak mirror active hai) taaki frames sach me dikhein. Task complete/Stop/error par `ScreenStreamer.taskEnd(ctx)` mirror band kar deta hai (PC ko stop state bhejta hai, lock release) — sirf auto-owned mirror band hota hai; agar user/PC ne manually watch liya tha to wo chalta rehta hai.
+  - PC ne watch start kiya to ownership dashboard ko milti hai (`source=dashboard`, mirror false) — task mirror usse hijack nahi karta; PC watch stop kare to phone mirror bhi band. Manual phone watch source `phone` (mirror false) pehle jaisa.
+  - Phone `statusJson` me `mirror` + `fast: true`; Agent tab me naya **Task mirror** pill (`#agentMirrorPill` — auto/LIVE) + hint "0.39.0 Live Task Mirror"; PC dashboard `psMeta` me "task mirror ON (phone task live)" + pill "LIVE · TASK MIRROR"; `screen_watch_status` me `mirror`, `mirror_since`; app mirror start par Windows notification "Phone task live — Deep dashboard → Phone tab par screen dikh rahi hai" (throttled 12 s).
+- **Fast Mode (phone actions ~40% snappier):**
+  - PC brain loop: actions ke baad `sleep(160→70)` ms + next step se pehle `sleep(120→50)` ms; settle pauses: default `260→160`, open_app `1500→1150`, scroll `420→270`, swipe `320→220`, key `330→200`, type `340→220`, set_text `300→200`, tap_text `330→230`.
+  - Local fast steps: open `900→650`, tap burst gap `45→30`, tap settle `80→50`, scroll gap `160→110`, swipe gap `70→50`, swipe settle `60→40`, key `220→150`, type `140→90`, tap_text `250→170`, reels open `1100→750` (fail `150→100`), loop gap `80→40` (game/reels loops faster), open app wait `1400→1050`.
+  - `AgentRunner.statusJson` me `fast: true`; Agent tab step line par `FAST` + `LIVE MIRROR` tag.
+- **Phone APK 0.32.3 (code 19; 484,651 bytes; same signing key → 0.31.x/0.32.x in-place update):** `ScreenStreamer` 0.39 fields (`autoWant`, `autoOwned`, `autoSince`, `mirrorLock`), `taskStart`/`taskEnd`/`isMirroring`, `acquireMirrorLock`/`releaseMirrorLock` (`Deep:mirror`), frame payload `mirror=true` while auto-owned, response `source` ownership handling; `AgentRunner` `ScreenStreamer.taskStart(ctx)` + `taskEnd(ctx)` on every terminal path; fast pacing. Phone page `agentMirrorPill` + Live Task Mirror hint; `vani/phone.py` server `mirror`/`mirror_since` + source `phone_task` + `on_mirror` callback (Worker `_phone_mirror_notice`); portal-v21 (SW `deep-portal-v21`).
+- **Tests:** naya `tests/test_deep_043.py` (**8 tests:** version 0.39.0 + APK 0.32.3/19/dex/source markers; ScreenStreamer task mirror + fast runner source; phone server task-mirror flow/callback/ownership/stale-frame; manual local start not mirror; live portal snapshot/UI/sw; Worker mirror notice throttle; non-blocking tunnel DNS probe `public_phone_url`; android status clean + 53 features). `tests/live_portal_e2e.py` me 2 naye checks (Live task mirror metadata/hint + phone Agent tab Task mirror hint) → **87 E2E checks**. Timing marker tests (`test_deep_032/033`) updated; all version/APK literals 0.39.0 / 0.32.3 / 19 / 484651; portal-v20 → portal-v21.
+- **Verified (is release par):** offline pytest **813 passed** · UI smoke **PASS** · live portal E2E **87/87** (0 failed, no console errors) · live app **0.39.0 / portal-v21**, boot 13.3 s to ready, exact greeting, features 49/53, 0 fatal/Traceback · phone `/api/ping` → APK **0.32.3/19** 484,651 bytes sha `7edf5e31f08fe5a2` · phone page mirror/fast markers True · `/api/portal` fast (0.3–1.1 s) even with Quick Tunnel DNS unreachable (health probe runs in a daemon thread — dashboard kabhi block nahi hota).
+- **APK 0.32.3:** `assets/DeepPhone.apk` **484,651 bytes**, SHA-256 `7EDF5E31F08FE5A206A87D938F9544EED9939401E73D1F6FE02A06439F98504A`.
+- **Android 14 emulator (deep26 x86_64):** APK 0.32.3/19 installed (`versionName=0.32.3 versionCode=19`), MainActivity launched, 0 FATAL; dex me `taskStart/taskEnd/autoOwned/Deep:mirror/isMirroring/phone_task` present. Full auto-mirror runtime test (paired emulator + live task) software emulator par Accessibility service start timeout (slow emulator; GMS bhi timeout) ki wajah se complete nahi hua — mirror flow phone-server/live-portal/unit tests me verified (task-mirror flow, ownership, stale frame, callbacks, non-blocking DNS).
+- **Honest limits:** Live Task Mirror tabhi chalta hai jab phone paired ho, Accessibility + Android 11+ screenshot support ho, aur PC dashboard khula ho (auto-switch open dashboard par hota hai; Windows notification bhi aata hai). Mirror ke dauran screen on rehti hai (battery zyada lag sakti hai); mirror band karna ho to dashboard Stop ya task Stop karo — phir screen-off task behavior wapas. Fast mode delays ~40% kam kiye hain; bahut slow/older phones par settle time kam pad sakta hai (agar mis-tap ho to task dobara/confirm se theek hota hai; manual watch/task stop available). Realme/other physical phone par 0.32.3 live mirror runtime abhi verify karna baaki hai. Cloudflare Quick Tunnel flaky ho sakta hai; LAN primary hai aur dashboard ab tunnel DNS se block nahi hota.
 
 ## New in 0.38.0 (Best-in-the-world long tasks — crash-proof checkpoint + auto-resume on PC & phone): PC task journal har step ke baad checkpoint, crash/restart par auto-resume (3 tries, 24h) + dashboard/voice/API se manual Resume/Discard; phone APK 0.32.2 (18) interrupted task notice + Resume/Discard + same-session continue; 53 features, portal-v20
 
@@ -2392,7 +2411,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.38.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.39.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

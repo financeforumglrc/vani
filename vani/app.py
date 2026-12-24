@@ -1139,7 +1139,8 @@ class Worker(threading.Thread):
         try:
             if features.on("phone_companion"):
                 from . import phone
-                info = phone.start(state=self._phone_state, on_command=self._phone_command)
+                info = phone.start(state=self._phone_state, on_command=self._phone_command,
+                                   on_mirror=self._phone_mirror_notice)
                 _pd = phone.link_status(probe=False)
                 print(f"[phone] app server on {info.get('host')}:{info.get('port')} · open on phone: "
                       f"{_pd.get('lan_url') or 'localhost only'} (pair link/QR in dashboard → Phone & sync; "
@@ -1554,6 +1555,22 @@ class Worker(threading.Thread):
                 "remote_only": bool(getattr(self, "remote_only", False)),
                 "features_on": sum(1 for f in features.FEATURES if features.on(f.id)),
                 "features_total": len(features.FEATURES), "dashboard_url": dash}
+
+    def _phone_mirror_notice(self) -> None:
+        """0.39.0: phone auto-mirror started for a live task — tell the user where to watch (throttled)."""
+        now = time.time()
+        if now - getattr(self, "_mirror_notice_at", 0.0) < 12.0:
+            return
+        self._mirror_notice_at = now
+        print("[mirror] phone task live mirror started — dashboard → Phone tab")
+        try:
+            activity.note("Phone live task mirror ON")
+        except Exception:
+            pass
+        try:
+            self.bridge.notice.emit("Phone task live — Deep dashboard → Phone tab par screen dikh rahi hai.")
+        except Exception:
+            pass
 
     def _phone_command(self, text: str) -> str:
         text = (text or "").strip()

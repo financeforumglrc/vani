@@ -31,6 +31,10 @@ final class ScreenStreamer {
     private static volatile boolean localStart = false;  // first frames carry local=true so the PC auto-enables watch
     private static volatile boolean stopPending = false; // local stop: tell the PC before polling again
     private static volatile boolean wake = false;
+    private static volatile boolean autoWant = false;    // 0.39.0: task mirror auto-started with an AgentRunner task
+    private static volatile boolean autoOwned = false;   // we started the mirror (not the user/PC) → task end stops it
+    private static volatile long autoSince = 0L;
+    private static PowerManager.WakeLock mirrorLock = null;
     private static volatile int pcInterval = 1000;
     private static volatile int width = 480;
     private static volatile int quality = 50;
@@ -56,8 +60,16 @@ final class ScreenStreamer {
         pcWatch = false;
         localWant = false;
         localStart = false;
+        autoWant = false;
+        autoOwned = false;
+        autoSince = 0L;
+        releaseMirrorLock();
         streaming = false;
         wake = true;
+    }
+
+    static boolean isMirroring() {
+        return autoWant || autoOwned;
     }
 
     private static void ensureThread() {
@@ -99,6 +111,11 @@ final class ScreenStreamer {
             lastError = "Phone paired nahi hai";
             return false;
         }
+        // 0.39.0: user explicitly starts watching → manual watch owns the stream (not task mirror)
+        autoWant = false;
+        autoOwned = false;
+        autoSince = 0L;
+        releaseMirrorLock();
         pcWatch = true;
         localWant = true;
         localStart = true;
@@ -109,11 +126,86 @@ final class ScreenStreamer {
         return true;
     }
 
+    /**
+     * 0.39.0: called when an AgentRunner task starts — automatically mirror the phone display to the paired PC's
+     * dashboard (Phone tab) and keep the screen awake so the user can see the live work. No-op when already watching
+     * from PC/user (existing watch keeps ownership) or when the phone is not paired / screenshot unsupported.
+     */
+    static void taskStart(Context ctx) {
+        if (ctx != null) appCtx = ctx.getApplicationContext();
+        Context c = appCtx;
+        if (c == null) return;
+        if (pcWatch || localWant || autoWant) return;  // already watching — don't steal ownership
+        DeepAgentService svc = DeepAgentService.get();
+        if (svc == null || !svc.screenshotSupported()) return;
+        if (AgentApi.baseUrl(c).isEmpty() || AgentApi.token(c).isEmpty()) return;
+        autoWant = true;
+        autoOwned = true;
+        autoSince = System.currentTimeMillis();
+        localStart = true;
+        stopPending = false;
+        fails = 0;
+        wake = true;
+        acquireMirrorLock(c);
+        ensureThread();
+    }
+
+    /** 0.39.0: task finished/stopped — close the auto mirror (unless the user took over manual watch). */
+    static void taskEnd(Context ctx) {
+        if (!autoOwned) return;
+        autoOwned = false;
+        autoWant = false;
+        autoSince = 0L;
+        releaseMirrorLock();
+        if (localWant) return;  // user started manual continuous watch meanwhile → keep it
+        if (streaming || pcWatch) {
+            pcWatch = false;
+            localStart = false;
+            stopPending = true;
+            wake = true;
+        } else {
+            localStart = false;
+            stopPending = false;
+        }
+    }
+
+    private static void acquireMirrorLock(Context ctx) {
+        try {
+            if (mirrorLock == null) {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    mirrorLock = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                            | PowerManager.ACQUIRE_CAUSES_WAKEUP, "Deep:mirror");
+                    mirrorLock.setReferenceCounted(false);
+                }
+            }
+            if (mirrorLock != null) {
+                try {
+                    if (mirrorLock.isHeld()) mirrorLock.release();
+                } catch (Throwable ignored) {
+                }
+                mirrorLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void releaseMirrorLock() {
+        try {
+            if (mirrorLock != null && mirrorLock.isHeld()) mirrorLock.release();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Stop streaming (phone side). The stream thread tells the PC (watch off) before it polls again. */
     static void localStop(Context ctx) {
         if (ctx != null) appCtx = ctx.getApplicationContext();
         localWant = false;
         pcWatch = false;
+        autoWant = false;
+        autoOwned = false;
+        autoSince = 0L;
+        releaseMirrorLock();
         localStart = false;
         stopPending = true;
         wake = true;
@@ -123,8 +215,10 @@ final class ScreenStreamer {
         JSONObject o = new JSONObject();
         try {
             o.put("streaming", streaming);
-            o.put("watch", pcWatch || localWant);
+            o.put("watch", pcWatch || localWant || autoWant);
             o.put("local", localWant);
+            o.put("mirror", autoOwned);
+            o.put("mirror_since", autoSince);
             o.put("frames", frames);
             o.put("seq", seq);
             o.put("interval_ms", pcInterval);
@@ -153,13 +247,13 @@ final class ScreenStreamer {
                     stopPending = false;
                     stopStreaming(ctx, true);
                 }
-                if (pcWatch || localWant) {
+                if (pcWatch || localWant || autoWant) {
                     runOneFrame(ctx);
                     continue;
                 }
                 if (streaming) stopStreaming(ctx, false);
                 idlePoll(ctx);
-                if (pcWatch || localWant || stopPending || !running) continue;
+                if (pcWatch || localWant || autoWant || stopPending || !running) continue;
                 pause(IDLE_POLL_MS);
             }
         } catch (Throwable ignored) {
@@ -204,6 +298,7 @@ final class ScreenStreamer {
                 body.put("ts", lastFrameAt);
                 body.put("frames", frames);
                 if (localStart) body.put("local", true);
+                if (autoOwned) body.put("mirror", true);
             } catch (Throwable ignored) {
             }
             JSONObject res = AgentApi.post(ctx, "/api/phone/screen", body, 8000);
@@ -220,12 +315,26 @@ final class ScreenStreamer {
                 }
                 boolean w = res.optBoolean("watch", true);
                 localStart = false;
-                localWant = false;
-                pcWatch = w;
+                String src = res.optString("source", "");
+                if (autoOwned && !src.isEmpty() && !"phone_task".equals(src) && !"phone".equals(src)) {
+                    // 0.39.0: user/PC took over the watch (dashboard start) → task mirror releases ownership + screen lock
+                    autoOwned = false;
+                    autoWant = false;
+                    autoSince = 0L;
+                    releaseMirrorLock();
+                }
                 if (!w) {
+                    autoOwned = false;
+                    autoWant = false;
+                    autoSince = 0L;
+                    releaseMirrorLock();
+                    localWant = false;
+                    pcWatch = false;
                     stopStreaming(ctx, false);
                     return;
                 }
+                localWant = false;
+                pcWatch = true;
             } else {
                 fails++;
                 lastError = res.optString("error", "send failed");
@@ -234,6 +343,9 @@ final class ScreenStreamer {
                     pcWatch = false;
                     localWant = false;
                     localStart = false;
+                    autoWant = false;
+                    autoOwned = false;
+                    releaseMirrorLock();
                     stopStreaming(ctx, false);
                     return;
                 }
@@ -241,6 +353,9 @@ final class ScreenStreamer {
                     pcWatch = false;
                     localWant = false;
                     localStart = false;
+                    autoWant = false;
+                    autoOwned = false;
+                    releaseMirrorLock();
                     stopStreaming(ctx, false);
                     return;
                 }
@@ -276,7 +391,7 @@ final class ScreenStreamer {
     }
 
     private static void idlePoll(Context ctx) {
-        if (!running || pcWatch || localWant || stopPending) return;
+        if (!running || pcWatch || localWant || autoWant || stopPending) return;
         if (AgentApi.baseUrl(ctx).isEmpty() || AgentApi.token(ctx).isEmpty()) return;
         try {
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);

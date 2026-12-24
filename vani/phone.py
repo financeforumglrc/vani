@@ -43,7 +43,7 @@ TOKEN_FILE = data_dir() / "phone_token.txt"
 FILES_DIR = Path(os.environ.get("USERPROFILE") or Path.home()) / "Downloads" / "DeepPhone"
 NOTES: deque = deque(maxlen=25)
 _STATE = {"server": None, "host": "", "port": 0, "token": "", "last_poll": 0.0, "state": None, "on_command": None,
-          "pending": {}, "started": 0.0}
+          "pending": {}, "started": 0.0, "on_mirror": None}
 _LOCK = threading.RLock()
 _DIAG_CACHE: dict = {"at": 0.0, "data": None}
 _AGENT_BRAIN: dict = {"fn": None}
@@ -57,7 +57,8 @@ def set_agent_brain(fn=None) -> None:
 # ---------------- 0.34.0 Phone Live Watch: phone screen frames streamed to this PC (memory only) ----------------
 _SCREEN = {"lock": threading.RLock(), "watch": False, "streaming": False, "frame": b"", "seq": 0, "frames": 0,
            "last_frame": 0.0, "last_poll": 0.0, "since": 0.0, "source": "", "device": "", "error": "",
-           "open_seq": 0, "interval_ms": 1000, "width": 480, "quality": 50}
+           "open_seq": 0, "interval_ms": 1000, "width": 480, "quality": 50,
+           "mirror": False, "mirror_since": 0.0}  # 0.39.0: live task mirror (phone-screen auto-stream during agent task)
 
 
 def screen_watch_on(source: str = "pc") -> dict:
@@ -65,7 +66,7 @@ def screen_watch_on(source: str = "pc") -> dict:
     now = time.time()
     with _SCREEN["lock"]:
         _SCREEN.update(watch=True, source=str(source or "pc")[:24], since=now, error="", streaming=False,
-                       frame=b"", seq=0, frames=0, last_frame=0.0,
+                       frame=b"", seq=0, frames=0, last_frame=0.0, mirror=False, mirror_since=0.0,
                        open_seq=int(_SCREEN.get("open_seq") or 0) + 1)
     return screen_watch_status()
 
@@ -73,7 +74,8 @@ def screen_watch_on(source: str = "pc") -> dict:
 def screen_watch_off(reason: str = "") -> dict:
     """Stop watching: the phone sees watch=false on its next poll / frame response and stops streaming."""
     with _SCREEN["lock"]:
-        _SCREEN.update(watch=False, streaming=False, error=str(reason or "")[:160], frame=b"")  # privacy: drop last frame
+        _SCREEN.update(watch=False, streaming=False, error=str(reason or "")[:160], frame=b"",
+                       mirror=False, mirror_since=0.0)  # privacy: drop last frame
     return screen_watch_status()
 
 
@@ -92,7 +94,8 @@ def screen_watch_status() -> dict:
             "source": str(s.get("source") or ""), "device": str(s.get("device") or ""),
             "error": str(s.get("error") or ""), "open_seq": int(s.get("open_seq") or 0),
             "interval_ms": int(s.get("interval_ms") or 1000), "width": int(s.get("width") or 480),
-            "quality": int(s.get("quality") or 50), "has_frame": bool(s.get("frame"))}
+            "quality": int(s.get("quality") or 50), "has_frame": bool(s.get("frame")),
+            "mirror": bool(s.get("mirror")), "mirror_since": round(float(s.get("mirror_since") or 0.0), 3)}
 
 
 def screen_frame() -> tuple[bytes, dict]:
@@ -105,7 +108,7 @@ def _screen_reset() -> None:
     """Test helper: wipe watch state + last frame (in-memory only)."""
     with _SCREEN["lock"]:
         _SCREEN.update(watch=False, streaming=False, frame=b"", seq=0, frames=0, last_frame=0.0, last_poll=0.0,
-                       since=0.0, source="", device="", error="", open_seq=0)
+                       since=0.0, source="", device="", error="", open_seq=0, mirror=False, mirror_since=0.0)
 
 
 
@@ -809,7 +812,7 @@ body.fs-mode .screenhint{display:none!important}
      <div class="agstep"><button id="agentBubbleOn" class="good small">Start bubble</button><button id="agentBubbleOff" class="gray small">Stop bubble</button><span class="muted tiny">Bubble tap = bolo · long-press = app kholo · drag = iPhone punch-hole + edge/island dock (chhodo to side ya upar-center me chipak jata hai)</span></div>
      <div class="agstep"><span class="pill" id="psPhonePill">PC live watch: —</span><button id="psPhoneOn" class="good small">&#128250; Screen PC ko bhejo</button><button id="psPhoneOff" class="gray small">Stop</button></div>
      <div class="muted tiny" style="margin-top:4px">&#128250; PC live watch: bolo "phone ki screen dekhta raho" (ya Screen PC ko bhejo / notification quick panel) — PC ka Live Dashboard → Phone tab aapki screen live dikhayega; "phone ki screen dekhna band karo" se band. PC se bhi bolo "phone ki screen dekhta raho".</div>
-     <div class="muted tiny" style="margin-top:6px">Long task (jab tak task poora na ho ya Stop na karo — koi time limit nahi): Battery <b>unrestricted</b> allow karo, lock screen <b>Swipe/None</b> rakho (PIN/pattern secure lock ko Android automation unlock nahi kar sakta) aur OEM settings me Auto-launch + background activity ON rakho. Screen off ho to agent agle action par khud wake karega; reels/game loop me screen on rehti hai.</div>
+     <div class="muted tiny" style="margin-top:6px">Long task (jab tak task poora na ho ya Stop na karo — koi time limit nahi): Battery <b>unrestricted</b> allow karo, lock screen <b>Swipe/None</b> rakho (PIN/pattern secure lock ko Android automation unlock nahi kar sakta) aur OEM settings me Auto-launch + background activity ON rakho. Screen off ho to agent agle action par khud wake karega; reels/game loop me screen on rehti hai. <b>0.39.0 Live Task Mirror:</b> task chalte hi phone screen PC dashboard ke Phone tab par live dikhti hai (task mirror ON, screen on) aur actions <b>fast mode</b> me chalte hain.</div>
      <div class="muted tiny" style="margin-top:6px">Android 13+ par Accessibility toggle na khule to: App info → ⋮ → <b>Allow restricted settings</b>, phir Accessibility → Deep → ON. Bubble ke liye "Display over other apps" allow karo.</div>
     </div>
    </section>
@@ -828,7 +831,7 @@ body.fs-mode .screenhint{display:none!important}
     <div class="row"><input id="agentGoal" placeholder="e.g. COC kholo, loop: tap 540 1200; wait 300 jab tak main na rokun, reels chalao 10 min…" autocomplete="off"><button id="agentVoice" class="gray">&#127908; Bol</button></div>
     <div class="row" id="agentRunRow" style="margin-top:8px"><button id="agentRun" class="good">Run on phone</button><button id="agentStop" class="bad">Stop</button></div>
     <div class="msg" id="agentMsg"></div>
-    <div class="row" style="margin-top:6px"><span class="pill" id="agentState">idle</span><span class="muted small" id="agentSteps"></span></div>
+    <div class="row" style="margin-top:6px"><span class="pill" id="agentState">idle</span><span class="pill" id="agentMirrorPill">Task mirror: auto</span><span class="muted small" id="agentSteps"></span></div>
     <div class="row" id="agentConfirmBox" style="display:none;margin-top:8px"><span class="muted small">Confirm chahiye:</span><button id="agentConfirm" class="good small">&#10003; Haan, karo</button><button id="agentCancel" class="gray small">&#10007; Cancel</button></div>
     <div id="agentResumeBox" style="display:none;margin-top:8px;padding:8px;border:1px solid #b45309;border-radius:10px;background:#2a1a08"><div class="row" style="gap:6px;flex-wrap:wrap"><span class="pill warn">Adhura task</span><span class="muted small" id="agentResumeText" style="flex:1;min-width:180px"></span></div><div class="row" style="margin-top:6px;gap:6px"><button id="agentResumeBtn" class="good small">&#9654; Resume task</button><button id="agentDiscardBtn" class="gray small">Discard</button></div><div class="muted tiny" style="margin-top:4px">Phone/Deep process band hone se pehle ka task — Resume dabao to wahi session/step se continue hoga (PC session 24h tak yaad rakhta hai).</div></div>
     <pre id="agentLog" style="display:none;margin-top:8px"></pre>
@@ -1176,7 +1179,8 @@ function renderAgent(){
  agentPill('agentBatteryPill',!!a.battery,'Battery: unrestricted','Battery: restricted');
  const sst=a.stream||{};const psp=$('psPhonePill');if(psp){const on=!!sst.streaming;psp.textContent=on?('PC live watch: ON · '+((sst.frames||0))+' frames'+(sst.error?(' · '+sst.error):'')):('PC live watch: OFF'+(sst.error?(' · '+sst.error):''));psp.className='pill '+(on?'done':'')}
  const st=$('agentState');if(st){st.textContent=a.state||'idle';st.className='pill '+(['thinking','acting','confirm'].includes(a.state)?'warn':(a.state==='error'?'err':(a.state==='done'?'done':'')))}
- if($('agentSteps'))$('agentSteps').textContent=a.goal?('“'+a.goal+'” · step '+(a.steps||0)):'';
+ const mp=$('agentMirrorPill');if(mp){const on=!!a.mirror||!!(a.stream&&a.stream.streaming);mp.textContent=on?'Task mirror: LIVE':'Task mirror: auto';mp.className='pill '+(on?'done':'')}
+ if($('agentSteps'))$('agentSteps').textContent=a.goal?('"'+a.goal+'" - step '+(a.steps||0)+((a.fast||a.mirror)?(' - '+(a.fast?'FAST ':'')+(a.mirror?'LIVE MIRROR':'')):'')):'';
  if($('agentConfirmBox'))$('agentConfirmBox').style.display=a.confirm?'flex':'none';
  const rzb=$('agentResumeBox');if(rzb){const rz=a.resumable,show=!!rz&&!a.running&&!a.confirm;rzb.style.display=show?'block':'none';if(show&&$('agentResumeText'))$('agentResumeText').textContent='?'+(rz.goal||'')+'? ? step '+(rz.steps||0)+(rz.age_s?' ? '+Math.max(1,Math.round((rz.age_s||0)/60))+' min pehle':'')+' ? yahin se continue hoga.';}
  const runBtn=$('agentRun');if(runBtn)runBtn.disabled=!!a.running&&!a.confirm;
@@ -1594,17 +1598,30 @@ class _Handler(BaseHTTPRequestHandler):
             now = time.time()
             _STATE["last_poll"] = now
             local_start = bool(data.get("local"))
+            is_mirror = bool(data.get("mirror"))
+            notify_mirror = False
             with _SCREEN["lock"]:
                 if not _SCREEN["watch"]:
-                    if local_start:  # phone-initiated (bubble voice / quick panel / Agent tab) → auto-enable watch
-                        _SCREEN.update(watch=True, source="phone", since=now, error="", streaming=False,
+                    if local_start:  # phone-initiated (bubble voice / quick panel / Agent tab / task mirror) ? auto-enable watch
+                        src = "phone_task" if is_mirror else "phone"
+                        _SCREEN.update(watch=True, source=src, since=now, error="", streaming=False,
                                        frame=b"", seq=0, frames=0, last_frame=0.0,
+                                       mirror=is_mirror, mirror_since=now if is_mirror else 0.0,
                                        open_seq=int(_SCREEN.get("open_seq") or 0) + 1)
-                    else:  # in-flight frame after PC stopped watching → tell the phone to stop, don't store it
+                        notify_mirror = is_mirror
+                    else:  # in-flight frame after PC stopped watching ? tell the phone to stop, don't store it
                         return self._send(200, {"ok": True, "watch": False, "seq": int(_SCREEN.get("seq") or 0),
                                                 "interval_ms": int(_SCREEN.get("interval_ms") or 1000),
                                                 "width": int(_SCREEN.get("width") or 480),
-                                                "quality": int(_SCREEN.get("quality") or 50), "stopped": True})
+                                                "quality": int(_SCREEN.get("quality") or 50), "stopped": True,
+                                                "source": str(_SCREEN.get("source") or ""), "mirror": False})
+                if is_mirror and not _SCREEN.get("mirror"):
+                    # 0.39.0: task mirror frame while watch was already on from a non-mirror source ? do not hijack
+                    src_now = str(_SCREEN.get("source") or "")
+                    if src_now in ("", "phone"):
+                        _SCREEN.update(source="phone_task", mirror=True, mirror_since=now,
+                                       open_seq=int(_SCREEN.get("open_seq") or 0) + 1)
+                        notify_mirror = True
                 _SCREEN["frame"] = blob
                 _SCREEN["last_frame"] = now
                 _SCREEN["last_poll"] = now
@@ -1621,7 +1638,15 @@ class _Handler(BaseHTTPRequestHandler):
                     _SCREEN["device"] = dev
                 out = {"ok": True, "watch": True, "seq": _SCREEN["seq"],
                        "interval_ms": int(_SCREEN.get("interval_ms") or 1000),
-                       "width": int(_SCREEN.get("width") or 480), "quality": int(_SCREEN.get("quality") or 50)}
+                       "width": int(_SCREEN.get("width") or 480), "quality": int(_SCREEN.get("quality") or 50),
+                       "source": str(_SCREEN.get("source") or ""), "mirror": bool(_SCREEN.get("mirror"))}
+            if notify_mirror:
+                cb = _STATE.get("on_mirror")
+                if callable(cb):
+                    try:
+                        cb()
+                    except Exception as e:
+                        print(f"[phone] on_mirror callback: {type(e).__name__}: {str(e)[:120]}")
             return self._send(200, out)
         if path == "/api/phone/screen/state":
             now = time.time()
@@ -1632,7 +1657,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if dev:
                     _SCREEN["device"] = dev
                 if data.get("stop"):
-                    _SCREEN.update(watch=False, streaming=False, error="", frame=b"")
+                    _SCREEN.update(watch=False, streaming=False, error="", frame=b"", mirror=False,
+                                   mirror_since=0.0, source="")
                 else:
                     on = bool(data.get("streaming"))
                     _SCREEN["streaming"] = on
@@ -1713,7 +1739,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(404, {"ok": False, "error": "not found"})
 
 
-def start(host: str | None = None, port: int | None = None, state=None, on_command=None, env=None) -> dict:
+def start(host: str | None = None, port: int | None = None, state=None, on_command=None, env=None,
+          on_mirror=None) -> dict:
     """Start the phone app server (idempotent). Returns {url, host, port, token}. port=0 picks a free port.
 
     Default bind host is 0.0.0.0 so the QR/LAN link works from a phone on the same trusted Wi-Fi; set
@@ -1729,6 +1756,7 @@ def start(host: str | None = None, port: int | None = None, state=None, on_comma
             _STATE["state"] = state
         if on_command is not None:
             _STATE["on_command"] = on_command
+        _STATE["on_mirror"] = on_mirror if callable(on_mirror) else None  # 0.39.0: live task mirror started callback
         _STATE["token"] = token(env)
         srv = ThreadingHTTPServer((h, p), _Handler)
         srv.daemon_threads = True

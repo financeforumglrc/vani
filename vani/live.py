@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v20"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v21"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -74,11 +74,15 @@ def public_phone_url() -> str:
     """Verified public HTTPS pairing link (tunnel URL + phone token); '' when the tunnel is down/stale.
 
     0.34.4: re-probes a stale Quick Tunnel URL first — cloudflared can stay alive after its trycloudflare
-    hostname stops resolving, and offering that dead URL in the QR made phone pairing fail."""
+    hostname stops resolving, and offering that dead URL in the QR made phone pairing fail.
+    0.39.0: the probe runs in a daemon thread — a dead-DNS gethostbyname() on Windows can hang for many seconds
+    and must never block the dashboard /api/portal response; cached health updates as soon as the probe ends."""
     try:
         from . import tunnel as _tunnel, phone as _phone
         try:
-            _tunnel.refresh_health(max_age=15.0, timeout=3.0)
+            import threading
+            threading.Thread(target=_tunnel.refresh_health, kwargs={"max_age": 15.0, "timeout": 3.0},
+                             daemon=True, name="deep-tunnel-probe").start()
         except Exception:
             pass
         ts = _tunnel.status()
@@ -163,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v20';
+const CACHE = 'deep-portal-v21';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -845,7 +849,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v20"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v21"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1055,7 +1059,7 @@ def portal_snapshot(days: int = 14) -> dict:
         try:  # 0.34.0 phone live screen watch (watch state only; frames are served by /api/portal/phone-screen.jpg)
             _plink["screen_watch"] = _phone.screen_watch_status()
         except Exception:
-            _plink["screen_watch"] = {"watch": False, "streaming": False, "fresh": False, "frames": 0}
+            _plink["screen_watch"] = {"watch": False, "streaming": False, "fresh": False, "frames": 0, "mirror": False}
         try:
             from . import tunnel as _tunnel, remote_desktop as _rd
             _pub = public_phone_url()  # 0.34.4: re-verifies a stale public tunnel before offering it
@@ -2046,7 +2050,7 @@ function psSw(){const r=(DATA&&DATA.remote)||{},ph=r.phone||{};return ph.screen_
 function psMeta(sw){
  const p=document.getElementById('psPill');if(!p)return;
  const fresh=sw.fresh!==undefined?!!sw.fresh:(sw.age_ms>=0&&sw.age_ms<5000);
- if(sw.watch&&fresh){p.textContent='LIVE';p.className='pill done'}
+ if(sw.watch&&fresh){p.textContent=sw.mirror?'LIVE - TASK MIRROR':'LIVE';p.className='pill done'}
  else if(sw.watch){p.textContent='waiting for phone…';p.className='pill warn'}
  else if(sw.streaming){p.textContent='stopping…';p.className='pill warn'}
  else {p.textContent='off';p.className='pill'}
@@ -2056,6 +2060,7 @@ function psMeta(sw){
   if(sw.device)bits.push(sw.device);
   if(sw.frames)bits.push(sw.frames+' frames'+(sw.width?(' · '+sw.width+'px'):''));
   if(sw.age_ms!==undefined&&sw.age_ms>=0)bits.push('last frame '+(sw.age_ms/1000).toFixed(1)+'s pehle');
+  if(sw.mirror)bits.push('task mirror ON (phone task live)');
   if(sw.source)bits.push('source: '+sw.source);
   if(sw.error)bits.push('⚠ '+sw.error);
   if(sw.listening===false&&sw.watch)bits.push('phone listening nahi — app kholo (0.30.0+)');
@@ -2120,7 +2125,7 @@ function renderPhone(){
   agb.innerHTML=`<div style="font-weight:700;font-size:13px;color:#e8edf7;margin-bottom:4px">🤖 Android agent (phone control) — ${en?(conn?'<span class="pill done">phone connected</span>':'<span class="pill">no phone activity yet</span>'):'<span class="pill warn">feature off</span>'}</div>`+
    `<div class="muted small">State: <b>${esc(st)}</b>${ag.goal?` · Goal: ${esc(ag.goal)} · steps ${esc(ag.steps||0)}`:''}${dev.model?` · ${esc(dev.model)} / Android ${esc(dev.android||'?')}`:''}${ag.planner?` · planner ${esc(ag.planner)}`:''}${when}</div>`+
    rzHtml+(lg?`<div class="muted small" style="margin-top:3px">Recent: ${lg}</div>`:'')+
-   `<div class="muted small" style="margin-top:4px">Phone app → <b>Agent</b> tab → Accessibility ON + bubble → bolo “Instagram kholo” / “reels chalao 10 baar” / “screen padho”. Send/post/delete/pay par confirm; banking/UPI/password apps blocked. Screenshots stay in memory.</div>`;}
+   `<div class="muted small" style="margin-top:4px">Phone app → <b>Agent</b> tab → Accessibility ON + bubble → bolo “Instagram kholo” / “reels chalao 10 baar” / “screen padho”. <b>0.39.0 Live task mirror:</b> task start hote hi phone screen yahan Phone tab par live dikhti hai (screen on) + fast mode. Send/post/delete/pay par confirm; banking/UPI/password apps blocked. Screenshots stay in memory.</div>`;}
  const aob=document.getElementById('alwaysOnBox');
   if(aob){const ao=DATA.always_on||{},on=!!ao.autostart,mc=!!ao.matches_current;
    aob.innerHTML=`<div style="font-weight:700;font-size:13px;color:#e8edf7;margin-bottom:4px">⚡ Always-on background agent — ${on?(mc?'<span class="pill done">auto-start ON</span>':'<span class="pill warn">auto-start purana</span>'):'<span class="pill warn">auto-start OFF</span>'}</div>`+

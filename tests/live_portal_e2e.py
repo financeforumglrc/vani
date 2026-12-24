@@ -36,8 +36,8 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.38')", timeout=15000)
-        check("portal loaded as Deep v0.38.0", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.39')", timeout=15000)
+        check("portal loaded as Deep v0.39.0", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -46,7 +46,7 @@ def main() -> int:
           let swActive = false;
           try { swActive = await Promise.race([navigator.serviceWorker.ready.then(r => !!r.active),
                                                new Promise(res => setTimeout(() => res(false), 5000))]); } catch (e) {}
-          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v20'),
+          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v21'),
                   swActive, manifestLink: !!document.querySelector('link[rel="manifest"]'),
                   theme: document.querySelector('meta[name="theme-color"]')?.content || ''};
         }""")
@@ -80,13 +80,13 @@ def main() -> int:
               and "MCP client" in conninfo["txt"] and "Connectors:" in conninfo["txt"] and "deep_connector_list" in conninfo["txt"]
               and conninfo["tn"], str(conninfo)[:400])
         res_info = page.evaluate("() => ({d: DATA.task_resume || {}, txt: (document.getElementById('resumeBox')||{}).innerText || '', pill: (document.getElementById('resumePill')||{}).innerText || ''})")
-        check("Overview shows Crash-proof task resume card (0.38.0) with journal status",
+        check("Overview shows Crash-proof task resume card (0.39.0) with journal status",
               res_info["d"].get("enabled") is True and "counts" in res_info["d"]
               and "Auto-resume" in res_info["txt"]
               and ("Sab clean" in res_info["txt"] or "Interrupted task" in res_info["txt"] or "Recent checkpoints" in res_info["txt"])
               and (str(res_info["pill"]).lower() in ("clean", "off") or "interrupted" in str(res_info["pill"]).lower()), str(res_info)[:300])
         tr_api = page.evaluate("""async () => { const r = await fetch('/api/portal/task-resume', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'status'})}); let j={}; try{j=await r.json()}catch(e){}; return {status:r.status, j}; }""")
-        check("task-resume API responds with journal summary (0.38.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
+        check("task-resume API responds with journal summary (0.39.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
         page.select_option("#rangeDays", "30")
         page.wait_for_function("() => (window.DATA || {}).range_days === 30 || (DATA && DATA.range_days === 30)", timeout=8000)
         check("range selector switches analytics to 30 days", page.evaluate("() => DATA.range_days === 30 && DATA.analytics.days.length === 30"))
@@ -373,15 +373,15 @@ def main() -> int:
         check("Remote access exposes tunnel public-URL health fields (health/dns_ok/public_ok/checked_at)",
               all(k in rdi["tunKeys"] for k in ("health", "dns_ok", "public_ok", "checked_at", "retries"))
               and rdi["tunHealth"] in ("", "unchecked", "checking", "dns_waiting", "dns_ok", "ok", "unreachable"), str(rdi["tunKeys"]))
-        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.32.2",
+        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.32.3",
               rdi["raBox"] and rdi["start"] and rdi["stop"] and rdi["check"] and bool(rdi["pill"])
               and rdi["tstate"] in ("off", "starting", "running", "error") and rdi["provider"] == "cloudflare-quick"
               and rdi["rd"].get("enabled") is True and "Remote desktop (phone):" in rdi["info"]
               and "screen" in rdi["info"] and "input events" in rdi["info"]
-              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.32.2" in rdi["apkTxt"]
+              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.32.3" in rdi["apkTxt"]
               and "Android agent (phone control)" in rdi["agBox"], str(rdi)[:400])
 
-        # 0.32.2: always-on background agent card + auto-start shortcut repair (works without OpenCode open)
+        # 0.32.3: always-on background agent card + auto-start shortcut repair (works without OpenCode open)
         ao_before = page.evaluate("() => ({box: (document.getElementById('alwaysOnBox')||{}).innerText || '', ao: DATA.always_on || {}})")
         page.evaluate("() => alwaysOnAction('install')")
         page.wait_for_function("() => (DATA.always_on||{}).autostart === true && (DATA.always_on||{}).matches_current === true && (document.getElementById('alwaysOnBox')||{}).innerText.includes('auto-start ON')", timeout=15000)
@@ -399,19 +399,23 @@ def main() -> int:
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.38.0: Phone live screen watch card + portal frame endpoint
+        # 0.39.0: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
           return {has: !!ph.screen_watch && ('watch' in sw), watch: !!sw.watch, card: !!document.getElementById('psCard'),
             live: !!document.getElementById('psLive'), start: !!document.getElementById('psStart'), stop: !!document.getElementById('psStop'),
             pill: (document.getElementById('psPill')||{}).innerText||'', txt: (document.getElementById('psCard')||{}).innerText||'',
+            sw: sw, mirrorHint: (document.documentElement.innerHTML||'').includes('Live task mirror'),
             fr: fr.status, ctype: fr.headers.get('Content-Type')||''};
         }""")
         check("Phone tab shows live screen watch card (start/stop, live image) + frame endpoint",
               ps["has"] and ps["card"] and ps["live"] and ps["start"] and ps["stop"]
               and "Phone screen" in ps["txt"] and "live" in ps["txt"].lower()
               and ps["fr"] in (200, 204) and ("json" in ps["ctype"] or "image" in ps["ctype"]), str(ps)[:300])
+        check("Phone tab exposes Live task mirror metadata + hint (0.39.0)",
+              isinstance(ps.get("sw"), dict) and "mirror" in ps["sw"] and "mirror_since" in ps["sw"]
+              and ps["sw"]["mirror"] in (True, False) and ps["mirrorHint"] is True, str(ps)[:300])
 
         phone_base = ph["url"].split("?")[0].rstrip("/")
         phone_page = ctx.new_page()
@@ -543,7 +547,7 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.38.0"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.39.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):
@@ -565,11 +569,16 @@ def main() -> int:
           btns: !!document.getElementById('agentBubbleOn') && !!document.getElementById('agentBubbleOff') && !!document.getElementById('agentRun') && !!document.getElementById('agentStop'),
           task: !!document.getElementById('agentGoal') && !!document.getElementById('agentVoice') && !!document.getElementById('agentConfirmBox'),
           chips: document.querySelectorAll('#agentChips button[data-goal]').length, history: !!document.getElementById('agentHistory'),
+          mirrorPill: !!document.getElementById('agentMirrorPill'), mirrorText: (document.getElementById('pane-agent').innerHTML||''),
           text: (document.getElementById('pane-agent').innerText||'').slice(0, 400)})""")
         check("Phone app Agent tab: 5-tab nav + setup checklist + task/confirm controls (+ native-app notice in browser)",
               agent_tab["tabs"] == 5 and agent_tab["need"] != "none" and not agent_tab["native"] and agent_tab["pills"]
               and agent_tab["btns"] and agent_tab["task"] and agent_tab["chips"] >= 5 and agent_tab["history"]
               and "Phone agent" in agent_tab["text"], str(agent_tab)[:400])
+        check("Phone app Agent tab shows Task mirror + fast-mode hint (0.39.0)",
+              agent_tab["mirrorPill"] and "Task mirror: auto" in agent_tab["mirrorText"]
+              and "0.39.0 Live Task Mirror" in agent_tab["mirrorText"] and "fast mode" in agent_tab["mirrorText"],
+              str(agent_tab.get("mirrorText", ""))[:200])
         step_res = phone_page.evaluate("""async () => { const t = localStorage.getItem('deepToken')||'';
           const post = async (b) => (await fetch('/api/agent/step', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify(b)})).json();
           const r1 = await post({session:'e2e-agent-1', goal:'Instagram kholo', step:0, screen:[1080,2400], tree:{pkg:'com.android.settings', title:'Settings', nodes:[{t:'Wi-Fi', d:'Wi-Fi', b:[0,100,1080,240], cl:true}]}});
@@ -601,7 +610,7 @@ def main() -> int:
               and smart["u1"].get("done") is True and smart["r0"].get("actions") == [{"type": "tap_text", "text": "Like"}]
               and smart["r0"].get("done") is False and smart["r0"].get("pause_ms") == 350, str(smart)[:600])
         phone_page.evaluate("""async () => { const t = localStorage.getItem('deepToken')||'';
-          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.32.2'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
+          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.32.3'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
         page.evaluate("() => refresh()")
         page.wait_for_function("() => { const el=document.getElementById('androidAgentBox'); return el && el.innerText.includes('E2E Phone') && el.innerText.includes('reels chalao 2 baar'); }", timeout=12000)
         agent_box = page.evaluate("""() => ({txt: document.getElementById('androidAgentBox').innerText, ag: ((DATA.remote||{}).phone||{}).agent||{}})""")

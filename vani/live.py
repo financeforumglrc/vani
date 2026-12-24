@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v25"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v26"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v25';
+const CACHE = 'deep-portal-v26';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v25"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v26"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -951,11 +951,20 @@ def portal_snapshot(days: int = 14) -> dict:
     except Exception as e:
         out["reminders"], out["routines"], out["watchers"] = [], [], []
         out["watchers_error"] = str(e)[:120]
+    try:  # 0.45.0: mesh VPN (Tailscale/ZeroTier) detection for anywhere access without Cloudflare
+        from . import meshvpn as _mv
+        _port = int((out.get("remote") or {}).get("phone", {}).get("port") or 47830)
+        out["mesh_vpn"] = {**_mv.detect(), "urls": _mv.urls(_port)}
+    except Exception as e:
+        out["mesh_vpn"] = {"tailscale": {"installed": False, "ips": []}, "zerotier": {"installed": False, "ips": []},
+                           "urls": [], "error": str(e)[:100]}
     try:  # 0.44.0: Auto Research schedules (daily/fixed time → cited docs → phone)
         from . import research_schedule as _rsched
         out["research_schedules"] = _rsched.list_schedules()
         out["research_scheduler"] = {"tick_seconds": int(_rsched.DEFAULT_TICK_S),
-                                     "catchup_minutes": int(_rsched.DEFAULT_CATCHUP_MIN)}
+                                     "catchup_minutes": int(_rsched.DEFAULT_CATCHUP_MIN),
+                                     "quiet_hours": str(os.environ.get("VANI_QUIET_HOURS") or ""),
+                                     "retry_default": 1}
     except Exception as e:
         out["research_schedules"] = []
         out["research_scheduler"] = {"error": str(e)[:120]}
@@ -1397,14 +1406,21 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   </section>
  </div>
  <section id="rsCard"><h2>🧭 Auto Research schedules <span class="pill" id="rsPill">—</span></h2>
-  <div class="muted small" style="margin-bottom:6px">Roz subah / fixed time par Auto Research khud chalega: cited report (Word/PDF/Excel) → phone Files tab + notification. PC soya ho to <b>2 ghante</b> tak catch-up (ek occurrence ek hi baar). Voice/type: “Auto research on climate finance 2026 roz subah 8 baje schedule karo aur PDF phone bhejo”.</div>
+  <div class="muted small" style="margin-bottom:6px">Roz subah / fixed time / weekdays / monthly / one-time Auto Research: cited report (Word/PDF/Excel + <b>one-pager + charts</b>) → phone Files tab + notification. PC soya ho to <b>2 ghante</b> tak catch-up; ek occurrence ek hi baar; fail par <b>auto-retry</b>; <b>delta</b> par sirf naya source aane par report; quiet hours <code>VANI_QUIET_HOURS</code> (e.g. 22:00-07:00). Voice/type: “Auto research on climate finance 2026 roz subah 8 baje schedule karo aur PDF phone bhejo”.</div>
   <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
    <label class="small" style="flex:1;min-width:220px">Topic<br><input id="rsTopic" placeholder="e.g. climate finance 2026" style="width:100%;box-sizing:border-box" autocomplete="off"></label>
    <label class="small">Time<br><input id="rsTime" type="time" value="08:00"></label>
-   <label class="small">Repeat<br><select id="rsDays"><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekends">Weekends (Sat–Sun)</option><option value="mon,wed,fri">Mon / Wed / Fri</option><option value="tue,thu,sat">Tue / Thu / Sat</option></select></label>
+   <label class="small">Repeat<br><select id="rsDays"><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekends">Weekends (Sat–Sun)</option><option value="mon,wed,fri">Mon / Wed / Fri</option><option value="tue,thu,sat">Tue / Thu / Sat</option><option value="monthly">Monthly (day N)</option><option value="once">Once (date)</option></select></label>
    <label class="small">Files<br><select id="rsFormats"><option value="docx,pdf">Word + PDF</option><option value="docx,pdf,xlsx">Word + PDF + Excel</option><option value="xlsx">Excel only</option></select></label>
    <label class="small">Style<br><select id="rsStyle"><option value="APA 7">APA 7</option><option value="MLA">MLA</option></select></label>
    <button class="btn good" id="rsAdd">Add schedule</button>
+  </div>
+  <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap;align-items:center">
+   <label class="small">Monthly day (1–31)<br><input id="rsMonthDay" type="number" min="1" max="31" placeholder="e.g. 5" style="width:96px"></label>
+   <label class="small">Once date<br><input id="rsDate" type="date"></label>
+   <label class="small">Language<br><select id="rsLang"><option value="english">English</option><option value="hinglish">Hinglish</option></select></label>
+   <label class="small">Template<br><select id="rsTemplate"><option value="report">Report</option><option value="brief">Executive brief</option><option value="memo">Memo</option><option value="assignment">Assignment</option></select></label>
+   <label class="small" style="display:inline-flex;align-items:center;gap:5px"><input id="rsOnlyNew" type="checkbox"> Sirf naya content aane par bhejo (delta)</label>
   </div>
   <div id="rsMsg"></div>
   <div class="scroll" style="max-height:280px;margin-top:8px"><table><thead><tr><th>#</th><th>When</th><th>Topic / files</th><th>Last run</th><th>Actions</th></tr></thead><tbody id="rsRows"></tbody></table></div>
@@ -2147,6 +2163,7 @@ function renderPhone(){
  const apkBtn=document.getElementById('phoneApk');if(apkBtn){apkBtn.style.display=ph.apk_available?'inline-flex':'none';if(ph.apk_version)apkBtn.textContent='Download Android APK (v'+ph.apk_version+')'}
  const bind=ph.lan_bound?'LAN (0.0.0.0)':'localhost only';
  document.getElementById('phoneInfo').innerHTML=`Phone app server: ${r.phone_running?'<span class="pill done">running</span>':'<span class="pill warn">not running</span>'} · Bind: <b>${esc(ph.host||'—')}:${esc(ph.port||'—')}</b> (${bind}) · LAN IP: <b>${esc(ph.lan_ip||'—')}</b> · Probe: ${ph.checked?(ph.reachable?'<span class="pill done">LAN reachable ✓</span>':'<span class="pill warn">failed</span>'):'<span class="pill">not checked</span>'} · Live dashboard LAN: ${r.lan_enabled?'<span class="pill done">on</span>':'<span class="pill">off (VANI_LIVE_LAN=true)</span>'}${pub?`<div style="word-break:break-all;margin-top:6px"><span class="pill done">Public HTTPS (anywhere)</span> <code>${esc(pub)}</code></div>`:''}${p?`<div style="word-break:break-all;margin-top:4px">LAN pairing link: <code>${esc(p)}</code></div>`:'<div class="muted small" style="margin-top:4px">Phone link abhi available nahi — Settings → Features → Phone Companion on karo aur Deep restart karo.</div>'}`;
+  try{const mv=DATA.mesh_vpn||{};const mu=(mv.urls||[])[0];if(mu){document.getElementById('phoneInfo').innerHTML+=`<div style="word-break:break-all;margin-top:4px"><span class="pill done">Mesh VPN (${esc(mu.provider)})</span> <code>${esc(mu.url)}</code> — phone same VPN me ho to Cloudflare ke bina bhi khulega.</div>`;}}catch(e){}
  const warn=document.getElementById('phoneWarn');if(warn){const showWarn=ph.hint&&(!r.phone_running||!ph.lan_bound||(ph.checked&&!ph.reachable));warn.textContent=showWarn?ph.hint:'';warn.style.display=showWarn?'block':'none'}
  const qr=document.getElementById('qrBox');if(r.qr_available&&(p||pub)){const q=(target,title,sub)=>`<div style="text-align:center;max-width:212px"><img alt="${title} QR" src="/api/portal/qr.png?target=${target}&t=${Date.now()}" style="width:200px;height:200px;border-radius:12px;background:#fff;padding:6px"><div class="muted small" style="margin-top:4px;line-height:1.35"><b>${title}</b><br>${sub}</div></div>`;qr.style.display='flex';qr.style.gap='14px';qr.style.flexWrap='wrap';qr.innerHTML=(p?q('phone_lan','Same Wi-Fi (LAN)','Phone + PC same Wi-Fi — fastest'):'')+(pub?q('phone_public','From anywhere (HTTPS)','Public tunnel OK — mobile data bhi'):'')+(!pub&&tun.state==='running'?`<div class="muted small" style="max-width:220px;padding:10px;border:1px solid #b45309;border-radius:10px;background:#2a1a08;color:#fed7aa;align-self:center">Public tunnel reachable nahi hai — upar <b>Restart remote access</b> dabao ya LAN QR use karo.</div>`:'');}else{qr.style.display='block';qr.innerHTML='<div class="muted small">QR ke liye qrcode package aur running Phone Companion chahiye.</div>'}
  const pill=document.getElementById('raPill'),rinfo=document.getElementById('raInfo'),rstart=document.getElementById('raStart'),rstop=document.getElementById('raStop');
@@ -2253,7 +2270,7 @@ function renderDeskflow(){
  }
  let outs='';
  const o=act.outputs||{};
- const report=[['DOCX',o.docx],['PDF',o.pdf],['XLSX',o.xlsx],['Summary',o.summary],['Review',o.review_summary]].filter(x=>x[1]);
+ const report=[['DOCX',o.docx],['PDF',o.pdf],['XLSX',o.xlsx],['One-pager',o.onepager],['Summary',o.summary],['Review',o.review_summary]].filter(x=>x[1]);
  if(report.length){
   outs+=`<div class="small" style="margin-top:6px;padding:6px 8px;border:1px solid #1e2c46;border-radius:8px"><b>📄 Report files</b>${report.map(x=>`<div><b>${esc(x[0])}</b> · <code style="word-break:break-all">${esc(String(x[1]))}</code></div>`).join('')}${o.engine?`<div class="muted small">Engine: ${esc(o.engine)}</div>`:''}</div>`;
  }
@@ -2288,11 +2305,14 @@ function renderResearchSchedules(){
  if(pillEl){pillEl.textContent=rows.length?(rows.filter(r=>r.enabled).length+' on / '+rows.length):'none';pillEl.className='pill '+(rows.length?'done':'')}
  if(!rows.length){box.innerHTML='<tr><td colspan="5" class="muted small">Koi schedule nahi — topic + time + Repeat chuno aur <b>Add schedule</b> dabao (ya voice se bolo).</td></tr>';return}
  box.innerHTML=rows.map(r=>{
-  const st=String(r.last_status||'never'),en=!!r.enabled;
-  const stCls=st==='completed'?'done':(st==='failed'?'err':(st==='started'?'warn':''));
-  const files=(r.last_files||[]).length?'<div class="muted tiny">📄 '+esc((r.last_files||[]).slice(0,3).join(', '))+'</div>':'';
-  const last=`<span class="pill ${stCls}">${esc(st)}</span>${r.last_run_at?'<div class="muted tiny">'+esc(new Date(Number(r.last_run_at)*1000).toLocaleString())+'</div>':''}${files}${r.last_message&&st==='failed'?'<div class="muted tiny">'+esc(String(r.last_message).slice(0,110))+'</div>':''}`;
-  return `<tr data-rs-row="${esc(r.id)}"><td>#${esc(r.id)}</td><td><b>${esc(r.time)}</b><div class="muted tiny">${esc(r.days_label||'Every day')}</div>${en?'':'<span class="pill warn">paused</span>'}${r.next_run_label?'<div class="muted tiny">next '+esc(r.next_run_label)+'</div>':''}</td><td><b>${esc(r.topic)}</b><div class="muted small">${esc(r.formats_label||'')}${r.style?' · '+esc(r.style):''}</div></td><td>${last}</td><td><div class="row" style="gap:4px;flex-wrap:wrap"><button class="btn small" data-rs-run="${esc(r.id)}">▶ Run now</button><button class="btn gray small" data-rs-toggle="${esc(r.id)}" data-rs-en="${en?'0':'1'}">${en?'Pause':'Resume'}</button><button class="btn red small" data-rs-del="${esc(r.id)}">Delete</button></div></td></tr>`;
+  const st=String(r.last_status||'never'),en=!!r.enabled,running=!!r.running||st==='running';
+  const stCls=(st==='completed'?'done':(st==='failed'?'err':(running||st==='no_change'?'warn':'')));
+  const files=(r.last_files||[]).length?'<div class="muted tiny">📄 '+esc((r.last_files||[]).slice(0,4).join(', '))+'</div>':'';
+  const tags=(r.only_new?' <span class="pill">delta</span>':'')+(r.language==='hinglish'?' <span class="pill">Hinglish</span>':'')+((r.template&&r.template!=='report')?' <span class="pill">'+esc(r.template)+'</span>':'')+(running?' <span class="pill warn">running…</span>':'');
+  const hist=(r.history||[]).slice(-3).map(h=>'<div class="muted tiny">'+esc(String(h.at||'').slice(5))+' · '+esc(h.status||'')+(h.files&&h.files.length?' · '+esc(h.files[0]):'')+'</div>').join('');
+  const msgShow=(r.last_message&&['failed','no_change','running'].includes(st))?'<div class="muted tiny">'+esc(String(r.last_message).slice(0,120))+'</div>':'';
+  const last=`<span class="pill ${stCls}">${esc(running?'running':st)}</span>${r.last_run_at?'<div class="muted tiny">'+esc(new Date(Number(r.last_run_at)*1000).toLocaleString())+'</div>':''}${files}${msgShow}${hist}`;
+  return `<tr data-rs-row="${esc(r.id)}"><td>#${esc(r.id)}</td><td><b>${esc(r.time)}</b><div class="muted tiny">${esc(r.days_label||'Every day')}</div>${en?'':'<span class="pill warn">paused</span>'}${r.next_run_label?'<div class="muted tiny">next '+esc(r.next_run_label)+'</div>':''}${r.next_retry_at>Date.now()/1000?'<div class="muted tiny">retry '+esc(new Date(Number(r.next_retry_at)*1000).toLocaleTimeString())+'</div>':''}</td><td><b>${esc(r.topic)}</b><div class="muted small">${esc(r.formats_label||'')}${r.style?' · '+esc(r.style):''}${r.last_new_sources?' · +'+esc(r.last_new_sources)+' new':''}</div><div>${tags}</div></td><td>${last}</td><td><div class="row" style="gap:4px;flex-wrap:wrap"><button class="btn small" data-rs-run="${esc(r.id)}" ${running?'disabled':''}>▶ Run now</button><button class="btn gray small" data-rs-toggle="${esc(r.id)}" data-rs-en="${en?'0':'1'}">${en?'Pause':'Resume'}</button><button class="btn red small" data-rs-del="${esc(r.id)}">Delete</button></div></td></tr>`;
  }).join('');
  box.querySelectorAll('[data-rs-run]').forEach(b=>b.onclick=()=>rsAction('run',{id:Number(b.dataset.rsRun)}));
  box.querySelectorAll('[data-rs-toggle]').forEach(b=>b.onclick=()=>rsAction(b.dataset.rsEn==='1'?'resume':'pause',{id:Number(b.dataset.rsToggle)}));
@@ -2301,7 +2321,13 @@ function renderResearchSchedules(){
 if(document.getElementById('rsAdd'))document.getElementById('rsAdd').onclick=async()=>{
  const topic=(document.getElementById('rsTopic').value||'').trim(),time=(document.getElementById('rsTime').value||'08:00').trim();
  if(topic.length<2){msg('rsMsg','Research topic likho (e.g. climate finance 2026).',false);return}
- const j=await rsAction('add',{topic,time,days:RS_DAYS[document.getElementById('rsDays').value]??null,formats:(document.getElementById('rsFormats').value||'docx,pdf').split(','),style:document.getElementById('rsStyle').value||'APA 7'});
+ const rep=document.getElementById('rsDays').value;
+ const payload={topic,time,formats:(document.getElementById('rsFormats').value||'docx,pdf').split(','),style:document.getElementById('rsStyle').value||'APA 7',
+  language:(document.getElementById('rsLang')||{}).value||'english',template:(document.getElementById('rsTemplate')||{}).value||'report',only_new:!!((document.getElementById('rsOnlyNew')||{}).checked)};
+ if(rep==='monthly'){const md=Number((document.getElementById('rsMonthDay')||{}).value||0);if(!(md>=1&&md<=31)){msg('rsMsg','Monthly day 1–31 daalo.',false);return}payload.month_day=md;payload.days=null;}
+ else if(rep==='once'){const dt=((document.getElementById('rsDate')||{}).value||'').trim();if(!dt){msg('rsMsg','Once ke liye date chuno.',false);return}payload.on_date=dt;payload.days=null;}
+ else{payload.days=RS_DAYS[rep]??null;}
+ const j=await rsAction('add',payload);
  if(j&&j.ok){document.getElementById('rsTopic').value=''}
 };
 function renderAll(){
@@ -2810,7 +2836,11 @@ class _Handler(BaseHTTPRequestHandler):
                     sched = _rs.add_schedule(str(body.get("topic") or ""), str(body.get("time") or ""),
                                              days=body.get("days"), formats=body.get("formats"),
                                              style=str(body.get("style") or "APA 7"), name=str(body.get("name") or ""),
-                                             catchup_minutes=int(body.get("catchup_minutes") or _rs.DEFAULT_CATCHUP_MIN))
+                                             catchup_minutes=int(body.get("catchup_minutes") or _rs.DEFAULT_CATCHUP_MIN),
+                                             only_new=bool(body.get("only_new")), on_date=body.get("on_date") or None,
+                                             month_day=body.get("month_day") or None,
+                                             language=str(body.get("language") or "english"),
+                                             template=str(body.get("template") or "report"))
                     dashboard.record_event("research_schedule", "schedule added",
                                            f"#{sched['id']} {sched['days_label']} {sched['time']} — {sched['topic'][:120]} "
                                            f"({sched['formats_label']})", status="ok", duration_ms=ms)
@@ -2825,8 +2855,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if action == "update":
                     sid = int(body.get("id"))
                     fields = {}
-                    for k in ("topic", "time", "days", "formats", "style", "name", "enabled", "catchup_minutes"):
-                        if k in body and body.get(k) is not None:
+                    for k in ("topic", "time", "days", "formats", "style", "name", "enabled", "catchup_minutes",
+                              "only_new", "on_date", "month_day", "language", "template", "max_retries", "retry_delay_s"):
+                        if k in body and (body.get(k) is not None or k in ("days", "on_date", "month_day")):
                             fields[k] = body.get(k)
                     sched = _rs.update_schedule(sid, **fields)
                     dashboard.record_event("research_schedule", "update", f"#{sid}", status="ok", duration_ms=ms)

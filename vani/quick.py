@@ -657,6 +657,52 @@ def _parse_vault(t: str):
     return None
 
 
+def _split_paths(rest: str) -> list[str]:
+    parts, cur, q = [], "", None
+    for ch in str(rest or ""):
+        if ch in "\"'":
+            q = None if q == ch else (ch if q is None else q)
+            continue
+        if q is None and ch in ",;&":
+            parts.append(cur); cur = ""; continue
+        cur += ch
+    parts.append(cur)
+    out = []
+    for p in parts:
+        for sub in re.split(r"\s+(?:and|aur)\s+", p, flags=re.I):
+            s = sub.strip().strip("\"'")
+            if s:
+                out.append(s)
+    return out
+
+
+def _parse_docops(t: str):
+    """0.45.0 local extras: PDF merge/split/password, receipt → Excel, meeting action items, mesh VPN status."""
+    s = (t or "").strip()
+    m = re.fullmatch(r"(?:merge|combine|join)\s+(?:these\s+|the\s+|my\s+)?pdfs?\s*[: ]+(.+)", s, re.I)
+    if m:
+        return "docops", ("merge", _split_paths(m[1]), None)
+    m = re.fullmatch(r"(?:split|separate|todo)\s+pdf\s+(?:\"([^\"]+)\"|'([^']+)'|(.+?))(?:\s+pages?\s+([0-9,\-\s]+))?", s, re.I)
+    if m:
+        path = (m[1] or m[2] or m[3] or "").strip()
+        return "docops", ("split", path, (m[4] or "").strip() or None)
+    m = re.fullmatch(r"(?:lock|protect|password[- ]?protect|encrypt)\s+pdf\s+(?:\"([^\"]+)\"|'([^']+)'|(.+?))\s+"
+                     r"(?:(?:with|using)\s+(?:password\s+|pin\s+|code\s+)?|(?:password|pin|code)\s+)(.+)", s, re.I)
+    if m:
+        return "docops", ("protect", (m[1] or m[2] or m[3] or "").strip(), m[4].strip().strip("\"'"))
+    m = re.fullmatch(r"(?:add\s+receipt|receipt\s+add|receipt\s+save|save\s+receipt)\s+(.+)", s, re.I)
+    if m:
+        return "receipts", ("add", m[1].strip().strip("\"'"), None)
+    if re.fullmatch(r"(?:(?:list|show|dikhao)\s+(?:my\s+)?receipts|receipts\s+(?:list|dikhao|show))", s, re.I):
+        return "receipts", ("list", None, None)
+    if re.fullmatch(r"(?:(?:meeting|notes?)\s+(?:ke\s+|ki\s+)?action\s+items?\s*(?:nikaalo|nikalo|extract(?:\s+karo)?|banao|dikhao)?|"
+                      r"(?:extract|get|nijao)\s+meeting\s+actions?)", s, re.I):
+        return "meeting_actions", None
+    if re.fullmatch(r"(?:mesh\s*vpn|vpn\s+status|tailscale(?:\s+status)?|zerotier(?:\s+status)?|mesh\s+vpn\s+status)", s, re.I):
+        return "meshvpn", None
+    return None
+
+
 def parse(text):
     raw = (text or "").strip()
     try:  # raw commands whose exact words/punctuation or leading "Deep" matter (dictation, Deep settings)
@@ -704,6 +750,9 @@ def parse(text):
         _extra_plan = None
     if _extra_plan:
         return _extra_plan
+    docops_plan = _parse_docops(t)
+    if docops_plan:
+        return docops_plan
     wf = _parse_workflow(t)
     if wf:
         return wf
@@ -1372,6 +1421,21 @@ def run(plan, agent):
     except Exception as e:
         return f"That command failed: {type(e).__name__}: {str(e)[:160]}"
     browser = getattr(agent, "browser", None)
+    if kind == "docops":
+        from . import docops
+        return docops.run(data[0], data[1], data[2] if len(data) > 2 else None)
+    if kind == "receipts":
+        from . import receipts
+        return receipts.run(data[0], data[1])
+    if kind == "meeting_actions":
+        from . import meeting
+        res = meeting.write_actions()
+        if not res.get("ok"):
+            return str(res.get("error") or "Meeting actions nahi mile.")
+        return f"{len(res['actions'])} action item(s) → {res['path']}\n" + "\n".join(f"- [ ] {a}" for a in res["actions"][:8])
+    if kind == "meshvpn":
+        from . import meshvpn
+        return meshvpn.summary()
     if kind == "workflow":
         return _run_workflow(data, agent)
     if kind == "watch":

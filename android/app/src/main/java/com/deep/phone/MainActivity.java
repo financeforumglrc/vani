@@ -111,6 +111,14 @@ public class MainActivity extends Activity {
             }
         });
 
+        try { DeepFileJob.schedule(this); } catch (Throwable ignored) {}
+        try {  // 0.45.0: Android 13+ runtime permission so background saved-file notifications are actually posted (not blocked)
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            }
+        } catch (Throwable ignored) {
+        }
         if (!paired()) {
             goPair();
             return;
@@ -127,10 +135,14 @@ public class MainActivity extends Activity {
     }
 
     private String buildUrl(String extraText) {
-        return buildUrl(extraText, false);
+        return buildUrl(extraText, false, false);
     }
 
     private String buildUrl(String extraText, boolean openAgent) {
+        return buildUrl(extraText, openAgent, false);
+    }
+
+    private String buildUrl(String extraText, boolean openAgent, boolean openFiles) {
         String base = prefs.getString(K_BASE, "");
         String token = prefs.getString(K_TOKEN, "");
         if (base.isEmpty() || token.isEmpty()) return "";
@@ -140,6 +152,7 @@ public class MainActivity extends Activity {
         if (!sh.isEmpty()) sb.append("&text=").append(Uri.encode(sh.length() > 900 ? sh.substring(0, 900) : sh));
         sb.append("&app=android");
         if (openAgent) sb.append("&tab=agent");
+        if (openFiles) sb.append("&tab=files");
         return sb.toString();
     }
 
@@ -160,6 +173,15 @@ public class MainActivity extends Activity {
                 SelfUpdater.refreshAndStart(getApplicationContext());
             } catch (Throwable ignored) {
             }
+        }
+        if (intent != null && intent.getBooleanExtra("open_files", false)) {  // 0.45.0 background sync notification tap
+            intent.removeExtra("open_files");
+            if (!paired()) {
+                goPair();
+                return;
+            }
+            loadWith("", false, true);
+            return;
         }
         if (intent != null && intent.getBooleanExtra("open_agent", false)) {  // bubble long-press / agent notification
             intent.removeExtra("open_agent");
@@ -191,11 +213,15 @@ public class MainActivity extends Activity {
     }
 
     private void loadWith(String share) {
-        loadWith(share, false);
+        loadWith(share, false, false);
     }
 
     private void loadWith(String share, boolean openAgent) {
-        String core = buildUrl(share, openAgent);
+        loadWith(share, openAgent, false);
+    }
+
+    private void loadWith(String share, boolean openAgent, boolean openFiles) {
+        String core = buildUrl(share, openAgent, openFiles);
         if (!core.isEmpty()) {
             bar.setVisibility(View.VISIBLE);
             web.loadUrl(core);
@@ -327,6 +353,7 @@ public class MainActivity extends Activity {
                                 callFileSyncResult(json);
                             }
                         });
+                DeepFileJob.schedule(this);  // 0.45.0: periodic background sync stays scheduled
             }
         } catch (Throwable ignored) {
         }
@@ -647,6 +674,45 @@ public class MainActivity extends Activity {
             uiWait(new Runnable() {
                 public void run() {
                     box[0] = DeepFileSync.openSavedNow(MainActivity.this, name);
+                }
+            }, 4000);
+            return box[0].toString();
+        }
+
+        // ---------------- 0.45.0 (APK 0.34.0): in-app preview + share/forward + background job ----------------
+        @JavascriptInterface
+        public String previewSavedFile(final String name) {
+            final JSONObject[] box = {new JSONObject()};
+            uiWait(new Runnable() {
+                public void run() {
+                    try {
+                        String safe = DeepFileSync.safeName(name);
+                        JSONObject e = DeepFileSync.index(MainActivity.this).optJSONObject(safe);
+                        String uri = e == null ? "" : e.optString("uri", "");
+                        if (uri.isEmpty()) {
+                            box[0].put("ok", false);
+                            box[0].put("error", "File phone par saved nahi hai — pehle Sync karo.");
+                            return;
+                        }
+                        Intent i = new Intent(MainActivity.this, FilePreviewActivity.class);
+                        i.putExtra("name", safe);
+                        i.putExtra("uri", uri);
+                        startActivity(i);
+                        box[0].put("ok", true);
+                    } catch (Exception ex) {
+                        try { box[0].put("ok", false); box[0].put("error", String.valueOf(ex.getMessage())); } catch (Throwable ignored) {}
+                    }
+                }
+            }, 4000);
+            return box[0].toString();
+        }
+
+        @JavascriptInterface
+        public String shareSavedFile(final String name) {
+            final JSONObject[] box = {new JSONObject()};
+            uiWait(new Runnable() {
+                public void run() {
+                    box[0] = DeepFileSync.openShare(MainActivity.this, name, "", true);
                 }
             }, 4000);
             return box[0].toString();

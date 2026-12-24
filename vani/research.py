@@ -47,9 +47,9 @@ def search_local(topic: str, limit: int = 5) -> list[dict]:
     out = []
     for r in rows[:limit]:
         out.append({"title": str(r.get("title") or "Local document")[:140],
-                    "snippet": _clean(r.get("snippet") or r.get("text") or "", 420),
+                    "snippet": _clean(r.get("snippet") or r.get("text") or "", 900),
                     "url": str(r.get("path") or r.get("url") or ""), "kind": "local",
-                    "source": str(r.get("source") or r.get("kind") or "Second Brain")[:80]})
+                    "source": str(r.get("source") or r.get("kind") or "Second Brain")[:80], "credibility": "local"})
     return out
 
 
@@ -94,8 +94,25 @@ def search_web(topic: str, limit: int = 5, timeout: float = 4.0) -> list[dict]:
     return (wiki + news)[:lim]
 
 
-def search_wikipedia(topic: str, limit: int = 3, timeout: float = 5.0) -> list[dict]:
-    """Wikipedia search + intro extracts (public MediaWiki API, no key). Returns [] on any error."""
+def credibility_label(source: str = "", url: str = "") -> str:
+    """Coarse source-tier label used in evidence tables/charts (high / medium-high / medium / local)."""
+    s = f"{source or ''} {url or ''}".lower()
+    high = ("wikipedia.org", "arxiv.org", "doi.org", "crossref.org", ".gov", ".edu", "who.int", "un.org", "worldbank.org",
+            "imf.org", "oecd.org", "rbi.org.in", "sebi.gov.in", "nature.com", "sciencedirect.com", "springer.com",
+            "wiley.com", "tandfonline.com", "ieee.org", "acm.org", "nih.gov", "europa.eu")
+    med_high = ("reuters.com", "bbc.", "thehindu.com", "indianexpress.com", "economictimes", "livemint.com", "ndtv.com",
+                "unep.org", "climatebonds.net", "reliefweb.int", "ourworldindata.org", "brookings.edu", "weforum.org")
+    if not url or "local" in s or "second brain" in s:
+        return "local"
+    if any(d in s for d in high):
+        return "high"
+    if any(d in s for d in med_high):
+        return "medium-high"
+    return "medium"
+
+
+def search_wikipedia(topic: str, limit: int = 3, timeout: float = 5.0, deep: bool = False) -> list[dict]:
+    """Wikipedia search + extracts (deep=True gets multi-paragraph full extracts; public MediaWiki API, no key)."""
     try:
         import requests
         hdr = {"User-Agent": _UA}
@@ -108,10 +125,13 @@ def search_wikipedia(topic: str, limit: int = 3, timeout: float = 5.0) -> list[d
         titles = [str(h.get("title") or "") for h in hits if h.get("title")][:max(1, int(limit))]
         if not titles:
             return []
-        r2 = requests.get("https://en.wikipedia.org/w/api.php", params={
-            "action": "query", "prop": "extracts|info", "inprop": "url", "exintro": 1, "explaintext": 1,
-            "exsentences": 3, "titles": "|".join(titles), "format": "json", "redirects": 1}, headers=hdr,
-            timeout=float(timeout))
+        q = {"action": "query", "prop": "extracts|info", "inprop": "url", "explaintext": 1,
+             "titles": "|".join(titles), "format": "json", "redirects": 1}
+        if deep:
+            q["exlimit"] = "max"
+        else:
+            q.update({"exintro": 1, "exsentences": 3})
+        r2 = requests.get("https://en.wikipedia.org/w/api.php", params=q, headers=hdr, timeout=float(timeout))
         if getattr(r2, "status_code", 0) != 200:
             return []
         pages = ((r2.json() or {}).get("query") or {}).get("pages") or {}
@@ -120,11 +140,11 @@ def search_wikipedia(topic: str, limit: int = 3, timeout: float = 5.0) -> list[d
         for t in titles:
             p = by_title.get(t.lower()) or {}
             url = str(p.get("fullurl") or ("https://en.wikipedia.org/wiki/" + quote_plus(t.replace(" ", "_"))))
-            extract = _clean(p.get("extract") or "", 520)
+            extract = _clean(p.get("extract") or "", 1400 if deep else 520)
             if not extract:
                 continue
             out.append({"title": str(p.get("title") or t)[:140], "url": url, "snippet": extract, "kind": "web",
-                        "source": "en.wikipedia.org"})
+                        "source": "en.wikipedia.org", "credibility": "high"})
             if len(out) >= max(1, int(limit)):
                 break
         return out
@@ -158,17 +178,21 @@ def search_news(topic: str, limit: int = 4, timeout: float = 5.0) -> list[dict]:
         source = _clean(sm.group(1) if sm else "", 60) or "Google News"
         snippet = f"{title} — {source}" + (f" ({date[:16]})" if date else "")
         out.append({"title": title, "url": link, "snippet": snippet[:520], "kind": "web",
-                    "source": source[:80], "published": date})
+                    "source": source[:80], "published": date, "credibility": "medium-high"})
         if len(out) >= max(1, int(limit)):
             break
     return out
 
 
-def gather_web(topic: str, limit: int = 7, timeout: float = 5.0) -> list[dict]:
-    """Multi-source free web research: Wikipedia depth + fresh Google News headlines + general DuckDuckGo."""
-    limit = max(1, min(10, int(limit)))
+def gather_web(topic: str, limit: int = 9, timeout: float = 5.0) -> list[dict]:
+    """Multi-source free web research: deep Wikipedia + Google News + arXiv + Crossref + DuckDuckGo fallback."""
+    limit = max(1, min(13, int(limit)))
     cands: list[dict] = []
-    for fn, n in ((search_wikipedia, 2), (search_news, 3), (search_web, 2)):
+    providers = [
+        (lambda t, limit=2, timeout=timeout: search_wikipedia(t, limit=limit, timeout=timeout, deep=True), 2),
+        (search_news, 3), (search_arxiv, 2), (search_crossref, 2), (search_web, 2),
+    ]
+    for fn, n in providers:
         if len(cands) >= limit:
             break
         try:
@@ -187,14 +211,79 @@ def gather_web(topic: str, limit: int = 7, timeout: float = 5.0) -> list[dict]:
             continue
         url = str(s.get("url") or "").strip()
         title = _clean(s.get("title") or "", 140)
-        snip = _clean(s.get("snippet") or "", 520)
+        snip = _clean(s.get("snippet") or "", 900)
         key = (url or title).lower()
         if (not url and not snip) or key in seen:
             continue
         seen.add(key)
-        out.append({"title": title or url[:80], "url": url, "snippet": snip, "kind": "web",
-                    "source": str(s.get("source") or urlsplit(url).netloc.replace("www.", ""))[:80]})
+        src = str(s.get("source") or urlsplit(url).netloc.replace("www.", ""))[:80]
+        out.append({"title": title or url[:80], "url": url, "snippet": snip, "kind": "web", "source": src,
+                    "credibility": str(s.get("credibility") or credibility_label(src, url))})
         if len(out) >= limit:
+            break
+    return out
+
+
+def search_arxiv(topic: str, limit: int = 2, timeout: float = 4.5) -> list[dict]:
+    """arXiv public Atom API (papers with abstracts, no key). Returns [] on any error."""
+    try:
+        import requests
+        from urllib.parse import quote
+        r = requests.get("https://export.arxiv.org/api/query",
+                         params={"search_query": f"all:{topic}", "start": 0, "max_results": max(1, min(5, int(limit))),
+                                 "sortBy": "relevance"}, headers={"User-Agent": _UA}, timeout=float(timeout))
+        if getattr(r, "status_code", 0) != 200:
+            return []
+        text = r.text or ""
+    except Exception:
+        return []
+    out: list[dict] = []
+    for entry in re.findall(r"<entry>(.*?)</entry>", text, re.S | re.I):
+        tm = re.search(r"<title>(.*?)</title>", entry, re.S | re.I)
+        im = re.search(r"<id>(.*?)</id>", entry, re.S | re.I)
+        sm = re.search(r"<summary>(.*?)</summary>", entry, re.S | re.I)
+        pm = re.search(r"<published>(.*?)</published>", entry, re.S | re.I)
+        title = _clean(tm.group(1) if tm else "", 180)
+        url = _html.unescape((im.group(1) if im else "").strip())
+        snippet = _clean(sm.group(1) if sm else "", 900)
+        if not title or not url.startswith(("http://", "https://")) or not snippet:
+            continue
+        pub = _clean(pm.group(1) if pm else "", 10)
+        out.append({"title": title, "url": url, "snippet": (f"{snippet} ({pub})" if pub else snippet)[:900], "kind": "web",
+                    "source": "arxiv.org", "credibility": "high"})
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def search_crossref(topic: str, limit: int = 2, timeout: float = 4.0) -> list[dict]:
+    """Crossref scholarly metadata/abstracts (public API, no key). Returns [] on any error/empty."""
+    try:
+        import requests
+        r = requests.get("https://api.crossref.org/works", params={
+            "query": topic, "rows": max(1, min(5, int(limit))), "select": "title,URL,abstract,container-title,DOI"},
+            headers={"User-Agent": _UA}, timeout=float(timeout))
+        if getattr(r, "status_code", 0) != 200:
+            return []
+        items = (((r.json() or {}).get("message") or {}).get("items")) or []
+    except Exception:
+        return []
+    out: list[dict] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        titles = it.get("title") or []
+        title = _clean(titles[0] if isinstance(titles, list) and titles else "", 180)
+        url = str(it.get("URL") or "") or (f"https://doi.org/{it.get('DOI')}" if it.get("DOI") else "")
+        abstract = _clean(it.get("abstract") or "", 800)
+        if not title or not url.startswith(("http://", "https://")):
+            continue
+        containers = it.get("container-title") or []
+        container = _clean(containers[0] if isinstance(containers, list) and containers else "", 80)
+        snippet = abstract or (f"{title}" + (f" — {container}" if container else ""))
+        out.append({"title": title, "url": url, "snippet": snippet[:900], "kind": "web",
+                    "source": container or "doi.org", "credibility": "high"})
+        if len(out) >= max(1, int(limit)):
             break
     return out
 
@@ -206,7 +295,7 @@ def _dedupe(sources: list[dict], limit: int = 8) -> list[dict]:
             continue
         url = str(s.get("url") or s.get("path") or "").strip()
         title = _clean(s.get("title") or "Source", 140)
-        snip = _clean(s.get("snippet") or s.get("text") or "", 520)
+        snip = _clean(s.get("snippet") or s.get("text") or "", 900)
         key = url.lower() or title.lower()
         if not snip and not url:
             continue
@@ -217,7 +306,8 @@ def _dedupe(sources: list[dict], limit: int = 8) -> list[dict]:
         if kind not in ("local", "web"):  # normalize: http(s) sources are web, everything else is local
             kind = "web" if url.lower().startswith(("http://", "https://")) else "local"
         out.append({"n": len(out) + 1, "title": title, "url": url, "snippet": snip,
-                    "kind": kind, "source": str(s.get("source") or "")[:80]})
+                    "kind": kind, "source": str(s.get("source") or "")[:80],
+                    "credibility": str(s.get("credibility") or credibility_label(str(s.get("source") or ""), url))})
         if len(out) >= limit:
             break
     return out
@@ -334,7 +424,29 @@ def _complete_route(route: dict, messages: list[dict], *, timeout: float = 55.0)
         return ""
 
 
-def _clean_ai_report(raw: str, topic: str, sources: list[dict], model: str) -> str:
+_TEMPLATE_HEADINGS = {
+    "report": _SYNTH_HEADINGS,
+    "brief": ("## Executive Summary", "## Key Findings", "## Evidence Snapshot", "## Practical Implications",
+              "## Next Steps", "## Limitations & Caveats"),
+    "memo": ("## Executive Summary", "## Key Findings", "## Evidence Snapshot", "## Recommendations",
+             "## Limitations & Caveats"),
+    "assignment": ("## Introduction", "## Literature Review", "## Key Findings", "## Evidence Snapshot",
+                   "## Practical Implications", "## Limitations & Caveats"),
+}
+
+
+def _norm_template(template: str | None) -> str:
+    t = str(template or "").strip().lower()
+    return t if t in _TEMPLATE_HEADINGS else "report"
+
+
+def _norm_language(language: str | None) -> str:
+    l = str(language or "").strip().lower()
+    return "hinglish" if l in ("hinglish", "hindi", "hi", "hinglish/hindi") else "english"
+
+
+def _clean_ai_report(raw: str, topic: str, sources: list[dict], model: str, language: str = "english",
+                     template: str = "report") -> str:
     t = str(raw or "").strip()
     t = re.sub(r"^```(?:markdown|md)?\s*\n?", "", t, flags=re.I)
     t = re.sub(r"\n?```\s*$", "", t).strip()
@@ -355,16 +467,19 @@ def _clean_ai_report(raw: str, topic: str, sources: list[dict], model: str) -> s
     lines = [t, "", "## References"]
     for s in sources:
         link = s.get("url") or s.get("source") or "(local document)"
-        lines.append(f"{s['n']}. {s['title']} — {link}")
+        tier = str(s.get("credibility") or credibility_label(str(s.get("source") or ""), str(s.get("url") or "")))
+        lines.append(f"{s['n']}. {s['title']} — {link} ({tier})")
     lines += ["", f"_Synthesized from the {len(sources)} listed source(s) with {model} via OpenCode Go "
-                  "($0 incremental route); verify time-sensitive claims before acting._", ""]
+                  f"($0 incremental route · {_norm_template(template)} template · {_norm_language(language)}); "
+                  "verify time-sensitive claims before acting._", ""]
     return "\n".join(lines)
 
 
-def synthesize_report(topic: str, sources: list[dict], *, style: str = "APA 7", complete_fn=None, env=None,
-                      timeout: float = 55.0) -> str:
-    """0.43.0: optional AI-synthesized, citation-checked report via the allowed $0 OpenCode Go route.
+def synthesize_report(topic: str, sources: list[dict], *, style: str = "APA 7", language: str = "english",
+                      template: str = "report", complete_fn=None, env=None, timeout: float = 55.0) -> str:
+    """0.43.0/0.45.0: optional AI-synthesized, citation-checked report via the allowed $0 OpenCode Go route.
 
+    ``language``: english | hinglish (Hindi words in Latin script). ``template``: report | brief | memo | assignment.
     Returns Markdown, or "" when the route is not allowed/configured, the call fails, or the output fails checks
     (missing/out-of-range citations, too short, no structured sections) — callers then keep the extractive report.
     """
@@ -374,36 +489,45 @@ def synthesize_report(topic: str, sources: list[dict], *, style: str = "APA 7", 
     route = _zero_cost_go_route(env)
     if not route:
         return ""
+    lang = _norm_language(language)
+    tmpl = _norm_template(template)
     numbered: list[str] = []
-    budget = 4200
+    budget = 5200
     used = 0
     for s in sources:
+        tier = str(s.get("credibility") or credibility_label(str(s.get("source") or ""), str(s.get("url") or "")))
         block = (f"[{s['n']}] {s['title']}\nURL/source: {s.get('url') or s.get('source') or '(local document)'}\n"
-                 f"Excerpt: {str(s.get('snippet') or '')[:520]}\n")
+                 f"Tier: {tier}\nExcerpt: {str(s.get('snippet') or '')[:900]}\n")
         if used + len(block) > budget and numbered:
             break
         numbered.append(block)
         used += len(block)
         if len(numbered) >= 10:
             break
-    prompt = (f"Topic: {topic}\nCitation style: {style}\n\nWrite the report now with these sections:\n"
-              + "\n".join(f"- {h}" for h in _SYNTH_HEADINGS) + "\n- ## References\n"
+    lang_line = ("Language: write in natural Hinglish (Hindi words in Roman/Latin script mixed with simple English; "
+                 "headings may stay English; keep citations [n] unchanged)." if lang == "hinglish"
+                 else "Language: clear, professional English.")
+    heads = _TEMPLATE_HEADINGS[tmpl]
+    prompt = (f"Topic: {topic}\nCitation style: {style}\n{lang_line}\nTemplate: {tmpl}\n\n"
+              "Write the report now with these sections:\n"
+              + "\n".join(f"- {h}" for h in heads) + "\n- ## References\n"
               "Executive Summary: 3-5 bullets with citations. Key Findings: 3-5 sub-sections, each a short paragraph grounded "
-              "in the sources with inline [n]. Evidence Snapshot: a compact markdown table (Insight | Source | Citation). "
-              "Practical Implications: 3 bullets. Limitations & Caveats: note freshness, gaps, conflicting evidence. "
-              "Use at least two distinct source numbers; only use numbers from 1 to "
-              f"{len(sources)}.\n\nNumbered sources:\n" + "\n".join(numbered))
+              "in the sources with inline [n], and mention source tiers when evidence is weaker. Evidence Snapshot: a compact "
+              "markdown table (Insight | Source | Tier | Citation). Practical Implications/Recommendations/Next Steps: 3 bullets. "
+              "Limitations & Caveats: note freshness, gaps, conflicting evidence. Use at least two distinct source numbers; "
+              f"only use numbers from 1 to {len(sources)}.\n\nNumbered sources:\n" + "\n".join(numbered))
     messages = [{"role": "system", "content": _SYNTH_SYSTEM}, {"role": "user", "content": prompt}]
     try:
         raw = complete_fn(route, messages) if complete_fn is not None else _complete_route(route, messages, timeout=timeout)
     except Exception as e:
         print(f"[research] synthesis error: {type(e).__name__}: {str(e)[:120]}")
         return ""
-    return _clean_ai_report(str(raw or ""), topic, sources, str(route.get("model") or "DeepSeek"))
+    return _clean_ai_report(str(raw or ""), topic, sources, str(route.get("model") or "DeepSeek"),
+                            language=lang, template=tmpl)
 
 
 def research(topic: str, *, use_web: bool | None = None, web_search_fn=None, local_search_fn=None,
-             out_dir=None, now: float | None = None, max_sources: int = 8, ingest: bool = True) -> dict:
+             out_dir=None, now: float | None = None, max_sources: int = 10, ingest: bool = True) -> dict:
     """Gather sources, write cited Markdown + PDF, ingest into Second Brain and return a summary dict."""
     topic = " ".join(str(topic or "").split())[:200]
     if not topic:
@@ -419,10 +543,10 @@ def research(topic: str, *, use_web: bool | None = None, web_search_fn=None, loc
     if use_web:
         try:
             web_fn = web_search_fn or search_web
-            srcs += list(web_fn(topic, limit=5) or [])
+            srcs += list(web_fn(topic, limit=max(5, min(10, int(max_sources)))) or [])
         except Exception as e:
             print(f"[research] web search: {type(e).__name__}: {str(e)[:100]}")
-    sources = _dedupe(srcs, limit=max(1, min(12, int(max_sources))))
+    sources = _dedupe(srcs, limit=max(1, min(13, int(max_sources))))
     if not sources:
         return {"ok": False, "topic": topic, "sources": [],
                 "error": f"No local or web sources found for '{topic}'. Add relevant docs to the Second Brain or "

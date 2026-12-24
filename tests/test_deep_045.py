@@ -1,4 +1,4 @@
-"""0.44.0 — Auto Research lane: “Auto research on <topic> aur PDF bana ke phone bhejo” runs fully automatic
+"""0.45.0 — Auto Research lane: “Auto research on <topic> aur PDF bana ke phone bhejo” runs fully automatic
 (Wikipedia + Google News RSS + DuckDuckGo fallback → optional $0 OpenCode Go synthesis with citation checks →
 DOCX/PDF/XLSX → phone Files tab + notification). No Arena/manual step involved."""
 from __future__ import annotations
@@ -296,11 +296,15 @@ def test_auto_research_full_auto_sync_docx_pdf_phone(monkeypatch, tmp_path):
     assert "**" not in doc_text and "Wrong model-written reference" not in doc_text
     assert "Climate finance draws on public, private and alternative sources (https://en.wikipedia.org/wiki/Climate_finance) [1]" in doc_text
     assert "1. Climate finance — https://en.wikipedia.org/wiki/Climate_finance" in doc_text
-    # phone delivery: both files copied atomically into phone Files dir + notification
+    # phone delivery: DOCX + PDF + one-pager copied atomically into phone Files dir + notification
     files = outs["phone_files"]
-    assert len(files) == 2 and {Path(x).name for x in files} == {docx_p.name, pdf_p.name}
+    onepager_p = Path(outs["onepager"])
+    assert onepager_p.is_file() and onepager_p.read_bytes()[:4] == b"%PDF" and "onepager" in onepager_p.name
+    assert len(files) == 3 and {Path(x).name for x in files} == {docx_p.name, pdf_p.name, onepager_p.name}
     for x in files:
-        assert Path(x).parent == phone_dir and Path(x).read_bytes() == (docx_p if Path(x).suffix == ".docx" else pdf_p).read_bytes()
+        xn = Path(x).name
+        src_x = docx_p if xn == docx_p.name else (pdf_p if xn == pdf_p.name else onepager_p)
+        assert Path(x).parent == phone_dir and Path(x).read_bytes() == src_x.read_bytes()
     assert notes and notes[-1][0] == "Files ready" and docx_p.name in notes[-1][1] and "Files tab" in notes[-1][1]
     assert outs["downloaded_file"] == str(docx_p)
     assert calls["web"] == 1
@@ -342,13 +346,15 @@ def test_auto_research_excel_workbook_format(monkeypatch, tmp_path):
     flow = res["flow"]
     assert flow["status"] == "completed" and flow["params"]["formats"] == ["xlsx"]
     outs = flow["outputs"]
-    assert set(outs) >= {"xlsx", "phone_files", "engine"} and not outs.get("docx") and not outs.get("pdf")
-    xp = Path(outs["xlsx"])
+    assert set(outs) >= {"xlsx", "onepager", "phone_files", "engine"} and not outs.get("docx") and not outs.get("pdf")
+    xp = Path(outs["xlsx"]); opg = Path(outs["onepager"])
     assert xp.is_file() and xp.suffix == ".xlsx" and (phone_dir / xp.name).read_bytes() == xp.read_bytes()
-    assert notes[-1][0] == "File ready" and xp.name in notes[-1][1]
+    assert opg.is_file() and opg.read_bytes()[:4] == b"%PDF" and (phone_dir / opg.name).read_bytes() == opg.read_bytes()
+    assert notes[-1][0] == "Files ready" and xp.name in notes[-1][1] and opg.name in notes[-1][1]
     from openpyxl import load_workbook
     wb = load_workbook(xp)
-    assert wb.sheetnames == ["Summary", "Key Points", "Sources"]
+    assert wb.sheetnames == ["Summary", "Key Points", "Sources", "Charts"]
+    assert len(wb["Charts"]._charts) >= 2
     summary = {row[0]: row[1] for row in wb["Summary"].iter_rows(values_only=True)}
     assert summary["Style"] == "APA 7" and summary["Engine"] == "ai+extractive" and summary["Sources"] == 3
     assert wb["Sources"].max_row == 4 and "https://en.wikipedia.org/wiki/Climate_finance" in str(
@@ -432,7 +438,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.44.0" and data["portal"] == "portal-v25"
+        assert st == 200 and data["version"] == "0.45.0" and data["portal"] == "portal-v26"
         assert data["deskflow"]["enabled"] is True and "latest" in data["deskflow"]
         st, raw = _http(base, "/api/portal/deskflow", "POST",
                         {"action": "draft", "text": "Auto research on climate finance 2026 aur PDF bana ke phone bhejo"})
@@ -448,7 +454,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
                        'id="dfCard"', 'id="dfRun"', "editable plan"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v25" in sw and "deep-portal-v23" not in sw
+        assert "deep-portal-v26" in sw and "deep-portal-v23" not in sw
     finally:
         live.stop()
 
@@ -467,16 +473,16 @@ def test_md_plain_and_template_sections_clean_markdown_for_documents():
 def test_version_043_markers_and_env_defaults():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
-    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
+    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_AUTO_RESEARCH_RUN=true" in env_ex and "VANI_RESEARCH_AI=true" in env_ex
     assert "VANI_DESKTOP_UPGRADE=true" in env_ex
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.33.0" and str(meta["versionCode"]) == "20" and meta["size"] == 492843
+    assert meta["versionName"] == "0.34.0" and str(meta["versionCode"]) == "21" and meta["size"] == 501035
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v25", "deep-portal-v25", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
+    for marker in ("portal-v26", "deep-portal-v26", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
                    "Report files", "Phone Files tab", "s.error"):
         assert marker in live_src, marker
     df_src = Path("vani/deskflow.py").read_text(encoding="utf-8")

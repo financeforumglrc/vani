@@ -1,6 +1,6 @@
-"""0.44.0 — Live Task Mirror + fast phone mode: phone auto-streams its screen to the PC dashboard while a task
+"""0.45.0 — Live Task Mirror + fast phone mode: phone auto-streams its screen to the PC dashboard while a task
 runs (source=phone_task, mirror=true, screen kept on with Deep:mirror wake lock), stops when the task ends,
-PC/user can take over; faster PC-loop/local action pacing; APK 0.33.0 (19); 53 features, portal-v25.
+PC/user can take over; faster PC-loop/local action pacing; APK 0.34.0 (19); 53 features, portal-v26.
 """
 from __future__ import annotations
 
@@ -62,14 +62,14 @@ def _http(base, path, method="GET", data=None, token=None, timeout=15):
 
 # ---------------- version + artifacts + source markers ----------------
 def test_version_0390_apk_0323_and_mirror_markers():
-    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
-    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
+    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.33.0" and meta["versionCode"] == "20"
-    assert meta["size"] == apk.stat().st_size == 492843 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.33.0" and phone.apk_meta()["versionCode"] == "20"
+    assert meta["versionName"] == "0.34.0" and meta["versionCode"] == "21"
+    assert meta["size"] == apk.stat().st_size == 501035 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.34.0" and phone.apk_meta()["versionCode"] == "21"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         man = z.read("AndroidManifest.xml")
@@ -79,7 +79,7 @@ def test_version_0390_apk_0323_and_mirror_markers():
         for perm in (b"WAKE_LOCK", b"FOREGROUND_SERVICE_SPECIAL_USE"):
             assert (perm in man) or (perm.decode().encode("utf-16le") in man), perm
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.33.0"' in build and 'VERSION_CODE = "20"' in build
+    assert 'VERSION_NAME = "0.34.0"' in build and 'VERSION_CODE = "21"' in build
 
 
 def test_screen_streamer_task_mirror_and_fast_runner_source():
@@ -211,12 +211,12 @@ def test_live_portal_snapshot_and_ui_mirror(iso):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.44.0" and data["portal"] == "portal-v25"
+        assert st == 200 and data["version"] == "0.45.0" and data["portal"] == "portal-v26"
         sw = data["remote"]["phone"]["screen_watch"]
         assert sw["watch"] is True and sw["mirror"] is True and sw["source"] == "phone_task"
         assert sw["frames"] == 1 and sw["device"] == "Test Phone" and "mirror_since" in sw
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v25" in raw.decode() and "deep-portal-v20" not in raw.decode()
+        assert st == 200 and "deep-portal-v26" in raw.decode() and "deep-portal-v20" not in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ("LIVE - TASK MIRROR", "task mirror ON", "Live task mirror", "psMeta(sw)"):

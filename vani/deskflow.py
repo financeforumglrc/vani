@@ -536,8 +536,14 @@ def _parse_research_params(text: str, overrides: dict | None = None) -> dict:
     q = re.sub(r"\s+(?:in\s+|with\s+)?(?:apa\s*7?|mla)\s+(?:citation\s+)?style\b.*$", "", q, flags=re.I).strip(" .,-:;")
     q = re.sub(r"^(?:in\s+|with\s+)?(?:apa\s*7?|mla)\s+(?:citation\s+)?style\b(?:\s+(?:on|about|for))?\s*", "", q,
                flags=re.I).strip(" .,-:;")
+    q = re.sub(r"\s+(?:in\s+|me\s+|mein\s+)?hinglish\b.*$", "", q, flags=re.I).strip(" .,-:;")
+    q = re.sub(r"\s+(?:in\s+|me\s+|mein\s+)(?:hindi|english)\b.*$", "", q, flags=re.I).strip(" .,-:;")
+    q = re.sub(r"^(?:in\s+|me\s+|mein\s+)?hinglish\b(?:\s+(?:on|about|for|par|pe))?\s*", "", q, flags=re.I)
+    q = re.sub(r"^(?:(?:make|create|write|prepare)\s+)?(?:an?\s+)?(?:executive\s+brief|one[- ]pager|assignment|memo)\s+"
+               r"(?:on|about|for|par|pe)\s+", "", q, flags=re.I)
+    q = re.sub(r"\s+(?:as\s+)?(?:an?\s+)?(?:executive\s+brief|one[- ]pager|assignment|memo)\b.*$", "", q, flags=re.I).strip(" .,-:;")
     q = re.sub(r"^(?:and|aur|with|in|for|on|about)\s+", "", q, flags=re.I)
-    q = re.sub(r"\s+(?:and|aur|with|in|for)$", "", q, flags=re.I).strip(" .,-:;")
+    q = re.sub(r"\s+(?:and|aur|with|in|for|and\s+hinglish|hinglish)$", "", q, flags=re.I).strip(" .,-:;")
     formats: set[str] = set()
     if re.search(r"\b(?:pdf)\b", norm):
         formats.add("pdf")
@@ -549,11 +555,21 @@ def _parse_research_params(text: str, overrides: dict | None = None) -> dict:
         formats.update(("docx", "pdf"))
     fmt_list = [k for k in ("docx", "pdf", "xlsx") if k in formats]
     style = "MLA" if re.search(r"\bmla\b", norm) else "APA 7"
+    language = "hinglish" if re.search(r"\bhinglish\b|\b(?:hindi\s+(?:me|mein))\b|हिंदी\s*में|हिंग्लिश", norm) else "english"
+    if re.search(r"\bexecutive\s+brief\b|\bone[- ]pager\b", norm):
+        template = "brief"
+    elif re.search(r"\bassignment\b", norm):
+        template = "assignment"
+    elif re.search(r"\bmemo\b", norm):
+        template = "memo"
+    else:
+        template = "report"
     title = f"Deep Research: {q[:80]}"
     use_ai = str(os.environ.get("VANI_RESEARCH_AI", "true")).strip().lower() not in ("0", "false", "off", "no")
     use_web = str(os.environ.get("VANI_RESEARCH_WEB", "true")).strip().lower() not in ("0", "false", "off", "no")
     params = {"topic": q[:300], "formats": fmt_list, "style": style, "title": title, "use_web": use_web,
-              "use_ai": use_ai, "detected_cutoff": time.strftime("%Y-%m-%d")}
+              "use_ai": use_ai, "language": language, "template": template, "onepager": True,
+              "detected_cutoff": time.strftime("%Y-%m-%d")}
     if overrides:
         for k, v in overrides.items():
             if k in params and v not in (None, ""):
@@ -565,12 +581,15 @@ def build_research_steps(params: dict) -> list[dict]:
     return [
         {"id": "gather_research", "operation": "research.gather_report", "title": "Auto research with cited sources",
          "inputs": {"topic": params.get("topic"), "use_web": bool(params.get("use_web", True)),
-                    "use_ai": bool(params.get("use_ai", True)), "style": params.get("style") or "APA 7"},
+                    "use_ai": bool(params.get("use_ai", True)), "style": params.get("style") or "APA 7",
+                    "language": params.get("language") or "english", "template": params.get("template") or "report"},
          "outputs": ["research.md", "sources.json"]},
         {"id": "render_files", "operation": "document.render_auto", "title": "Render report DOCX/PDF/XLSX",
          "depends_on": ["gather_research"],
          "inputs": {"formats": params.get("formats") or ["docx", "pdf"], "style": params.get("style") or "APA 7",
-                    "title": params.get("title") or "Deep Research", "topic": params.get("topic") or ""},
+                    "title": params.get("title") or "Deep Research", "topic": params.get("topic") or "",
+                    "language": params.get("language") or "english", "template": params.get("template") or "report",
+                    "onepager": bool(params.get("onepager", True))},
          "outputs": ["report files"]},
         {"id": "deliver_phone", "operation": "file.deliver_phone", "title": "Deliver files to phone (Files tab + notification)",
          "depends_on": ["render_files"], "inputs": {"artifact": "rendered_files"},
@@ -881,7 +900,7 @@ def preview(rec_or_id: dict | str) -> dict:
         "steps": steps_out, "step_count": len(steps_out), "conditional_count": cond,
         "repeat_estimate": repeat_estimate, "pending": rec.get("pending"),
         "timeline": list(rec.get("timeline") or [])[-80:], "outputs": rec.get("outputs") or {},
-        "can_run": rec.get("status") in ("draft", "ready"),
+        "can_run": rec.get("status") in ("draft", "ready"), "no_change": bool(rec.get("no_change")),
     }
 
 
@@ -1289,6 +1308,129 @@ def _template_sections(text: str) -> tuple[str, list[dict]]:
     return title or "Research Report", sections
 
 
+def _pdf_wrap(text: str, font: str, size: float, max_w: float) -> list[str]:
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    words = str(text or "").split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        test = (cur + " " + w).strip()
+        if stringWidth(test, font, size) <= max_w or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def _render_onepager(md: str, out_path: Path, title: str, style: str, topic: str, engine: str,
+                     sources: list[dict], *, language: str = "english", template: str = "report") -> str:
+    """One-page executive PDF: key bullets + credibility chart + at-a-glance stats (local ReportLab canvas)."""
+    from collections import Counter
+    from reportlab.pdfgen import canvas as _canvas
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    from . import office as _office
+    font = _office._pdf_font()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = A4
+    c = _canvas.Canvas(str(out_path), pagesize=A4)
+    c.setTitle(f"{title} — one-pager")
+    navy = colors.HexColor("#0f172a"); slate = colors.HexColor("#475569"); light = colors.HexColor("#e2e8f0")
+    indigo = colors.HexColor("#4f46e5"); teal = colors.HexColor("#0d9488"); amber = colors.HexColor("#d97706")
+    # header band
+    c.setFillColor(navy); c.rect(0, H - 92, W, 92, fill=1, stroke=0)
+    c.setFillColor(colors.white); c.setFont(font, 8.5)
+    c.drawString(36, H - 26, "DEEP RESEARCH  ·  EXECUTIVE ONE-PAGER")
+    c.setFont(font, 17)
+    for i, line in enumerate(_pdf_wrap(title, font, 17, W - 72)[:2]):
+        c.drawString(36, H - 46 - i * 20, line[:110])
+    c.setFont(font, 8.2); c.setFillColor(colors.HexColor("#c7d2fe"))
+    meta = f"{topic[:70]}  ·  {style}  ·  {engine}  ·  {template}/{language}  ·  {len(sources)} sources"
+    c.drawString(36, 16, meta[:150])
+    y = H - 116
+    # executive summary bullets
+    _, secs = _template_sections(md)
+    summary = next((s for s in secs if any(k in str(s.get("heading") or "").lower()
+                                           for k in ("executive summary", "summary", "introduction"))), None)
+    bullets: list[str] = []
+    if summary:
+        bullets = list(summary.get("bullets") or [])
+        if not bullets and summary.get("body"):
+            bullets = [x.strip() for x in str(summary["body"]).split("\n") if x.strip()]
+    if not bullets:
+        for s in secs[:2]:
+            bullets += list(s.get("bullets") or [])
+            if s.get("body"):
+                bullets += [x.strip() for x in str(s["body"]).split("\n") if x.strip()][:2]
+    bullets = [re.sub(r"\s+", " ", b).strip() for b in bullets if str(b).strip()][:5]
+    c.setFillColor(indigo); c.setFont(font, 11.5); c.drawString(36, y, "Executive Summary")
+    y -= 8; c.setStrokeColor(indigo); c.setLineWidth(1.6); c.line(36, y, W - 36, y); y -= 18
+    c.setFillColor(colors.HexColor("#1e293b"))
+    for b in bullets:
+        b_clean = re.sub(r"^[-*•]\s*", "", b)
+        lines = _pdf_wrap(b_clean, font, 9.2, W - 92)[:4]
+        c.setFillColor(indigo); c.circle(42, y + 3, 1.7, fill=1, stroke=0)
+        c.setFillColor(colors.HexColor("#1e293b")); c.setFont(font, 9.2)
+        for ln in lines:
+            c.drawString(52, y, ln); y -= 12.5
+        y -= 4
+        if y < 360:
+            break
+    # bottom two panels: source credibility bars + at-a-glance
+    panel_top = 330
+    c.setStrokeColor(light); c.setLineWidth(0.8); c.line(36, panel_top + 14, W - 36, panel_top + 14)
+    # left panel
+    c.setFillColor(navy); c.setFont(font, 11); c.drawString(36, panel_top, "Source credibility mix")
+    tiers = Counter()
+    for s in sources:
+        if not isinstance(s, dict):
+            continue
+        t = str(s.get("credibility") or "medium").lower()
+        tiers[t if t in ("high", "medium-high", "medium", "local") else "medium"] += 1
+    order = [("high", colors.HexColor("#0d9488")), ("medium-high", colors.HexColor("#2563eb")),
+             ("medium", colors.HexColor("#d97706")), ("local", colors.HexColor("#64748b"))]
+    total = max(1, sum(tiers.values()))
+    max_w = 190.0
+    by = panel_top - 24
+    for label, col in order:
+        n = tiers.get(label, 0)
+        c.setFillColor(slate); c.setFont(font, 8.4); c.drawString(36, by, label.title())
+        c.setFillColor(light); c.roundRect(112, by - 2, max_w, 9, 3, fill=1, stroke=0)
+        if n:
+            c.setFillColor(col); c.roundRect(112, by - 2, max(8, max_w * n / total), 9, 3, fill=1, stroke=0)
+        c.setFillColor(slate); c.setFont(font, 8.2); c.drawString(112 + max_w + 8, by, str(n))
+        by -= 24
+    c.setFillColor(slate); c.setFont(font, 8); c.drawString(36, by - 2, f"Total {total} sources — higher tiers carry more weight.")
+    # right panel stats
+    rx = W / 2 + 26
+    c.setFillColor(navy); c.setFont(font, 11); c.drawString(rx, panel_top, "At a glance")
+    high_n = tiers.get("high", 0) + tiers.get("medium-high", 0)
+    stats = [("Words in report", str(word_count(md))), ("Total sources", str(len(sources))),
+             ("High / med-high", f"{high_n} of {len(sources)}"), ("Engine", engine[:28]),
+             ("Style / template", f"{style} · {template}")]
+    sy = panel_top - 24
+    for k, v in stats:
+        c.setFillColor(slate); c.setFont(font, 8.4); c.drawString(rx, sy, k)
+        c.setFillColor(navy); c.setFont(font, 9.2); c.drawString(rx + 104, sy, str(v)[:44])
+        sy -= 20
+    # footer + open links note
+    c.setStrokeColor(light); c.setLineWidth(0.8); c.line(36, 104, W - 36, 104)
+    c.setFillColor(slate); c.setFont(font, 8.2)
+    caveat = ("Hinglish report — citations [n] full report me." if language == "hinglish" else
+              "Extractive/AI-synthesized summary from listed public + local sources; verify time-sensitive claims before acting.")
+    for i, ln in enumerate(_pdf_wrap(caveat, font, 8.2, W - 72)[:2]):
+        c.drawString(36, 88 - i * 11, ln)
+    c.setFillColor(indigo); c.setFont(font, 8)
+    c.drawString(36, 48, "Deep · One-pager generated locally with the report · source links + full references in the main document")
+    c.setFillColor(slate); c.setFont(font, 7.5)
+    c.drawRightString(W - 36, 48, time.strftime("%Y-%m-%d %H:%M"))
+    c.showPage(); c.save()
+    return str(out_path)
+
+
 def _render_docx_pdf(md: str, out_dir: Path, title: str, style: str, template: str | None = None) -> dict:
     from . import office
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1506,6 +1648,8 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         if not topic:
             raise DeskflowError("research topic missing")
         style = str(inputs.get("style") or "APA 7")
+        language = str(inputs.get("language") or "english")
+        template = str(inputs.get("template") or "report")
         use_web = bool(inputs.get("use_web", True))
         use_ai = bool(inputs.get("use_ai", True)) and str(os.environ.get("VANI_RESEARCH_AI", "true")).strip().lower() not in ("0", "false", "off", "no")
         try:
@@ -1517,22 +1661,32 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
             raise DeskflowError(f"research failed: {type(e).__name__}: {str(e)[:160]}")
         if not isinstance(res, dict) or not res.get("ok"):
             raise DeskflowError(str((res or {}).get("error") if isinstance(res, dict) else "research failed")[:240])
+        srcs = res.get("sources") or []
+        if not isinstance(srcs, list):
+            srcs = []
+        keys = [f"{str(s.get('url') or s.get('source') or '').strip().lower()}|{str(s.get('title') or '').strip().lower()}"
+                for s in srcs if isinstance(s, dict)]
+        prev_sources = {str(x) for x in (inputs.get("previous_sources") or [])}
+        new_keys = [k for k in keys if k not in prev_sources]
+        only_new = bool(inputs.get("only_new"))
+        rec["source_keys"] = keys
+        _atomic_write_text(work / "source-keys.json", json.dumps({"keys": keys, "new": new_keys}, ensure_ascii=False, indent=1))
+        if only_new and prev_sources and not new_keys:
+            return {"status": "skipped", "evidence": {"no_change": True, "sources_count": len(srcs),
+                                                      "new_sources": 0, "message": "No new sources since last run"}}
         md = str(res.get("markdown") or "")
         if not md and res.get("path") and Path(str(res["path"])).is_file():
             md = Path(str(res["path"])).read_text(encoding="utf-8", errors="replace")
         if len(md.strip()) < 20:
             raise DeskflowError("research returned no usable report")
         _atomic_write_text(work / "research-extractive.md", md)
-        srcs = res.get("sources") or []
-        if not isinstance(srcs, list):
-            srcs = []
         engine = "extractive"
         ai_md = ""
         if use_ai and srcs:
             try:
                 synth = getattr(_rs, "synthesize_report", None)
                 if callable(synth):
-                    ai_md = str(synth(topic, srcs, style=style) or "")
+                    ai_md = str(synth(topic, srcs, style=style, language=language, template=template) or "")
             except Exception as e:
                 print(f"[research] synthesis skipped: {type(e).__name__}: {str(e)[:120]}")
         if ai_md and len(ai_md.strip()) >= 200:
@@ -1546,6 +1700,9 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                                                "sources_count": int(res.get("count") or len(srcs)),
                                                "local": int(res.get("local") or 0), "web": int(res.get("web") or 0),
                                                "title": title, "topic": topic[:200], "style": style,
+                                               "language": language, "template": template,
+                                               "new_sources": len(new_keys) if prev_sources else len(keys),
+                                               "source_keys": keys[-40:],
                                                "engine": engine, "words": word_count(md)}}
     if op == "document.render_auto":
         md_path = work / "research.md"
@@ -1555,29 +1712,36 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         title = str(inputs.get("title") or rec.get("params", {}).get("title") or "Deep Research")
         style = str(inputs.get("style") or rec.get("params", {}).get("style") or "APA 7")
         topic = str(inputs.get("topic") or rec.get("params", {}).get("topic") or "")
+        language = str(inputs.get("language") or rec.get("params", {}).get("language") or "english")
+        template = str(inputs.get("template") or rec.get("params", {}).get("template") or "report")
+        want_onepager = bool(inputs.get("onepager", rec.get("params", {}).get("onepager", True)))
         formats = [str(x).lower() for x in (inputs.get("formats") or ["docx", "pdf"]) if str(x).lower() in ("docx", "pdf", "xlsx")]
         if not formats:
             formats = ["docx", "pdf"]
         gather_ev = _find_evidence(rec, "research.gather_report")
         engine = str(gather_ev.get("engine") or "extractive")
+        srcs = json.loads((work / "sources.json").read_text(encoding="utf-8")) if (work / "sources.json").is_file() else []
+        if not isinstance(srcs, list):
+            srcs = []
         out_dir = _artifact_dir(rec); out_dir.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^A-Za-z0-9._-]+", "-", title).strip("-")[:80] or "Deep-Research"
-        ev: dict = {"title": title, "style": style, "words": word_count(md), "formats": formats, "engine": engine}
+        ev: dict = {"title": title, "style": style, "words": word_count(md), "formats": formats, "engine": engine,
+                    "language": language, "template": template}
         if "docx" in formats or "pdf" in formats:
             rendered = _render_docx_pdf(md, out_dir, title, style)
             ev.update(rendered)
         if "xlsx" in formats:
             try:
                 from . import office as _office
-                srcs = json.loads((work / "sources.json").read_text(encoding="utf-8")) if (work / "sources.json").is_file() else []
-                if not isinstance(srcs, list):
-                    srcs = []
-                rows = [["#", "Title", "URL / Source", "Snippet"]]
+                _, secs = _template_sections(md)
+                rows = [["#", "Title", "URL / Source", "Credibility", "Snippet"]]
+                tier_counts: dict[str, int] = {}
                 for i, s in enumerate(srcs, 1):
                     if isinstance(s, dict):
+                        tier = str(s.get("credibility") or "medium")
+                        tier_counts[tier] = tier_counts.get(tier, 0) + 1
                         rows.append([i, str(s.get("title") or "")[:200], str(s.get("url") or s.get("source") or "")[:300],
-                                     str(s.get("snippet") or "")[:500]])
-                _, secs = _template_sections(md)
+                                     tier, str(s.get("snippet") or "")[:500]])
                 find_rows = [["Section", "Details"]]
                 bullets_only = [b for s in secs for b in (s.get("bullets") or [])]
                 for b in bullets_only[:40]:
@@ -1588,25 +1752,55 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                     if head or body:
                         find_rows.append([head or "Overview", (body or ", ".join(s.get("bullets") or []))[:1500]])
                 sheets = [{"name": "Summary", "rows": [
-                    ["Title", title], ["Topic", topic], ["Style", style], ["Format", "Research report (auto)"],
-                    ["Engine", engine], ["Words", word_count(md)], ["Sources", max(0, len(rows) - 1)],
-                    ["Generated", time.strftime("%Y-%m-%d %H:%M:%S")]]},
+                    ["Title", title], ["Topic", topic], ["Style", style], ["Language", language], ["Template", template],
+                    ["Format", "Research report (auto)"], ["Engine", engine], ["Words", word_count(md)],
+                    ["Sources", max(0, len(rows) - 1)], ["Generated", time.strftime("%Y-%m-%d %H:%M:%S")]]},
                     {"name": "Key Points", "rows": find_rows},
                     {"name": "Sources", "rows": rows}]
                 xp = out_dir / f"{safe}.xlsx"
                 _office.create_xlsx(xp, sheets)
+                # add a native Excel chart sheet (credibility mix bar + pie)
+                try:
+                    from openpyxl import load_workbook
+                    from openpyxl.chart import BarChart, PieChart, Reference
+                    wb = load_workbook(xp)
+                    ws = wb.create_sheet("Charts")
+                    ws.append(["Credibility tier", "Sources"])
+                    for tier in ("high", "medium-high", "medium", "local"):
+                        ws.append([tier, int(tier_counts.get(tier, 0))])
+                    if ws.max_row > 1:
+                        data = Reference(ws, min_col=2, min_row=1, max_row=ws.max_row)
+                        cats = Reference(ws, min_col=1, min_row=2, max_row=ws.max_row)
+                        bar = BarChart(); bar.title = "Sources by credibility tier"; bar.height = 7.5; bar.width = 12
+                        bar.add_data(data, titles_from_data=True); bar.set_categories(cats)
+                        pie = PieChart(); pie.title = "Source mix"; pie.height = 7.5; pie.width = 10
+                        pie.add_data(data, titles_from_data=True); pie.set_categories(cats)
+                        ws.add_chart(bar, "D2"); ws.add_chart(pie, "D20")
+                    wb.save(xp)
+                except Exception as e:
+                    print(f"[research] xlsx chart skipped: {type(e).__name__}: {str(e)[:100]}")
                 ev["xlsx"] = str(xp)
             except Exception as e:
                 raise DeskflowError(f"xlsx render failed: {type(e).__name__}: {str(e)[:160]}")
+        if want_onepager:
+            try:
+                op_path = out_dir / f"{safe}-onepager.pdf"
+                ev["onepager"] = _render_onepager(md, op_path, title, style, topic, engine, srcs,
+                                                  language=language, template=template)
+            except Exception as e:
+                print(f"[research] onepager skipped: {type(e).__name__}: {str(e)[:120]}")
         summary_lines = [f"# Research summary — {title}", "", f"- Topic: {topic}", f"- Style: {style}",
-                         f"- Engine: {engine}", f"- Words: {word_count(md)}",
-                         f"- Files: {', '.join(k for k in ('docx', 'pdf', 'xlsx') if ev.get(k))}",
+                         f"- Language: {language}", f"- Template: {template}", f"- Engine: {engine}",
+                         f"- Words: {word_count(md)}",
+                         f"- Files: {', '.join(k for k in ('docx', 'pdf', 'xlsx', 'onepager') if ev.get(k))}",
                          f"- Sources: {gather_ev.get('sources_count', 0)} ({gather_ev.get('local', 0)} local, {gather_ev.get('web', 0)} web)",
                          "", "Sources are cited in the report; verify critical claims before submission."]
         sp = _atomic_write_text(out_dir / "research-summary.md", "\n".join(summary_lines) + "\n")
         ev["summary"] = str(sp)
-        rec.setdefault("outputs", {}).update({k: v for k, v in ev.items() if k in ("docx", "pdf", "xlsx", "summary")})
+        rec.setdefault("outputs", {}).update({k: v for k, v in ev.items() if k in ("docx", "pdf", "xlsx", "onepager", "summary")})
         rec["outputs"]["engine"] = engine
+        rec["outputs"]["language"] = language
+        rec["outputs"]["template"] = template
         return {"status": "done", "evidence": ev}
     if op == "arena.prepare_prompt":
         prompt = str(inputs.get("prompt") or f"Research and answer: {inputs.get('query')}. Provide a downloadable file.")[:4000]
@@ -1676,7 +1870,7 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                 files.append(Path(src))
         else:
             evr = _find_evidence(rec, "document.render_auto") or _find_evidence(rec, "document.render")
-            for key in ("docx", "pdf", "xlsx"):
+            for key in ("docx", "pdf", "xlsx", "onepager"):
                 v = evr.get(key)
                 if v and Path(str(v)).is_file():
                     files.append(Path(str(v)))
@@ -1813,6 +2007,12 @@ def run_flow(flow_id: str, *, adapters: DefaultAdapters | None = None, fixture: 
                 continue
             op = step["operation"]
             inputs = step.get("inputs") or {}
+            if rec.get("no_change") and op in ("document.render_auto", "file.deliver_phone"):
+                step["status"] = "skipped"
+                step["evidence"] = {"no_change": True}
+                _event(rec, step["id"], "skipped", "No new sources — report skipped")
+                _save(rec)
+                continue
             # side-effect boundary for optional/required external chunk editing: per-chunk approvals
             if op == "service.edit_chunks":
                 cf = _artifact_dir(rec) / "work" / "chunks-reviewed.json"
@@ -1891,6 +2091,14 @@ def run_flow(flow_id: str, *, adapters: DefaultAdapters | None = None, fixture: 
                 _event(rec, step["id"], "failed", step["result"]["error"])
                 _save(rec)
                 return preview(rec)
+            if res.get("status") == "skipped":  # 0.45.0: delta research found no new sources → skip render/deliver
+                step["status"] = "skipped"
+                step["evidence"] = res.get("evidence")
+                if (res.get("evidence") or {}).get("no_change"):
+                    rec["no_change"] = True
+                _event(rec, step["id"], "skipped", str((res.get("evidence") or {}).get("message") or "Skipped"))
+                _save(rec)
+                continue
             if res.get("status") == "awaiting_confirmation":
                 if res.get("handoff") and fixture and auto_confirm_handoff:
                     res = {"status": "done", "evidence": {"handoff": "auto", "selected_file": fixture_source or ""}}
@@ -2167,7 +2375,10 @@ def _handle_research_schedule(r: dict, *, worker=None, background: bool | None =
         if action == "add":
             sched = _rs.add_schedule(str(r.get("topic") or ""), str(r.get("time") or ""), days=r.get("days"),
                                      formats=r.get("formats"), style=str(r.get("style") or "APA 7"),
-                                     name=str(r.get("name") or ""))
+                                     name=str(r.get("name") or ""), only_new=bool(r.get("only_new")),
+                                     on_date=r.get("on_date"), month_day=r.get("month_day"),
+                                     language=str(r.get("language") or "english"),
+                                     template=str(r.get("template") or "report"))
             ans = (_rs.schedule_brief(sched) + " “auto research schedule list” se dekh sakte ho; "
                    "“auto research schedule " + str(sched["id"]) + " hatao” se hata sakte ho.")
             return {**base, "answer": ans, "schedule": sched, "schedules": _rs.list_schedules()}

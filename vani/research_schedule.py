@@ -168,13 +168,82 @@ def days_label(days) -> str:
     return ", ".join(_DAYS_SHORT[d] for d in ds)
 
 
-def _allowed_day(days, d: date) -> bool:
-    return not days or d.weekday() in days
+def normalize_on_date(value) -> str | None:
+    if value in (None, ""):
+        return None
+    s = str(value).strip()
+    try:
+        d = datetime.strptime(s[:10], "%Y-%m-%d").date()
+    except Exception:
+        raise ValueError("on_date YYYY-MM-DD format me do (e.g. 2026-12-26).")
+    return d.isoformat()
+
+
+def normalize_month_day(value) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        d = int(value)
+    except Exception:
+        raise ValueError("month_day 1..31 ke beech number hona chahiye.")
+    if not 1 <= d <= 31:
+        raise ValueError("month_day 1..31 ke beech number hona chahiye.")
+    return d
 
 
 def _hhmm_parts(hhmm: str) -> tuple[int, int]:
-    h, m = hhmm.split(":")
+    h, m = str(hhmm or "08:00").split(":")
     return int(h), int(m)
+
+
+def schedule_kind_label(s: dict) -> str:
+    if s.get("on_date"):
+        return f"Once · {s['on_date']}"
+    if s.get("month_day"):
+        return f"Monthly · day {int(s['month_day'])}"
+    return days_label(s.get("days"))
+
+
+def _allowed_date(s: dict, d: date) -> bool:
+    on_date = str(s.get("on_date") or "").strip()
+    if on_date:
+        return d.isoformat() == on_date
+    md = s.get("month_day")
+    if md:
+        import calendar
+        last = calendar.monthrange(d.year, d.month)[1]
+        return d.day == min(int(md), last)
+    days = normalize_days(s.get("days"))
+    return not days or d.weekday() in days
+
+
+def _quiet_range(env=None) -> tuple[dtime, dtime] | None:
+    get = env.get if (hasattr(env, "get") and not callable(env)) else ((env or os.environ).get)
+    raw = str(get("VANI_QUIET_HOURS") or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})", raw)
+    if not m:
+        return None
+    sh, sm, eh, em = (int(x) for x in m.groups())
+    if not (0 <= sh <= 23 and 0 <= eh <= 23 and 0 <= sm <= 59 and 0 <= em <= 59):
+        return None
+    st, et = dtime(sh, sm), dtime(eh, em)
+    return (st, et) if st != et else None
+
+
+def _adjust_quiet(occ: datetime, qrange: tuple[dtime, dtime] | None) -> datetime:
+    """Shift occurrences that fall inside quiet hours to the quiet window's end (same or next date)."""
+    if not qrange:
+        return occ
+    st, et = qrange
+    t = occ.time()
+    inside = (st <= t < et) if st < et else (t >= st or t < et)
+    if not inside:
+        return occ
+    if st < et:
+        return datetime.combine(occ.date(), et)
+    if t >= st:  # evening part of a window crossing midnight -> next day's end
+        return datetime.combine(occ.date() + timedelta(days=1), et)
+    return datetime.combine(occ.date(), et)
 
 
 def _occurrence(schedule: dict, d: date) -> datetime:
@@ -182,53 +251,76 @@ def _occurrence(schedule: dict, d: date) -> datetime:
     return datetime.combine(d, dtime(hour=h, minute=m))
 
 
-def _last_due_occurrence(schedule: dict, now: datetime) -> datetime | None:
-    """Most recent scheduled occurrence <= now that is still inside the catch-up window and existed after creation."""
+def _due_occurrence(schedule: dict, now: datetime, qrange=None) -> tuple[datetime, datetime] | None:
+    """(raw scheduled occurrence, quiet-adjusted due time) for the most recent occurrence still in catch-up."""
     try:
         created = float(schedule.get("created_ts") or 0.0)
         catchup = max(0, int(schedule.get("catchup_minutes", DEFAULT_CATCHUP_MIN))) * 60.0
-        days = normalize_days(schedule.get("days"))
     except Exception:
         return None
+    if qrange is None:
+        qrange = _quiet_range()
     now_ts = now.timestamp()
-    for back in range(0, 9):
+    for back in range(0, 63):
         d = (now - timedelta(days=back)).date()
-        if not _allowed_day(days, d):
+        if not _allowed_date(schedule, d):
             continue
         occ = _occurrence(schedule, d)
         occ_ts = occ.timestamp()
-        if occ_ts > now_ts:
+        created_ok = not (created > 0 and occ_ts < created - 60)
+        if not created_ok:
+            return None
+        due_at = _adjust_quiet(occ, qrange)
+        if due_at.timestamp() > now_ts + 0.5:
+            # today's/future occurrence not due yet; older allowed dates only matter for on_date schedules
+            if schedule.get("on_date"):
+                return None
             continue
-        if created > 0 and occ_ts < created - 60:
+        if now_ts - due_at.timestamp() > catchup:
             return None
-        if now_ts - occ_ts > catchup:
-            return None
-        return occ
+        return occ, due_at
     return None
+
+
+def _last_due_occurrence(schedule: dict, now: datetime) -> datetime | None:
+    due = _due_occurrence(schedule, now)
+    return due[0] if due else None
 
 
 def next_run_dt(schedule: dict, now: datetime | None = None) -> datetime | None:
     if not schedule.get("enabled", True):
         return None
     now = now or datetime.now()
+    qrange = _quiet_range()
+    retry = float(schedule.get("next_retry_at") or 0.0)
+    if retry > 0:
+        return datetime.fromtimestamp(max(retry, now.timestamp() + 5))
     try:
-        days = normalize_days(schedule.get("days"))
         created = float(schedule.get("created_ts") or 0.0)
-        catchup = max(0, int(schedule.get("catchup_minutes", DEFAULT_CATCHUP_MIN))) * 60.0
     except Exception:
-        return None
-    # If an occurrence is currently due (catch-up window) and not yet fired, it will run on the next scheduler tick.
-    occ = _last_due_occurrence(schedule, now)
-    if occ is not None and schedule.get("last_fired_date") != occ.strftime("%Y-%m-%d"):
+        created = 0.0
+    due = _due_occurrence(schedule, now, qrange)
+    if due is not None and schedule.get("last_fired_date") != due[0].strftime("%Y-%m-%d"):
         return now + timedelta(seconds=20)
-    for add in range(0, 9):
+    on_date = str(schedule.get("on_date") or "").strip()
+    if on_date:
+        try:
+            d = datetime.strptime(on_date, "%Y-%m-%d").date()
+        except Exception:
+            return None
+        cand = _adjust_quiet(_occurrence(schedule, d), qrange)
+        if cand.timestamp() > now.timestamp() + 0.5:
+            return cand
+        return None
+    span = 63 if schedule.get("month_day") else 14
+    for add in range(0, span):
         d = (now + timedelta(days=add)).date()
-        if not _allowed_day(days, d):
+        if not _allowed_date(schedule, d):
             continue
-        cand = _occurrence(schedule, d)
+        cand = _adjust_quiet(_occurrence(schedule, d), qrange)
         if cand.timestamp() <= now.timestamp() + 0.5:
             continue
-        if created > 0 and cand.timestamp() < created - 60:
+        if created > 0 and _occurrence(schedule, d).timestamp() < created - 60:
             continue
         return cand
     return None
@@ -250,7 +342,13 @@ def _view(s: dict, now: datetime | None = None) -> dict:
     out = dict(s)
     out["formats"] = normalize_formats(s.get("formats"))
     out["formats_label"] = formats_label(out["formats"])
-    out["days_label"] = days_label(s.get("days"))
+    out["days_label"] = schedule_kind_label(s)
+    out["time_label"] = out["days_label"]
+    out["only_new"] = bool(s.get("only_new"))
+    out["running"] = is_running(s.get("id"))
+    out["history"] = list(s.get("history") or [])[-10:]
+    out["next_retry_at"] = float(s.get("next_retry_at") or 0.0)
+    out["fail_count"] = int(s.get("fail_count") or 0)
     try:
         nxt = next_run_dt(s, now)
     except Exception:
@@ -260,6 +358,8 @@ def _view(s: dict, now: datetime | None = None) -> dict:
     out["next_run_ts"] = round(nxt.timestamp(), 1) if nxt else 0.0
     out["last_files"] = list(s.get("last_files") or [])
     out["last_status"] = str(s.get("last_status") or "never")
+    out["last_new_sources"] = int(s.get("last_new_sources") or 0)
+    out["last_source_history"] = len(s.get("last_source_keys") or [])
     return out
 
 
@@ -272,30 +372,41 @@ def list_schedules(now: datetime | None = None) -> list[dict]:
 
 
 def add_schedule(topic: str, time_hhmm: str, *, days=None, formats=None, style: str = "APA 7", name: str = "",
-                 enabled: bool = True, catchup_minutes: int = DEFAULT_CATCHUP_MIN, now: datetime | None = None) -> dict:
+                 enabled: bool = True, catchup_minutes: int = DEFAULT_CATCHUP_MIN, now: datetime | None = None,
+                 only_new: bool = False, on_date=None, month_day=None, language: str = "english",
+                 template: str = "report", max_retries: int = 1, retry_delay_s: int = 180) -> dict:
     topic = re.sub(r"\s+", " ", str(topic or "")).strip()[:200]
     if len(topic) < 2:
         raise ValueError("Research topic batao (at least 2 characters).")
     hhmm = normalize_hhmm(str(time_hhmm or ""))
     if not hhmm:
         raise ValueError("Time format HH:MM use karo (e.g. 08:00 or 19:30).")
-    dlist = normalize_days(days)
+    on_date_n = normalize_on_date(on_date)
+    month_day_n = normalize_month_day(month_day) if not on_date_n else None
+    dlist = None if (on_date_n or month_day_n) else normalize_days(days)
     fmt = normalize_formats(formats)
     st = "MLA" if str(style or "").strip().lower() == "mla" else "APA 7"
+    lang = "hinglish" if str(language or "").strip().lower() in ("hinglish", "hindi", "hi") else "english"
+    tmpl = str(template or "report").strip().lower()
+    tmpl = tmpl if tmpl in ("report", "brief", "memo", "assignment") else "report"
     try:
         catch = max(0, min(720, int(catchup_minutes)))
+        mr = max(0, min(3, int(max_retries)))
+        rd = max(30, min(3600, int(retry_delay_s)))
     except Exception:
-        catch = DEFAULT_CATCHUP_MIN
+        catch, mr, rd = DEFAULT_CATCHUP_MIN, 1, 180
     now = now or datetime.now()
     with _LOCK:
         data = _load_data()
         nid = max([int(data.get("next_id") or 1)] + [int(s.get("id") or 0) + 1 for s in data["schedules"]])
         item = {"id": nid, "kind": "research", "name": (name or topic)[:80], "topic": topic, "time": hhmm,
-                "days": dlist, "formats": fmt, "style": st, "enabled": bool(enabled),
-                "catchup_minutes": catch, "created": now.strftime("%Y-%m-%d %H:%M:%S"),
-                "created_ts": now.timestamp(), "updated_ts": now.timestamp(),
+                "days": dlist, "on_date": on_date_n, "month_day": month_day_n, "formats": fmt, "style": st,
+                "language": lang, "template": tmpl, "only_new": bool(only_new), "enabled": bool(enabled),
+                "catchup_minutes": catch, "max_retries": mr, "retry_delay_s": rd, "fail_count": 0, "next_retry_at": 0.0,
+                "created": now.strftime("%Y-%m-%d %H:%M:%S"), "created_ts": now.timestamp(), "updated_ts": now.timestamp(),
                 "last_fired_date": "", "last_fired_at": 0.0, "last_run_at": 0.0,
-                "last_status": "never", "last_message": "", "last_flow_id": "", "last_files": [], "run_count": 0}
+                "last_status": "never", "last_message": "", "last_flow_id": "", "last_files": [], "run_count": 0,
+                "last_source_keys": [], "last_new_sources": 0, "last_engine": "", "history": []}
         data["schedules"].append(item)
         data["next_id"] = nid + 1
         _save_data(data)
@@ -303,7 +414,8 @@ def add_schedule(topic: str, time_hhmm: str, *, days=None, formats=None, style: 
 
 
 def update_schedule(schedule_id, **fields) -> dict:
-    allowed = {"topic", "time", "days", "formats", "style", "name", "enabled", "catchup_minutes"}
+    allowed = {"topic", "time", "days", "formats", "style", "name", "enabled", "catchup_minutes", "only_new",
+               "on_date", "month_day", "language", "template", "max_retries", "retry_delay_s"}
     with _LOCK:
         data = _load_data()
         item = next((s for s in data["schedules"] if int(s.get("id", -1)) == int(schedule_id)), None)
@@ -311,8 +423,12 @@ def update_schedule(schedule_id, **fields) -> dict:
             raise ValueError(f"Research schedule #{schedule_id} nahi mila.")
         timing_changed = False
         for k, v in fields.items():
-            if k not in allowed or v is None:
+            if k not in allowed:
                 continue
+            if k == "days" and v is None:
+                dl = None
+            elif k == "days":
+                dl = normalize_days(v)
             if k == "topic":
                 tv = re.sub(r"\s+", " ", str(v)).strip()[:200]
                 if len(tv) < 2:
@@ -325,9 +441,24 @@ def update_schedule(schedule_id, **fields) -> dict:
                 timing_changed = timing_changed or hhmm != item.get("time")
                 item["time"] = hhmm
             elif k == "days":
-                dl = normalize_days(v)
-                timing_changed = timing_changed or dl != item.get("days")
+                timing_changed = timing_changed or (dl != item.get("days") or bool(item.get("on_date") or item.get("month_day")))
                 item["days"] = dl
+                item["on_date"] = None
+                item["month_day"] = None
+            elif k == "on_date":
+                od = normalize_on_date(v)
+                timing_changed = timing_changed or od != item.get("on_date")
+                item["on_date"] = od
+                if od:
+                    item["days"] = None
+                    item["month_day"] = None
+            elif k == "month_day":
+                md = normalize_month_day(v)
+                timing_changed = timing_changed or md != item.get("month_day")
+                item["month_day"] = md
+                if md:
+                    item["days"] = None
+                    item["on_date"] = None
             elif k == "formats":
                 item["formats"] = normalize_formats(v)
             elif k == "style":
@@ -338,8 +469,21 @@ def update_schedule(schedule_id, **fields) -> dict:
                 item["enabled"] = bool(v)
             elif k == "catchup_minutes":
                 item["catchup_minutes"] = max(0, min(720, int(v)))
+            elif k == "only_new":
+                item["only_new"] = bool(v)
+            elif k == "language":
+                item["language"] = "hinglish" if str(v).strip().lower() in ("hinglish", "hindi", "hi") else "english"
+            elif k == "template":
+                tmpl = str(v).strip().lower()
+                item["template"] = tmpl if tmpl in ("report", "brief", "memo", "assignment") else "report"
+            elif k == "max_retries":
+                item["max_retries"] = max(0, min(3, int(v)))
+            elif k == "retry_delay_s":
+                item["retry_delay_s"] = max(30, min(3600, int(v)))
         if timing_changed:
             item["last_fired_date"] = ""  # new time/day may still run later today
+            item["next_retry_at"] = 0.0
+            item["fail_count"] = 0
         item["updated_ts"] = time.time()
         _save_data(data)
         return _view(item)
@@ -366,9 +510,25 @@ def clear_schedules() -> int:
         return n
 
 
+def mark_running(schedule_id) -> dict | None:
+    with _LOCK:
+        data = _load_data()
+        item = next((s for s in data["schedules"] if int(s.get("id", -1)) == int(schedule_id)), None)
+        if item is None:
+            return None
+        item["last_status"] = "running"
+        item["last_message"] = "Running…"
+        item["last_run_at"] = time.time()
+        _save_data(data)
+        return _view(item)
+
+
 def claim_due(now: datetime | None = None) -> list[dict]:
-    """Atomically claim due schedules (marks last_fired_date before running) so each occurrence fires once."""
+    """Atomically claim due schedules (marks last_fired_date before running) so each occurrence fires once.
+    Also claims due failure retries (next_retry_at) without consuming a new occurrence."""
     now = now or datetime.now()
+    now_ts = now.timestamp()
+    qrange = _quiet_range()
     claimed: list[dict] = []
     with _LOCK:
         data = _load_data()
@@ -376,20 +536,34 @@ def claim_due(now: datetime | None = None) -> list[dict]:
         for s in data["schedules"]:
             if not s.get("enabled", True):
                 continue
-            occ = _last_due_occurrence(s, now)
-            if occ is None:
+            nra = float(s.get("next_retry_at") or 0.0)
+            if nra > 0 and nra <= now_ts:
+                s["next_retry_at"] = 0.0
+                s["last_status"] = "started"
+                s["last_message"] = f"Retry started ({now.strftime('%H:%M')})"
+                s["last_fired_at"] = now_ts
+                changed = True
+                c = dict(s)
+                c["_occurrence"] = "retry"
+                c["_retry"] = True
+                claimed.append(c)
                 continue
+            due = _due_occurrence(s, now, qrange)
+            if due is None:
+                continue
+            occ = due[0]
             key = occ.strftime("%Y-%m-%d")
             if s.get("last_fired_date") == key:
                 continue
             s["last_fired_date"] = key
-            s["last_fired_at"] = now.timestamp()
+            s["last_fired_at"] = now_ts
             s["last_status"] = "started"
             s["last_message"] = f"Scheduled run started ({now.strftime('%H:%M')})"
             s["run_count"] = int(s.get("run_count") or 0) + 1
             changed = True
             c = dict(s)
             c["_occurrence"] = occ.strftime("%Y-%m-%d %H:%M")
+            c["_retry"] = False
             claimed.append(c)
         if changed:
             _save_data(data)
@@ -397,7 +571,8 @@ def claim_due(now: datetime | None = None) -> list[dict]:
 
 
 def mark_result(schedule_id, status: str, *, flow_id: str = "", message: str = "", outputs: dict | None = None,
-                now: datetime | None = None) -> dict | None:
+                now: datetime | None = None, source_keys: list | None = None, new_sources: int | None = None,
+                engine: str = "", language: str = "", template: str = "") -> dict | None:
     now = now or datetime.now()
     outputs = outputs or {}
     files: list[str] = []
@@ -405,21 +580,55 @@ def mark_result(schedule_id, status: str, *, flow_id: str = "", message: str = "
         v = outputs.get(key)
         if isinstance(v, list):
             files += [Path(str(x)).name for x in v if x]
-    for key in ("filename", "phone_file", "docx", "pdf", "xlsx"):
+    for key in ("filename", "phone_file", "docx", "pdf", "xlsx", "onepager"):
         v = outputs.get(key)
         if v and Path(str(v)).name not in files:
             files.append(Path(str(v)).name)
+    st = str(status or "failed")[:30]
     with _LOCK:
         data = _load_data()
         item = next((s for s in data["schedules"] if int(s.get("id", -1)) == int(schedule_id)), None)
         if item is None:
             return None
-        item["last_status"] = str(status or "failed")[:30]
+        item["last_status"] = st
         item["last_message"] = str(message or "")[:400]
         item["last_flow_id"] = str(flow_id or "")[:60]
         item["last_run_at"] = now.timestamp()
         item["last_files"] = files[:12]
-        item["last_engine"] = str(outputs.get("engine") or "")[:30]
+        eng = str(engine or outputs.get("engine") or "")[:30]
+        item["last_engine"] = eng
+        if language:
+            item["last_language"] = str(language)[:20]
+        if template:
+            item["last_template"] = str(template)[:20]
+        if source_keys is not None:
+            item["last_source_keys"] = [str(x) for x in list(source_keys)[-120:]]
+        if new_sources is not None:
+            item["last_new_sources"] = int(new_sources)
+        hist = list(item.get("history") or [])
+        hist.append({"at": now.strftime("%Y-%m-%d %H:%M"), "status": st, "flow_id": str(flow_id or "")[:60],
+                     "message": str(message or "")[:160], "files": files[:4], "engine": eng,
+                     "new_sources": int(new_sources or 0)})
+        item["history"] = hist[-10:]
+        if st in ("completed", "no_change"):
+            item["fail_count"] = 0
+            item["next_retry_at"] = 0.0
+            if item.get("on_date"):
+                item["enabled"] = False  # one-time schedule done
+        elif st == "failed":
+            fc = int(item.get("fail_count") or 0) + 1
+            item["fail_count"] = fc
+            maxr = int(item.get("max_retries", 1) if item.get("max_retries") is not None else 1)
+            if fc <= maxr:
+                delay = max(30, min(3600, int(item.get("retry_delay_s") or 180)))
+                item["next_retry_at"] = now.timestamp() + delay
+                item["last_message"] = (str(message or "") + f" · retry {fc}/{maxr} in {delay // 60}m")[:400]
+            else:
+                item["next_retry_at"] = 0.0
+                if item.get("on_date"):
+                    item["enabled"] = False
+        elif st in ("cancelled", "no_change", "skipped"):
+            item["next_retry_at"] = 0.0
         _save_data(data)
         return _view(item, now)
 
@@ -436,15 +645,24 @@ def summary_text(now: datetime | None = None) -> str:
         last = s.get("last_status") or "never"
         if s.get("last_files"):
             last += f" ({', '.join(s['last_files'][:3])})"
+        extra = " · delta" if s.get("only_new") else ""
+        lang = " · Hinglish" if s.get("language") == "hinglish" else ""
         lines.append(f"#{s['id']} [{st}] {s['days_label']} {s['time']} — {s['topic']} ({s['formats_label']})"
-                     f"{nxt} · last: {last}")
+                     f"{extra}{lang}{nxt} · last: {last}")
     return "\n".join(lines)
 
 
 def schedule_brief(s: dict) -> str:
     nxt = f" Next run: {s['next_run_label']}." if s.get("next_run_label") else ""
+    extra = ""
+    if s.get("only_new"):
+        extra += " · sirf naya content aane par report"
+    if s.get("language") == "hinglish":
+        extra += " · Hinglish"
+    if s.get("template") and s.get("template") != "report":
+        extra += f" · {s['template']} template"
     return (f"Research schedule #{s['id']} set: {s['days_label']} {s['time']} — {s['topic']} ({s['formats_label']}) "
-            f"→ phone Files tab.{nxt}")
+            f"→ phone Files tab.{extra}{nxt}")
 
 
 # ------------------------------------------------------------------ natural-language parsing
@@ -521,13 +739,82 @@ def parse_days_from_text(text: str) -> list[int] | None:
     return sorted(found) if found else None
 
 
-def _strip_schedule_words(text: str, time_span: tuple[int, int, int] | None) -> str:
+_MONTHS = {"january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4,
+           "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9,
+           "sept": 9, "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12}
+_ONLY_NEW_RE = re.compile(
+    r"\b(?:sirf\s+naya(?:\s+(?:content|sources?|data))?\s+(?:aane|aaye|aa\s+jaye)\s+(?:par|tabhi|to\s+hi|par\s+hi)|"
+    r"naya\s+(?:kuch\s+|content\s+|kuch\s+bhi\s+)?(?:aaye|mile|ho)\s+(?:tabhi|to\s+hi|par\s+hi)|"
+    r"only\s+(?:if\s+|when\s+)?(?:there(?:'s|\s+is)\s+)?new(?:\s+(?:content|sources?|data|changes?))?(?:\s+(?:is\s+available|comes|arrives))?|"
+    r"only\s+new(?:\s+changes?)?|delta(?:\s+only)?|new\s+changes\s+only|sirf\s+naya\s+content|"
+    r"नया\s+(?:कुछ\s+)?(?:आए|मिले)\s+तभी|सिर्फ\s+नया(?:\s+कंटेंट)?)\b", re.I)
+
+
+def parse_monthly_from_text(text: str) -> tuple[int, int, int] | None:
+    """Return (month_day 1..31, start, end) for 'har mahine ki 5 tarikh' / 'monthly on the 5th'."""
+    t = str(text or "").lower()
+    m = re.search(r"\b(?:har\s+mahine(?:\s+ki)?|monthly(?:\s+on)?|every\s+month(?:\s+on)?|महीने\s+की)\s+(?:the\s+)?"
+                  r"(\d{1,2})\s*(?:st|nd|rd|th|tarikh|tareekh|तारीख)?\b", t)
+    if not m:
+        return None
+    d = int(m.group(1))
+    if 1 <= d <= 31:
+        return d, m.start(), m.end()
+    return None
+
+
+def parse_on_date_from_text(text: str, now: datetime | None = None) -> tuple[str, int, int] | None:
+    """Return (YYYY-MM-DD, start, end) for ISO dates, 'today/aaj', 'tomorrow/kal', 'parso' or '25 December [2026]'."""
+    t = str(text or "").lower()
+    now = now or datetime.now()
+    m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t)
+    if m:
+        try:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            return d.isoformat(), m.start(), m.end()
+        except ValueError:
+            return None
+    m = re.search(r"\b(aaj|today|kal|tomorrow|parso|parson|day\s+after\s+tomorrow)\b", t)
+    if m:
+        w = m.group(1)
+        delta = 0 if w in ("aaj", "today") else (2 if w in ("parso", "parson", "day after tomorrow") else 1)
+        return (now.date() + timedelta(days=delta)).isoformat(), m.start(), m.end()
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s./-]+([a-z]{3,9})(?:[\s,]+(20\d{2}))?\b", t)
+    if m and m.group(2) in _MONTHS:
+        day, mon = int(m.group(1)), _MONTHS[m.group(2)]
+        year = int(m.group(3)) if m.group(3) else now.year
+        try:
+            d = date(year, mon, day)
+            if not m.group(3) and d < now.date():
+                d = date(year + 1, mon, day)
+            return d.isoformat(), m.start(), m.end()
+        except ValueError:
+            return None
+    m = re.search(r"\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b", t)
+    if m and m.group(1) in _MONTHS:
+        mon, day = _MONTHS[m.group(1)], int(m.group(2))
+        year = int(m.group(3)) if m.group(3) else now.year
+        try:
+            d = date(year, mon, day)
+            if not m.group(3) and d < now.date():
+                d = date(year + 1, mon, day)
+            return d.isoformat(), m.start(), m.end()
+        except ValueError:
+            return None
+    return None
+
+
+def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
     t = text
-    if time_span:
-        _, a, b = time_span
-        t = (t[:a] + " " + t[b:])
+    for a, b in sorted([(int(a), int(b)) for a, b in spans if b > a], key=lambda x: -x[0]):
+        t = t[:a] + " " + t[b:]
+    return t
+
+
+def _strip_schedule_words(text: str, spans: list[tuple[int, int]] | None = None) -> str:
+    t = _remove_spans(text, spans or [])
     # recurring / weekday phrases
-    t = re.sub(r"\bhar\s+(?:(?:din|subah|shaam|raat|roz|weekday|weekend|monday|tuesday|wednesday|thursday|friday|"
+    t = re.sub(r"\bhar\s+(?:(?:din|subah|shaam|raat|roz|mahine|weekday|weekend|monday|tuesday|wednesday|thursday|friday|"
                r"saturday|sunday|somvar|somwar|mangalvar|mangalwar|budhvar|budhwar|guruvar|guruwar|shukravar|"
                r"shukrawar|shanivar|shaniwar|ravivar|raviwar))\b", " ", t)
     t = re.sub(r"\b(?:rozana|roz|har\s+din|har\s+subah|har\s+shaam|har\s+raat|daily|every\s*day|every\s+morning|"
@@ -535,11 +822,13 @@ def _strip_schedule_words(text: str, time_span: tuple[int, int, int] | None) -> 
     t = re.sub(r"\b(?:weekdays?|weekends?|mon\s*[-–to]+\s*fri|sat\s*[-–to/]+\s*sun|office\s+days?)\b", " ", t)
     for w in sorted(_WEEKDAY_WORDS, key=len, reverse=True):
         t = re.sub(rf"(?<![\w]){re.escape(w)}(?![\w])", " ", t)
-    # scheduling directives
+    # monthly / once / only-new / scheduling directives
+    t = re.sub(r"\b(?:har\s+mahine(?:\s+ki)?|monthly(?:\s+on)?|every\s+month(?:\s+on)?(?:\s+the)?)\b", " ", t)
+    t = _ONLY_NEW_RE.sub(" ", t)
     t = re.sub(r"\b(?:to\s+)?(?:auto\s+research\s+|research\s+)?schedul(?:e|ed|ing)\b"
                r"(?:\s+(?:karo|kar\s*do|kro|kar\s*de|kar\s+dena|karna|set\s*karo|set\s+kar\s*do|set\s+karna|"
                r"laga\s*do|lagao|lagana|me\s+daal\s*do|mein\s+daal\s+do))?", " ", t)
-    t = re.sub(r"\b(?:set\s+kar\s*do|set\s*karo|set\s+karna|time\s+set\s+karo)\b", " ", t)
+    t = re.sub(r"\b(?:set\s+kar\s*do|set\s*karo|set\s+karna|time\s+set\s+karo|fix\s+kar\s*do)\b", " ", t)
     # Hindi helper words around time: "baje", "ke liye", "me", "par"
     t = re.sub(r"\b(?:baje|bje|o'?clock|बजे)\b", " ", t)
     t = re.sub(r"\s+", " ", t).strip(" ,.-")
@@ -586,21 +875,35 @@ def match_command(text: str) -> dict | None:
         if re.search(r"pause|roko|band\s+karo", verb):
             return {"action": "pause", "id": sid}
         return {"action": "run_now", "id": sid}
-    # ---- add (needs research + schedule/recurring wording + a time)
+    # ---- add (needs research + schedule/recurring/once/monthly wording + a time)
     if not re.search(r"\b(?:research|auto\s+research)\b", low):
         return None
     sched_word = re.search(r"\bschedul(?:e|ed|ing)\b|\b(?:set\s+kar\s*do|set\s+karna|lagao|laga\s*do|set\s+karo)\b", low)
     recurring = re.search(r"\b(?:roz|rozana|har\s+din|har\s+subah|har\s+shaam|daily|every\s*day|every\s+morning|"
-                          r"every\s+evening|every\s+night|weekdays?|weekends?)\b", low) or parse_days_from_text(low)
+                          r"every\s+evening|every\s+night|weekdays?|weekends?|har\s+mahine|monthly|every\s+month)\b", low) \
+        or parse_days_from_text(low)
     time_hit = parse_time_from_text(low)
-    if not (sched_word or recurring):
+    monthly_hit = parse_monthly_from_text(low)
+    date_hit = None if monthly_hit else parse_on_date_from_text(low)
+    only_new_hit = _ONLY_NEW_RE.search(low)
+    one_or_monthly = bool(date_hit or monthly_hit)
+    if not (sched_word or recurring or one_or_monthly):
         return None
     if not time_hit:
         return {"action": "invalid", "error": "Time batao — e.g. “roz subah 8 baje” ya “daily 08:00”."}
-    hhmm, _, _ = time_hit
-    days = parse_days_from_text(low)
-    # Build a clean research command, then reuse the proven Hinglish research parser for topic/formats/style.
-    cleaned = _strip_schedule_words(low, time_hit)
+    hhmm, ts, te = time_hit
+    days = None if (date_hit or monthly_hit) else parse_days_from_text(low)
+    on_date = date_hit[0] if date_hit else None
+    month_day = monthly_hit[0] if monthly_hit else None
+    spans = [(ts, te)]
+    if date_hit:
+        spans.append((date_hit[1], date_hit[2]))
+    if monthly_hit:
+        spans.append((monthly_hit[1], monthly_hit[2]))
+    if only_new_hit:
+        spans.append((only_new_hit.start(), only_new_hit.end()))
+    # Build a clean research command, then reuse the proven Hinglish research parser for topic/formats/style/lang.
+    cleaned = _strip_schedule_words(low, spans)
     if not re.search(r"\bresearch\b", cleaned):
         cleaned = "auto research on " + cleaned
     try:
@@ -609,12 +912,16 @@ def match_command(text: str) -> dict | None:
         topic = str(params.get("topic") or "").strip()
         formats = list(params.get("formats") or ["docx", "pdf"])
         style = str(params.get("style") or "APA 7")
+        language = str(params.get("language") or "english")
+        template = str(params.get("template") or "report")
     except Exception:
-        topic, formats, style = "", ["docx", "pdf"], "APA 7"
-    if not topic or len(topic) < 2 or re.fullmatch(r"(?:on|it|this|ye|yeh|research|schedule|daily|every\s*day)", topic, re.I):
+        topic, formats, style, language, template = "", ["docx", "pdf"], "APA 7", "english", "report"
+    topic = re.sub(r"^(?:only\s+new(?:\s+changes)?|sirf\s+naya(?:\s+content)?|delta)\b\s*", "", topic, flags=re.I).strip(" ,.-")
+    if not topic or len(topic) < 2 or re.fullmatch(r"(?:on|it|this|ye|yeh|research|schedule|daily|every\s*day|kal|aaj)", topic, re.I):
         return {"action": "invalid", "error": "Research topic bhi batao — e.g. “Auto research on climate finance 2026 roz subah 8 baje schedule karo”."}
-    return {"action": "add", "topic": topic, "time": hhmm, "days": days, "formats": normalize_formats(formats),
-            "style": style, "name": topic[:70]}
+    return {"action": "add", "topic": topic, "time": hhmm, "days": days, "on_date": on_date, "month_day": month_day,
+            "formats": normalize_formats(formats), "style": style, "language": language, "template": template,
+            "only_new": bool(only_new_hit), "name": topic[:70]}
 
 
 # ------------------------------------------------------------------ execution
@@ -634,7 +941,9 @@ def _set_worker_answer(worker, msg: str) -> None:
 
 
 def schedule_command_text(schedule: dict) -> str:
-    return f"Auto research on {schedule.get('topic')} aur PDF bana ke phone bhejo"
+    topic = str(schedule.get("topic") or "").strip()
+    lang = " Hinglish me" if schedule.get("language") == "hinglish" else ""
+    return f"Auto research on {topic} aur PDF bana ke phone bhejo{lang}"
 
 
 def run_schedule_job(schedule: dict, worker=None) -> dict:
@@ -643,25 +952,33 @@ def run_schedule_job(schedule: dict, worker=None) -> dict:
     topic = str(schedule.get("topic") or "").strip()
     formats = normalize_formats(schedule.get("formats"))
     style = str(schedule.get("style") or "APA 7")
+    language = "hinglish" if schedule.get("language") == "hinglish" else "english"
+    template = str(schedule.get("template") or "report")
+    only_new = bool(schedule.get("only_new"))
+    prev_sources = list(schedule.get("last_source_keys") or [])
+    mark_running(sid)
     from . import deskflow as df
     try:
         rec = df.create_draft(schedule_command_text(schedule), source="schedule", recipe_id="auto_research_document",
                               settings={"topic": topic, "formats": formats, "style": style,
+                                        "language": language, "template": template,
                                         "title": f"Deep Research: {topic[:80]}"})
         # Defensive: make sure overrides survived any parser differences.
         rec["params"]["topic"] = topic
         rec["params"]["formats"] = formats
         rec["params"]["style"] = style
+        rec["params"]["language"] = language
+        rec["params"]["template"] = template
         rec["params"]["title"] = f"Deep Research: {topic[:80]}"
+        rec["params"]["only_new"] = only_new
+        rec["params"]["previous_sources"] = prev_sources
         for st in rec.get("steps") or []:
             if st.get("operation") == "research.gather_report":
-                st["inputs"]["topic"] = topic
-                st["inputs"]["style"] = style
+                st["inputs"].update({"topic": topic, "style": style, "language": language, "template": template,
+                                     "only_new": only_new, "previous_sources": prev_sources})
             elif st.get("operation") == "document.render_auto":
-                st["inputs"]["topic"] = topic
-                st["inputs"]["title"] = rec["params"]["title"]
-                st["inputs"]["style"] = style
-                st["inputs"]["formats"] = formats
+                st["inputs"].update({"topic": topic, "title": rec["params"]["title"], "style": style,
+                                     "formats": formats, "language": language, "template": template, "onepager": True})
         df._save(rec)
         df.approve_run(rec["id"], rec["revision"], method="auto_recipe")
         p = None
@@ -677,27 +994,48 @@ def run_schedule_job(schedule: dict, worker=None) -> dict:
                 time.sleep(2.0)
         if p is None:
             p = df.preview(rec["id"])
+        rec_now = df.load_flow(rec["id"]) or rec
+        source_keys = rec_now.get("source_keys") or []
+        gather_ev = next((s.get("evidence") or {} for s in (p.get("steps") or [])
+                          if s.get("operation") == "research.gather_report"), {})
+        if rec_now.get("no_change"):
+            status = "no_change"
+            msg = f"Research unchanged: {topic} — koi naya source nahi mila (delta schedule); report skip kiya."
+            mark_result(sid, status, flow_id=rec["id"], message=msg, outputs={}, source_keys=source_keys,
+                        new_sources=0, engine="", language=language, template=template)
+            print(f"[sched] #{sid} no_change · {topic[:60]}")
+            _set_worker_answer(worker, msg)
+            return {"ok": True, "status": status, "message": msg, "flow_id": rec["id"], "schedule_id": sid, "outputs": {}}
         status = str(p.get("status") or "failed")
         msg = df._research_result_text(p, topic)
         outputs = p.get("outputs") or {}
-        mark_result(sid, status, flow_id=rec["id"], message=msg, outputs=outputs)
+        if status == "completed" and only_new and prev_sources:
+            ns = int(gather_ev.get("new_sources") or 0)
+            if ns:
+                msg = f"{ns} naye source mile · " + msg
+        mark_result(sid, status, flow_id=rec["id"], message=msg, outputs=outputs, source_keys=source_keys,
+                    new_sources=(int(gather_ev.get("new_sources") or 0) if gather_ev else None),
+                    engine=str(outputs.get("engine") or ""), language=language, template=template)
         if status == "completed":
             print(f"[sched] #{sid} completed · {topic[:60]} · {', '.join(Path(str(x)).name for x in outputs.get('phone_files', []))[:120]}")
         else:
-            print(f"[sched] #{sid} {status} · {topic[:60]} · {msg[:140]}")
+            prev_state = get_schedule(sid) or {}
+            retry_note = (f" · retry in {int(prev_state.get('retry_delay_s') or 180) // 60}m"
+                          if float(prev_state.get("next_retry_at") or 0) > 0 else "")
+            print(f"[sched] #{sid} {status} · {topic[:60]} · {msg[:140]}{retry_note}")
             try:
                 from . import phone as _phone
-                _phone.notify("Research schedule failed", f"#{sid} {topic[:50]}: {msg[:220]}", kind="schedule")
+                _phone.notify("Research schedule failed", f"#{sid} {topic[:50]}: {msg[:220]}{retry_note}", kind="schedule")
             except Exception:
                 pass
         _set_worker_answer(worker, msg)
         return {"ok": status == "completed", "status": status, "message": msg, "flow_id": rec["id"],
-                "schedule_id": sid, "outputs": outputs}
+                "schedule_id": sid, "outputs": outputs, "new_sources": int(gather_ev.get("new_sources") or 0)}
     except Exception as e:
         msg = f"Research schedule #{sid} failed: {type(e).__name__}: {str(e)[:180]}"
         print(f"[sched] {msg}")
         try:
-            mark_result(sid, "failed", flow_id="", message=msg, outputs={})
+            mark_result(sid, "failed", flow_id="", message=msg, outputs={}, language=language, template=template)
         except Exception:
             pass
         try:

@@ -1,6 +1,10 @@
 package com.deep.phone;
 
 import android.annotation.TargetApi;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentResolver;
@@ -534,6 +538,90 @@ public class DeepFileSync {
             try {
                 res.put("ok", false);
                 res.put("error", String.valueOf(e.getMessage()));
+            } catch (Throwable ignored) {}
+        }
+        return res;
+    }
+
+    /** 0.45.0: background sync notification (tap opens Deep Phone on the Files tab). */
+    static void postSavedNotification(Context ctx, JSONArray saved) {
+        if (ctx == null || saved == null || saved.length() == 0) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            final String CH = "deep_files";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(CH, "Deep file auto-save", NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setDescription("Files delivered by Deep saved on this phone");
+                nm.createNotificationChannel(ch);
+            }
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < saved.length() && i < 4; i++) {
+                JSONObject s = saved.optJSONObject(i);
+                if (s == null) continue;
+                if (names.length() > 0) names.append(", ");
+                names.append(s.optString("name", "file"));
+            }
+            if (saved.length() > 4) names.append(" +").append(saved.length() - 4).append(" more");
+            Intent open = new Intent(ctx, MainActivity.class);
+            open.putExtra("open_files", true);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pi = PendingIntent.getActivity(ctx, 9101, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(ctx, CH);
+            else b = new Notification.Builder(ctx);
+            b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(saved.length() + " new file(s) phone par saved")
+                    .setContentText(names.toString())
+                    .setStyle(new Notification.BigTextStyle().bigText(names + " — tap karke Files tab kholo"))
+                    .setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(pi);
+            if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_DEFAULT);
+            nm.notify(9102, b.build());
+        } catch (Throwable e) {
+            Log.w(TAG, "notify failed: " + e.getMessage());
+        }
+    }
+
+    /** 0.45.0: Forward a saved file via Android share sheet (WhatsApp / Telegram / Email / Drive …). */
+    static JSONObject openShare(Activity act, String name, String uriStr, boolean share) {
+        JSONObject res = new JSONObject();
+        try {
+            String safe = safeName(name);
+            String uri = uriStr == null ? "" : uriStr.trim();
+            if (uri.isEmpty()) {
+                JSONObject e = index(act).optJSONObject(safe);
+                if (e != null) uri = e.optString("uri", "");
+            }
+            if (uri.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "File phone par saved nahi hai — pehle Sync karo.");
+                return res;
+            }
+            Uri u = Uri.parse(uri);
+            String mime = mimeOf(safe);
+            if (share) {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mime);
+                send.putExtra(Intent.EXTRA_STREAM, u);
+                send.putExtra(Intent.EXTRA_SUBJECT, safe);
+                send.putExtra(Intent.EXTRA_TEXT, safe + " — Deep report");
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { send.setClipData(ClipData.newUri(act.getContentResolver(), safe, u)); } catch (Throwable ignored) {}
+                act.startActivity(Intent.createChooser(send, "Share / forward " + safe));
+            } else {
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(u, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { view.setClipData(ClipData.newUri(act.getContentResolver(), safe, u)); } catch (Throwable ignored) {}
+                act.startActivity(Intent.createChooser(view, "Open " + safe + " with"));
+            }
+            res.put("ok", true);
+            res.put("name", safe);
+        } catch (Exception e) {
+            try {
+                res.put("ok", false);
+                res.put("error", "Koi app nahi mila is file type ke liye — viewer/WhatsApp install karo.");
             } catch (Throwable ignored) {}
         }
         return res;

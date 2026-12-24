@@ -1,5 +1,5 @@
-"""0.44.0 — openApp fix for apps with multiple launcher activities (launch the MATCHED activity via explicit
-ComponentName instead of the package default launcher intent); APK 0.33.0 (code 12)."""
+"""0.45.0 — openApp fix for apps with multiple launcher activities (launch the MATCHED activity via explicit
+ComponentName instead of the package default launcher intent); APK 0.34.0 (code 12)."""
 from __future__ import annotations
 
 import json
@@ -12,14 +12,14 @@ import vani
 
 
 def test_version_0341_and_apk_0301_metadata():
-    assert vani.__version__ == "0.44.0" and providers.VERSION == "0.44.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.44.0"
-    assert '#define AppVersion "0.44.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
+    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.33.0" and meta["versionCode"] == "20"
+    assert meta["versionName"] == "0.34.0" and meta["versionCode"] == "21"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.33.0" and phone.apk_meta()["versionCode"] == "20"
+    assert phone.apk_meta()["versionName"] == "0.34.0" and phone.apk_meta()["versionCode"] == "21"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"setClassName", b"android.intent.category.LAUNCHER", b"ScreenStreamer",
@@ -51,7 +51,7 @@ def test_ping_reports_apk_0301(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.33.0" and pj["apk_code"] == "20"
+        assert pj["apk_version"] == "0.34.0" and pj["apk_code"] == "21"
         assert pj["apk_size"] == phone.apk_meta()["size"]
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:

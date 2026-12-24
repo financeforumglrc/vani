@@ -233,6 +233,58 @@ class MeetingCompanion:
         return path
 
 
+_ACTION_RE = re.compile(
+    r"(?:^-\s*\[\s*\]|^\s*(?:action(?:\s+item)?|to-?do|task|follow[- ]?up|next\s+step)\s*[:\-]|"
+    r"\b(?:action\s+item|follow[- ]?up|next\s+step|karna\s+hai|karunga|karenge|karna\s+ho(?:ga)?|bhejna\s+hai|"
+    r"submit\s+by|deadline|remind\s+me|call\s+karna|email\s+karna|schedule\s+karna|assign(?:ed)?\s+to)\b)", re.I)
+
+
+def extract_actions(text: str) -> list[str]:
+    """Heuristic action-item extraction from meeting/lecture notes (checkbox, Action/TODO/follow-up, Hindi 'karna hai')."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not _ACTION_RE.search(line):
+            continue
+        if re.search(r"^\s*[-*]\s*\*\*\d\d:\d\d\*\*", line) and not re.search(r"\b(?:karna|todo|action|follow|submit|deadline|bhej|call|email)\b", line, re.I):
+            continue
+        clean = re.sub(r"^[-*•]\s*", "", line)
+        clean = re.sub(r"^\[\s*\]\s*", "", clean)
+        clean = re.sub(r"^(?:action(?:\s+item)?|to-?do|task|follow[- ]?up|next\s+step)\s*[:\-]\s*", "", clean, flags=re.I)
+        clean = re.sub(r"\*\*", "", clean).strip()
+        if len(clean) >= 4 and clean.lower() not in seen:
+            seen.add(clean.lower())
+            out.append(clean[:300])
+    return out
+
+
+def write_actions(text: str | None = None, notes_dir=None) -> dict:
+    """Extract action items from given text or the latest meeting notes; write a markdown checklist file."""
+    d = Path(notes_dir) if notes_dir else MEETING_DIR
+    src = None
+    if text is None:
+        files = sorted((p for p in d.glob("meeting-*.md") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            return {"ok": False, "error": "Koi meeting notes nahi mile — pehle meeting mode chalao.", "actions": []}
+        src = files[0]
+        text = src.read_text(encoding="utf-8", errors="replace")
+    actions = extract_actions(text)
+    if not actions:
+        return {"ok": False, "error": "Notes me koi action item nahi mila.", "actions": [], "source": str(src) if src else ""}
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / f"meeting-actions-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    lines = [f"# Meeting action items — {time.strftime('%Y-%m-%d %H:%M')}", ""]
+    if src:
+        lines.append(f"Source: {src.name}")
+        lines.append("")
+    lines += [f"- [ ] {a}" for a in actions]
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"ok": True, "path": str(out), "actions": actions, "source": str(src) if src else ""}
+
+
 def open_latest() -> str:
     if not MEETING_DIR.exists():
         return "There are no meeting notes yet. Say 'start meeting mode' during a meeting or lecture."

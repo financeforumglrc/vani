@@ -1,4 +1,4 @@
-"""0.41.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
+"""0.42.0 — Deep desktop automation upgrade: quiet deterministic launches/greeting, editable plan + Run gate,
 typed step registry, per-upload Allow once approvals, foreground serialization, durable resume, zero-extra-cost
 role routing, parallel bounded workers, local multilingual ASR profiles and the ESG reporting fixture recipe."""
 from __future__ import annotations
@@ -520,6 +520,49 @@ def test_arena_recipe_without_download_gives_honest_error(tmp_path, monkeypatch)
     assert imp["status"] == "failed" and ("nahi mili" in str(imp.get("error", "")) or "nahi mili" in str((imp.get("result") or {}).get("error", "")))
 
 
+def test_auto_deliver_newest_download_without_confirm_click(tmp_path, monkeypatch):
+    from vani import phone
+    dl = tmp_path / "Downloads"; dl.mkdir()
+    phone_dir = tmp_path / "PhoneFiles"
+    monkeypatch.setattr(phone, "FILES_DIR", phone_dir)
+    notes = []
+    monkeypatch.setattr(phone, "notify", lambda t, m: notes.append((t, m)))
+    monkeypatch.setenv("VANI_AUTO_DELIVER", "1")
+    rec = df.create_draft("Arena se renewable energy 2026 search karo aur PDF download karke phone par bhejo",
+                          settings={"downloads_dir": str(dl)})
+    df.approve_run(rec["id"], rec["revision"], method="run_button")
+    p = df.run_flow(rec["id"], adapters=df.DefaultAdapters(fixture=False, recorder=[]), fixture=False)
+    assert p["status"] == "awaiting_confirmation"
+    # old file before the task started is ignored; no new file → stays waiting
+    old = dl / "old-report.pdf"; old.write_bytes(b"%PDF old"); os.utime(old, (time.time() - 3600, time.time() - 3600))
+    assert df.auto_scan_pending_downloads(downloads_dir=str(dl)) == []
+    assert df.load_flow(rec["id"])["status"] == "awaiting_confirmation"
+    # user submits manually on Arena and downloads a new PDF → watcher auto-imports + auto-delivers to phone, no Confirm click
+    fresh = dl / "renewable-energy-2026.pdf"; fresh.write_bytes(b"%PDF-1.4 automatic delivery test")
+    os.utime(fresh, (time.time() + 3, time.time() + 3))
+    res = df.auto_scan_pending_downloads(downloads_dir=str(dl))
+    assert len(res) == 1 and res[0]["file"] == str(fresh) and res[0]["status"] == "completed"
+    rec_done = df.load_flow(rec["id"])
+    assert rec_done["status"] == "completed" and rec_done["outputs"]["filename"] == "renewable-energy-2026.pdf"
+    assert rec_done["outputs"]["downloaded_file"] == str(fresh)
+    assert (phone_dir / "renewable-energy-2026.pdf").read_bytes() == fresh.read_bytes()
+    assert notes and "renewable-energy-2026.pdf" in notes[-1][1]
+    # no duplicate delivery on next scans
+    assert df.auto_scan_pending_downloads(downloads_dir=str(dl)) == []
+    # watcher can be disabled with VANI_AUTO_DELIVER=0
+    dl3 = tmp_path / "Downloads3"; dl3.mkdir()
+    rec3 = df.create_draft("LM Arena me ocean plastic 2026 search karo aur excel download karke phone par bhejo",
+                           settings={"downloads_dir": str(dl3)})
+    df.approve_run(rec3["id"], rec3["revision"], method="run_button")
+    df.run_flow(rec3["id"], adapters=df.DefaultAdapters(fixture=False, recorder=[]), fixture=False)
+    f3 = dl3 / "ocean.xlsx"; f3.write_bytes(b"PK data"); os.utime(f3, (time.time() + 3, time.time() + 3))
+    monkeypatch.setenv("VANI_AUTO_DELIVER", "0")
+    assert df.auto_scan_pending_downloads(downloads_dir=str(dl3)) == []
+    assert df.load_flow(rec3["id"])["status"] == "awaiting_confirmation"
+    monkeypatch.setenv("VANI_AUTO_DELIVER", "1")
+    assert df.auto_scan_pending_downloads(downloads_dir=str(dl3))[0]["status"] == "completed"
+
+
 def test_fast_voice_config_base_multilingual_auto_language(env_sandbox, monkeypatch):
     from vani import config
     monkeypatch.delenv("VANI_LANGUAGE", raising=False)
@@ -537,8 +580,8 @@ def test_fast_voice_config_base_multilingual_auto_language(env_sandbox, monkeypa
 def test_version_040_release_feature_and_integration_markers(env_sandbox, monkeypatch):
     import vani
     from vani import config, providers
-    assert vani.__version__ == "0.41.0" and providers.VERSION == "0.41.0"
-    assert '#define AppVersion "0.41.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
+    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19" and meta["size"] == 484651
     assert "desktop_upgrade" in features.BY_ID and features.BY_ID["desktop_upgrade"].env == "VANI_DESKTOP_UPGRADE"
@@ -560,6 +603,6 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
     env["PYTHON_DOTENV_DISABLED"] = "1"
     monkeypatch.delenv("VANI_LANGUAGE", raising=False)
     cfg = config.load_config()
-    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.41.0 fast path
+    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.42.0 fast path
     assert config.load_config is not None
     assert ".env.example" and "VANI_DESKTOP_UPGRADE=true" in Path(".env.example").read_text(encoding="utf-8")

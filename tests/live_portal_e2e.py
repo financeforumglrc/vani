@@ -36,8 +36,8 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.41')", timeout=15000)
-        check("portal loaded as Deep v0.41.0", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.42')", timeout=15000)
+        check("portal loaded as Deep v0.42.0", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -80,13 +80,13 @@ def main() -> int:
               and "MCP client" in conninfo["txt"] and "Connectors:" in conninfo["txt"] and "deep_connector_list" in conninfo["txt"]
               and conninfo["tn"], str(conninfo)[:400])
         res_info = page.evaluate("() => ({d: DATA.task_resume || {}, txt: (document.getElementById('resumeBox')||{}).innerText || '', pill: (document.getElementById('resumePill')||{}).innerText || ''})")
-        check("Overview shows Crash-proof task resume card (0.41.0) with journal status",
+        check("Overview shows Crash-proof task resume card (0.42.0) with journal status",
               res_info["d"].get("enabled") is True and "counts" in res_info["d"]
               and "Auto-resume" in res_info["txt"]
               and ("Sab clean" in res_info["txt"] or "Interrupted task" in res_info["txt"] or "Recent checkpoints" in res_info["txt"])
               and (str(res_info["pill"]).lower() in ("clean", "off") or "interrupted" in str(res_info["pill"]).lower()), str(res_info)[:300])
         tr_api = page.evaluate("""async () => { const r = await fetch('/api/portal/task-resume', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'status'})}); let j={}; try{j=await r.json()}catch(e){}; return {status:r.status, j}; }""")
-        check("task-resume API responds with journal summary (0.41.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
+        check("task-resume API responds with journal summary (0.42.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
         page.select_option("#rangeDays", "30")
         page.wait_for_function("() => (window.DATA || {}).range_days === 30 || (DATA && DATA.range_days === 30)", timeout=8000)
         check("range selector switches analytics to 30 days", page.evaluate("() => DATA.range_days === 30 && DATA.analytics.days.length === 30"))
@@ -266,7 +266,7 @@ def main() -> int:
         check("Command center shows microphone health", "microphone" in cmd_status.lower() and any(w in cmd_status.lower() for w in ("open", "retrying", "idle", "closed")), cmd_status[:160])
         check("Command center shows safety review mode (0.21.0)", "safety review" in cmd_status.lower() and any(w in cmd_status.lower() for w in ("smart", "strict", "off")), cmd_status[:200])
         df_card = page.evaluate("() => ({card: !!document.getElementById('dfCard'), ta: !!document.getElementById('dfTranscript'), run: !!document.getElementById('dfRun'), txt: (document.getElementById('dfCard')||{}).innerText||''})")
-        check("Command center shows Desktop Upgrade editable plan card + Run gate (0.41.0)",
+        check("Command center shows Desktop Upgrade editable plan card + Run gate (0.42.0)",
               df_card["card"] and df_card["ta"] and df_card["run"]
               and "desktop upgrade" in df_card["txt"].lower() and "run plan" in df_card["txt"].lower()
               and "allow once" in df_card["txt"].lower(), str(df_card)[:240])
@@ -411,7 +411,7 @@ def main() -> int:
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.41.0: Phone live screen watch card + portal frame endpoint
+        # 0.42.0: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
@@ -425,7 +425,7 @@ def main() -> int:
               ps["has"] and ps["card"] and ps["live"] and ps["start"] and ps["stop"]
               and "Phone screen" in ps["txt"] and "live" in ps["txt"].lower()
               and ps["fr"] in (200, 204) and ("json" in ps["ctype"] or "image" in ps["ctype"]), str(ps)[:300])
-        check("Phone tab exposes Live task mirror metadata + hint (0.41.0)",
+        check("Phone tab exposes Live task mirror metadata + hint (0.42.0)",
               isinstance(ps.get("sw"), dict) and "mirror" in ps["sw"] and "mirror_since" in ps["sw"]
               and ps["sw"]["mirror"] in (True, False) and ps["mirrorHint"] is True, str(ps)[:300])
 
@@ -559,7 +559,7 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.41.0"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.42.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):
@@ -587,7 +587,7 @@ def main() -> int:
               agent_tab["tabs"] == 5 and agent_tab["need"] != "none" and not agent_tab["native"] and agent_tab["pills"]
               and agent_tab["btns"] and agent_tab["task"] and agent_tab["chips"] >= 5 and agent_tab["history"]
               and "Phone agent" in agent_tab["text"], str(agent_tab)[:400])
-        check("Phone app Agent tab shows Task mirror + fast-mode hint (0.41.0)",
+        check("Phone app Agent tab shows Task mirror + fast-mode hint (0.42.0)",
               agent_tab["mirrorPill"] and "Task mirror: auto" in agent_tab["mirrorText"]
               and "0.39.0 Live Task Mirror" in agent_tab["mirrorText"] and "fast mode" in agent_tab["mirrorText"],
               str(agent_tab.get("mirrorText", ""))[:200])

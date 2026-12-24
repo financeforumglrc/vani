@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.41.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.42.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -148,6 +148,15 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.42.0 (Auto-Deliver watcher — Arena search plan ke baad nayi downloaded file khud phone par pahunchti hai, Confirm click ki zaroorat nahi; site submit/download manual hi rehta hai terms ki wajah se)
+
+- **User request:** “Can we do some kind of a coding automation … fully automatic that you download the file and send to me.”
+- **Kya automatic hua:** `deskflow.auto_scan_pending_downloads()` + Worker daemon `_downloads_watch_loop` (har 2 s) — jab `arena_search_download` plan manual handoff par waiting hota hai, watcher aapke `Downloads` folder me task start ke baad bani **sabse nayi supported file** (PDF/Word/Excel/PPT/CSV/TXT/MD/ZIP) detect karta hai, handoff automatically confirm karta hai, file import karke **`Downloads\DeepPhone` (Phone Files tab) me deliver** karta hai + phone notification “File ready” + PC dashboard timeline/output. **Dashboard me Confirm dabane ki zaroorat nahi.**
+- **No duplicate/repeat:** completed flow dobara scan nahi hota; purani files (task start se pehle ki) ignore; `VANI_AUTO_DELIVER=0` se watcher off.
+- **Site boundary (honest):** LM Arena ke Agent Mode me prompt submit karna aur Download click karna **manual hi** rakha gaya hai (unke terms automated queries/submission restrict karte hain; anti-bot/Cloudflare bhi hai). Isliye “fully automatic” ka matlab ab: aap sirf ek baar Arena me prompt submit + Download karo → baaki **import + rename/SHA + phone delivery + notification + dashboard** sab automatic. Bina manual submit/download ke Arena ko chalane wala bot hum nahi bana rahe; agar aapke paas Arena ka **official API/enterprise permission** ho to uska adapter alag se wire kar sakte hain. Allowed alternative: Deep apne OpenCode Go/verified free model + Obscura/public web se **poora automatic research → PDF/Word/Excel → phone** bana sakta hai (batao to bana dein).
+- **Phone delivery:** file `Downloads\DeepPhone` me + notification; phone paired/reachable hona chahiye; abhi phone app **Files tab** se Download tap karna hota hai (auto-save into phone storage chahiye to APK update karna padega — poochha hai).
+- **Tests/verified:** `tests/test_deep_044.py` **19 tests** (added auto-deliver watcher test: old file ignored, new PDF auto-imported + delivered to phone folder + notification without Confirm click, no duplicate, `VANI_AUTO_DELIVER=0` off). Full offline suite **832 passed** in 193.93 s ? UI smoke **PASS** ? live E2E **89/89** (0 failed) ? live app **0.42.0 / portal-v23**, features 50/54, `deskflow.enabled=true`, 0 fatal/Traceback, phone `/api/ping` APK 0.32.3/19 ? APK unchanged 0.32.3 (19) 484,651 bytes.
 
 ## New in 0.41.0 (Fast local voice model + repeatable LM Arena search→download→phone delivery): `base` multilingual Whisper downloaded + local command listening ~1.3 s warm, LM Arena `lmarena.ai` recipe (prompt prepared → Agent Mode manual handoff → newest downloaded PDF/Word/Excel auto-import → phone Files tab + notification); Obscura v0.2.9 installed as external tool
 
@@ -2457,7 +2466,7 @@ selection actions, study mode, meeting answers, watchers and plugins alike.
   ignored `.env`.
 - OpenCode Go details: the pay-as-you-go endpoint (`https://opencode.ai/inference/openai/v1`) uses a separate
   Console balance and returns 402 for a Go key; override with `OPENCODE_BASE_URL` only if that is your plan. Every
-  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.41.0` User-Agent; reasoning
+  OpenCode request sends a stable `x-opencode-session` header and `Deep-Assistant/0.42.0` User-Agent; reasoning
   models get `reasoning_effort=low` and enough output tokens for short router answers.
 - SenseNova details: free public beta (`sensenova-6.9-flash`, `sensenova-6.8-flash-lite`). Thinking defaults to
   `high`, so Deep requests `reasoning_effort=low` for agent steps and `none` for short router/guard calls, and

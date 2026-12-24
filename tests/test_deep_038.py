@@ -1,9 +1,9 @@
-"""0.41.0 — QR pairing fix: Cloudflare Quick Tunnel hostnames can die while cloudflared is still alive.
+"""0.42.0 — QR pairing fix: Cloudflare Quick Tunnel hostnames can die while cloudflared is still alive.
 
 The dashboard used to keep offering the boot-time public HTTPS URL in its QR/link forever, so scanning the QR
 opened a dead host and the phone never paired. Now public URLs are re-verified (DNS + HTTPS /api/ping) on use,
 LAN is the primary QR (same Wi-Fi always works), a separate public QR only appears when the tunnel is healthy,
-and Restart remote access replaces a stale tunnel. Also version 0.41.0.
+and Restart remote access replaces a stale tunnel. Also version 0.42.0.
 """
 from __future__ import annotations
 
@@ -63,9 +63,9 @@ def _json(raw):
 
 
 def test_version_0344_and_installer():
-    assert vani.__version__ == "0.41.0" and providers.VERSION == "0.41.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.41.0"
-    assert '#define AppVersion "0.41.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
+    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
 
 
 def test_tunnel_refresh_health_detects_dead_quick_tunnel_and_recovers(monkeypatch):
@@ -168,7 +168,7 @@ def test_dashboard_qr_lan_primary_verified_public_and_restart(iso, monkeypatch):
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
         rem = data["remote"]
-        assert st == 200 and data["version"] == "0.41.0"
+        assert st == 200 and data["version"] == "0.42.0"
         assert rem["phone_url"] == lan
         assert rem["public_url"] == "" and rem["tunnel"]["health"] == "unreachable"
         assert rem["tunnel"]["public_pair_url"] == "" and "tail" not in rem["tunnel"]

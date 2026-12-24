@@ -1,4 +1,4 @@
-"""0.41.0 — MCP everywhere + connectors + named-tunnel wizard + verified vision clicks:
+"""0.42.0 — MCP everywhere + connectors + named-tunnel wizard + verified vision clicks:
 token connectors (Slack/Notion/GitHub/Telegram), tunnel named config files/status/endpoint, MCP server proxy tools
 (deep_mcp_servers/deep_mcp_call/deep_connector_list/deep_connector_call), vision_click verify wiring, 52 features,
 portal-v23."""
@@ -192,7 +192,7 @@ def test_portal_v18_connectors_named_tunnel_endpoint_and_version(iso, env_sandbo
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.41.0" and data["portal"] == "portal-v23"
+        assert st == 200 and data["version"] == "0.42.0" and data["portal"] == "portal-v23"
         assert len(data["features_detail"]) == 54 and len(features.FEATURES) == 54
         assert "connectors" in {f["id"] for f in data["features_detail"]}
         assert [c["id"] for c in data["connectors"]] == ["slack", "notion", "github", "telegram"]
@@ -230,7 +230,7 @@ def test_portal_v18_connectors_named_tunnel_endpoint_and_version(iso, env_sandbo
     call = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "deep_status", "arguments": {}}},
                              base="http://127.0.0.1:1")
     payload = json.loads(call["result"]["content"][0]["text"])
-    assert payload["features_total"] == 54 and payload["version"] == "0.41.0"
-    assert vani.__version__ == "0.41.0"
+    assert payload["features_total"] == 54 and payload["version"] == "0.42.0"
+    assert vani.__version__ == "0.42.0"
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"

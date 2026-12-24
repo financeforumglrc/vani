@@ -1682,6 +1682,51 @@ def run_esg_fixture(source_path: str, out_dir: str | Path, *, transcript: str | 
     return res
 
 
+_DL_EXTS = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".csv", ".pptx", ".ppt", ".txt", ".md", ".zip", ".rtf", ".odt"}
+
+
+def auto_scan_pending_downloads(downloads_dir=None) -> list[dict]:
+    """0.42.0: after an Arena search plan is waiting at its manual handoff, auto-detect the newly downloaded file in
+    Downloads, complete the handoff and deliver it to the phone Files tab — no Confirm click needed. Site submission
+    and Download click stay manual (Arena terms). Set VANI_AUTO_DELIVER=0 to turn this watcher off."""
+    import os as _os
+    if str(_os.environ.get("VANI_AUTO_DELIVER", "1")).strip().lower() in ("0", "false", "off", "no"):
+        return []
+    out: list[dict] = []
+    for rec in all_flows():
+        if rec.get("status") != "awaiting_confirmation":
+            continue
+        pend = rec.get("pending") or {}
+        if pend.get("kind") != "handoff" or rec.get("recipe_id") != "arena_search_download":
+            continue
+        params = rec.get("params") or {}
+        dl = Path(str(downloads_dir or params.get("downloads_dir") or
+                      (Path(_os.environ.get("USERPROFILE") or str(Path.home())) / "Downloads")))
+        since = float(params.get("since") or rec.get("created") or 0.0) - 5.0
+        cands = []
+        if dl.is_dir():
+            for p in dl.iterdir():
+                try:
+                    if (p.is_file() and p.suffix.lower() in _DL_EXTS and p.stat().st_size > 0
+                            and p.stat().st_mtime >= since):
+                        cands.append(p)
+                except OSError:
+                    continue
+        if not cands:
+            continue
+        newest = max(cands, key=lambda p: p.stat().st_mtime)
+        try:
+            resolve_handoff(rec["id"], confirmed=True, selected_file=str(newest))
+            res = run_flow(rec["id"], adapters=DefaultAdapters(fixture=False), fixture=False)
+            out.append({"id": rec["id"], "file": str(newest), "status": res.get("status"), "outputs": res.get("outputs") or {}})
+        except ForegroundBusy:
+            continue
+        except Exception as e:
+            _event(rec, pend.get("step_id"), "auto_deliver_error", f"{type(e).__name__}: {str(e)[:160]}")
+            _save(rec)
+    return out
+
+
 def handle_text(text: str, *, agent=None, worker=None, quiet: bool = False, source: str = "typed") -> dict:
     """Entry-point helper for typed/voice paths. Returns {handled, answer, quiet, action}."""
     r = route(text)

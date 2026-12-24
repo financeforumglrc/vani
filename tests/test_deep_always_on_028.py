@@ -122,10 +122,10 @@ def test_launch_detached_builds_wmi_command_and_reports_result(monkeypatch, tmp_
 
 
 def test_version_bumped_028():
-    assert vani.__version__ == "0.41.0" and providers.VERSION == "0.41.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.41.0"
+    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
     iss = Path("installer/vani.iss").read_text(encoding="utf-8")
-    assert '#define AppVersion "0.41.0"' in iss
+    assert '#define AppVersion "0.42.0"' in iss
     # APK stays 0.32.3 (code 8) — phone app unchanged in this release
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -146,7 +146,7 @@ def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, mon
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.41.0" and data["portal"] == "portal-v23"
+        assert st == 200 and data["version"] == "0.42.0" and data["portal"] == "portal-v23"
         ao = data["always_on"]
         assert ao["autostart"] is False and ao["matches_current"] is False and ao["expected_args"] == "-m vani --supervise"
         assert "background" in ao["method"].lower() or "startup" in ao["method"].lower()

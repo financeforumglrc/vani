@@ -1,4 +1,4 @@
-"""0.41.0 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
+"""0.42.0 — Phone Live Watch: phone streams its screen to the PC (ScreenStreamer + /api/phone/screen*), PC keeps
 watching when the user asks ("phone ki screen dekhta raho") until stopped, live viewer card on the dashboard Phone tab
 (portal-v23) with auto-switch, phone voice/quick-panel/Agent-tab start-stop, APK 0.32.3 (code 11)."""
 from __future__ import annotations
@@ -60,9 +60,9 @@ def _http(base, path, method="GET", data=None, token=None, timeout=15):
 
 
 def test_version_034_and_apk_030_metadata():
-    assert vani.__version__ == "0.41.0" and providers.VERSION == "0.41.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.41.0"
-    assert '#define AppVersion "0.41.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.42.0" and providers.VERSION == "0.42.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.42.0"
+    assert '#define AppVersion "0.42.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.32.3" and meta["versionCode"] == "19"
@@ -260,7 +260,7 @@ def test_live_portal_phone_screen_watch_end_to_end(iso):
     try:
         st, raw, _ = _http(lbase, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.41.0" and data["portal"] == "portal-v23"
+        assert st == 200 and data["version"] == "0.42.0" and data["portal"] == "portal-v23"
         sw = data["remote"]["phone"]["screen_watch"]
         assert sw["watch"] is False and sw["frames"] == 0 and sw["open_seq"] == 0
         assert live._STATE.get("last_client", 0) > 0

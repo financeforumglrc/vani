@@ -1230,6 +1230,12 @@ class Worker(threading.Thread):
             threading.Thread(target=self._trigger_loop, daemon=True, name="deep-triggers").start()
         except Exception as e:
             print(f"[triggers] {e}")
+        try:  # 0.42.0: auto-deliver new downloaded files from pending Arena tasks to the phone Files tab
+            if str(os.environ.get("VANI_AUTO_DELIVER", "1")).strip().lower() not in ("0", "false", "off", "no"):
+                threading.Thread(target=self._downloads_watch_loop, daemon=True,
+                                 name="deep-downloads-watch").start()
+        except Exception as e:
+            print(f"[deliver] watcher start: {type(e).__name__}: {str(e)[:120]}")
         try:
             from . import coding
             self._coding_reader = (lambda: coding.read_coding_window())
@@ -1615,6 +1621,25 @@ class Worker(threading.Thread):
             return "Nothing to send."
         self.jobs.put(("text", text))
         return f"Queued for Deep: {text[:100]}"
+
+    def _downloads_watch_loop(self) -> None:
+        """0.42.0: auto-deliver newly downloaded Arena files to the phone (manual site handoff stays manual)."""
+        stop = getattr(self, "_bg_stop", None)
+        while stop is not None and not stop.is_set():
+            try:
+                from . import deskflow
+                if deskflow.enabled():
+                    for r in deskflow.auto_scan_pending_downloads() or []:
+                        name = Path(str(r.get("file") or "")).name
+                        print(f"[deliver] auto-delivered {name} -> {r.get('status')}")
+                        if r.get("status") == "completed" and name:
+                            try:
+                                self.bridge.answer.emit(f"File phone par bhej diya: {name} (Deep Phone → Files tab).")
+                            except Exception:
+                                pass
+            except Exception as e:
+                print(f"[deliver] watcher error: {type(e).__name__}: {str(e)[:120]}")
+            stop.wait(2.0)
 
     def _trigger_loop(self) -> None:
         stop = getattr(self, "_bg_stop", None)

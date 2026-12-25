@@ -126,6 +126,13 @@
             android:name=".UpdateResultReceiver"
             android:exported="false" />
         <!-- 0.44.0: read-only provider for files auto-saved in app storage on Android 8-9 (API 24-28) -->
+        <activity
+            android:name=".OfflineActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+        <receiver
+            android:name=".OfflineAlarmReceiver"
+            android:exported="false" />
         <provider
             android:name=".DeepFileProvider"
             android:authorities="com.deep.phone.files"

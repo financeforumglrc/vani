@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     static final String K_BASE = "base_url";
     static final String K_TOKEN = "token";
     static final String K_SHARE = "pending_share";
+    static final String K_OFFLINE_MODE = "offline_mode";  // 0.47.0: manual offline/standalone mode
     private static final int REQ_VOICE = 51;
     private static final int REQ_NOTIF = 52;
     private static final int REQ_UNLOCK = 53;
@@ -68,6 +69,14 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(K_OFFLINE_MODE, false)) {  // 0.47.0: Deep Phone Offline Mode (no PC/network needed)
+            try {
+                startActivity(new Intent(this, OfflineActivity.class));
+                finish();
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
         Window w = getWindow();
         w.setStatusBarColor(Color.parseColor("#0f1729"));
         w.setNavigationBarColor(Color.parseColor("#0b1220"));
@@ -873,6 +882,26 @@ public class MainActivity extends Activity {
                 }
             }, 4000);
             return box[0].toString();
+        }
+
+        // ---------------- 0.47.0: Dual-mode Deep Phone — switch to Offline/Standalone mode ----------------
+        @JavascriptInterface
+        public boolean openOfflineMode() {
+            try {
+                prefs.edit().putBoolean(K_OFFLINE_MODE, true).apply();
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        try {
+                            startActivity(new Intent(MainActivity.this, OfflineActivity.class));
+                            finish();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+                return true;
+            } catch (Throwable e) {
+                return false;
+            }
         }
 
         // ---------------- 0.46.0: 24x7 sync toggle, sync diagnostics, app lock ----------------

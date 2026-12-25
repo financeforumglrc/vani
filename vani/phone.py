@@ -889,6 +889,10 @@ body.fs-mode .screenhint{display:none!important}
    <section class="card"><h2>Guardrails</h2><div class="muted small">Banking / UPI / password-manager apps hard-blocked. Send, post, comment, delete, call, pay, buy, submit, install jaise actions par confirm poochha jata hai — aap "haan" bolo ya wahi command dobara bolo (2 baar) = send it. Payment/OTP/PIN hamesha aap khud karo. Screenshots sirf memory me — save nahi hote. Reels me "like karo", "save karo", "skip ads", "slow/fast" bhi bol sakte ho; "Settings kholo aur Network &amp; internet tap karo" jaise 2-3 step ke flows aur "YouTube par &lt;query&gt; search karo" / "&lt;site&gt;.com kholo" deep links bhi chalte hain. ⚡ Fast local mode (PC ke bina, phone par hi instant): open app, back/home/recents, scroll (N baar), tap text, type, "screen padho", "reels chalao 5 baar" (jaldi/fast bolo to aur fast), aur game combos — "tap 540 1200 20 times", "swipe 540 1700 540 500 180 10 times", "tap 540 1200; wait 300; swipe 500 1500 500 500 180". 🎮 Game loops (0.33): kisi bhi combo ko "loop 100 times: …" / "loop: … for 60 minutes" / "… 1 ghante tak karo" / "loop: … jab tak main na rokun" se ghanton chalate raho (bubble tap ya notification → Stop se rukta hai); "reels chalao 1 ghanta" bhi. Notification par tap karo → ⚡ quick features panel (Bolo, 🎯 Game tap picker, ▶ Last macro chalte raho, ⏱ Last macro 1 ghanta, Stop). Tap picker me game ke buttons par order me tap karke Done dabao — macro save hoke loop ke liye ready. Bubble ko drag karo to iPhone punch-hole jaisa dikhega; chhodne par side ya upar-center (Dynamic Island style) me dock ho jata hai. 📺 Phone live watch (0.34): PC se bolo "phone ki screen dekhta raho" (ya phone par "Screen PC ko bhejo" / notification quick panel) → PC dashboard ke Phone tab par phone ki screen live aati hai (~1 frame/sec, sirf memory me); "phone ki screen dekhna band karo" / panel Stop se band. Deep app 0.30.0+ chahiye. 🎮 Game auto-play (0.34.2): pehle 🎯 Game tap picker se game ke buttons record karo; phir bolo "game khelo" / "Clash Royale khelo 1 ghanta" / "auto play karo" → phone par hi fast loop (PC/LLM ke bina) jab tak stop na karo; "badbada mat" bolo to bilkul chup. PC brain ab step-by-step nahi bolta — sirf final line.</div></section>
   </div>
   <div class="panel" id="pane-more" data-pane="more">
+   <section class="card"><h2>Offline Mode (Standalone)</h2><div class="muted small">PC/network ke bina Deep Phone ka apna offline home: quick actions (apps/settings/torch/alarm/timer), notes, reminders, saved files Preview/Share, offline voice. PC Connected features wapas laane ke liye Offline home me “PC Mode” dabao.</div>
+    <div class="row" style="margin-top:6px"><button id="offlineModeBtn" class="good small" style="display:none">Switch to Offline Mode</button></div>
+    <div id="offlineMsg" class="muted tiny" style="margin-top:4px"></div>
+   </section>
    <section class="card"><h2>App lock</h2><div class="muted small" id="lockStatus">—</div>
     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="lockPin" type="password" inputmode="numeric" placeholder="4–8 digit PIN" style="max-width:150px" autocomplete="off"><button id="lockSet" class="good small">Set / Change PIN</button><button id="lockClear" class="gray small">Remove lock</button></div>
     <div id="lockMsg" class="muted tiny" style="margin-top:4px"></div>
@@ -1237,6 +1241,10 @@ if($('lockClear'))$('lockClear').onclick=()=>{
  try{const ok=window.DeepApp.clearAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock hata diya.',true);}else say('lockMsg','PIN galat hai — lock nahi hata.',false);renderLockUi();}catch(e){say('lockMsg','Remove fail: '+e,false)}
 };
 try{renderLockUi();}catch(e){}
+if($('offlineModeBtn')){
+ if(window.DeepApp&&window.DeepApp.openOfflineMode){$('offlineModeBtn').style.display='inline-flex';$('offlineModeBtn').onclick=()=>{try{const ok=window.DeepApp.openOfflineMode();if(!ok)say('offlineMsg','Offline mode open nahi hua.',false);}catch(e){say('offlineMsg','Offline mode fail: '+e,false)}};}
+ else{$('offlineMsg').textContent='Offline Mode ke liye native APK 0.36.0+ chahiye.';}
+}
 if($('fileUpload'))$('fileUpload').onclick=async()=>{
  const f=$('fileInput')&&$('fileInput').files[0];
  if(!f){say('fileMsg','Pehle file select karo.',false);return}

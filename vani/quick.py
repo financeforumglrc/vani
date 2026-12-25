@@ -742,6 +742,18 @@ def _parse_docops(t: str):
     m = re.fullmatch(r"(?:decrypt|unlock)\s+file\s+(?:\"([^\"]+)\"|'([^']+)'|(.+))", s, re.I)
     if m:
         return "securefile", ("decrypt", (m[1] or m[2] or m[3] or "").strip(), None)
+    if re.fullmatch(r"(?:ai\s+)?brain\s+status", s, re.I):
+        return "ai_brain", ("status", None)
+    if re.fullmatch(r"(?:offline\s+mode\s+on|offline\s+karo|sirf\s+offline\s+chalao|switch\s+offline)", s, re.I):
+        return "ai_brain", ("offline", None)
+    if re.fullmatch(r"(?:offline\s+mode\s+off|offline\s+band\s+karo|online\s+mode|auto\s+brain)", s, re.I):
+        return "ai_brain", ("auto", None)
+    if re.fullmatch(r"(?:free\s+brain(?:\s+only)?|sirf\s+free\s+keys?\s+se\s+chalao|free\s+keys?\s+only)", s, re.I):
+        return "ai_brain", ("free", None)
+    if re.fullmatch(r"(?:complex\s+tasks?\s+(?:deepseek\s+se|ke\s+liye\s+deepseek)|always\s+deepseek|deepseek\s+mode)(?:\s+(?:karo|chalao|use\s+karo|on\s+karo))?", s, re.I):
+        return "ai_brain", ("strong", None)
+    if re.fullmatch(r"(?:multi[- ]?agent|multi\s+agent\s+system)?\s*(?:on\s+karo|chalu\s+karo|band\s+karo|off\s+karo)", s, re.I) and "agent" in s:
+        return "ai_brain", ("multi_on" if re.search(r"on\s+karo|chalu", s) else "multi_off", None)
     return None
 
 
@@ -1520,6 +1532,17 @@ def run(plan, agent):
         path = data[1] if len(data) > 1 else ""
         res = secure_store.encrypt_path(path) if act == "encrypt" else secure_store.decrypt_path(path)
         return str(res.get("message") or res.get("error") or "secure file fail")
+    if kind == "ai_brain":
+        from . import brain
+        act = data[0] if data else "status"
+        if act in ("auto", "strong", "free", "offline"):
+            cfg = brain.save({"mode": act})
+            return f"AI Brain mode → {cfg['mode']}. " + brain.summary(cfg)
+        if act == "multi_on":
+            cfg = brain.save({"multi_agent": True}); return "Multi-agent team ON. " + brain.summary(cfg)
+        if act == "multi_off":
+            cfg = brain.save({"multi_agent": False}); return "Multi-agent team OFF (single agent). " + brain.summary(cfg)
+        return brain.summary()
     if kind == "activity_stats":
         from . import activity_stats
         return activity_stats.text()

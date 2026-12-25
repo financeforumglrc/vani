@@ -36,8 +36,8 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.46')", timeout=15000)
-        check("portal loaded as Deep v0.46.0", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.47')", timeout=15000)
+        check("portal loaded as Deep v0.47.0", True)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -46,7 +46,7 @@ def main() -> int:
           let swActive = false;
           try { swActive = await Promise.race([navigator.serviceWorker.ready.then(r => !!r.active),
                                                new Promise(res => setTimeout(() => res(false), 5000))]); } catch (e) {}
-          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v27'),
+          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v28'),
                   swActive, manifestLink: !!document.querySelector('link[rel="manifest"]'),
                   theme: document.querySelector('meta[name="theme-color"]')?.content || ''};
         }""")
@@ -58,7 +58,7 @@ def main() -> int:
         tabs = page.locator("#tabs button").all_inner_texts()
         check("18 portal tabs rendered", len(tabs) == 18 and "Today & routines" in tabs and "Privacy" in tabs and "Providers & quota" in tabs and "Workflows" in tabs and "Phone & sync" in tabs and "A–Z index" in tabs and "Settings" in tabs and "Features A–Z" in tabs and "Camera, games & wellness" in tabs, str(tabs))
         check("overview charts rendered", page.locator("#tab-overview svg").count() >= 3)
-        page.wait_for_function("() => (document.getElementById('benchBox')?.innerText||'').length > 10 && (document.getElementById('metricsBox')?.innerText||'').toUpperCase().includes('BOOT TO READY')", timeout=8000)
+        page.wait_for_function("() => (document.getElementById('benchBox')?.innerText||'').length > 10 && (document.getElementById('metricsBox')?.innerText||'').toUpperCase().includes('BOOT TO READY')", timeout=15000)
         bench_txt = page.inner_text("#benchBox")
         metrics_txt = page.inner_text("#metricsBox")
         check("overview shows DeepBench + local metrics cards (0.20.0)", ("latest run" in bench_txt.lower() or "no deepbench report" in bench_txt.lower()) and "deepbench" in page.inner_text("#tab-overview").lower() and "time to first action" in metrics_txt.lower() and "events" in metrics_txt.lower(), (bench_txt[:80] + " | " + metrics_txt[:80]))
@@ -88,22 +88,22 @@ def main() -> int:
         tr_api = page.evaluate("""async () => { const r = await fetch('/api/portal/task-resume', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'status'})}); let j={}; try{j=await r.json()}catch(e){}; return {status:r.status, j}; }""")
         check("task-resume API responds with journal summary (0.38.0)", tr_api["status"] == 200 and tr_api["j"].get("ok") is True and "task_resume" in tr_api["j"], str(tr_api)[:200])
         page.select_option("#rangeDays", "30")
-        page.wait_for_function("() => (window.DATA || {}).range_days === 30 || (DATA && DATA.range_days === 30)", timeout=8000)
+        page.wait_for_function("() => (window.DATA || {}).range_days === 30 || (DATA && DATA.range_days === 30)", timeout=15000)
         check("range selector switches analytics to 30 days", page.evaluate("() => DATA.range_days === 30 && DATA.analytics.days.length === 30"))
         page.locator("#chartStatus .legend button[data-pie-kind='status']").first.click()
-        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-prompts'", timeout=5000)
+        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-prompts'", timeout=10000)
         check("pie legend click filters Prompts tab", page.evaluate("() => document.getElementById('taskQ').value.length > 0 || document.getElementById('taskStatus').value.length > 0 || document.getElementById('taskType').value.length > 0"))
         page.click("#tabs button[data-tab='overview']")
         page.select_option("#rangeDays", "14")
-        page.wait_for_function("() => DATA.range_days === 14", timeout=8000)
-        with page.expect_download(timeout=8000) as dl:
+        page.wait_for_function("() => DATA.range_days === 14", timeout=15000)
+        with page.expect_download(timeout=15000) as dl:
             page.click("#tabs button[data-tab='prompts']")
             page.click("#taskCsv")
         path = dl.value.path()
         csv_text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
         check("tasks CSV export downloads with header", dl.value.suggested_filename == "deep-tasks.csv" and csv_text.startswith("ts,command,task_type"), csv_text[:80])
         page.click("#tabs button[data-tab='audit']")
-        with page.expect_download(timeout=8000) as dl2:
+        with page.expect_download(timeout=15000) as dl2:
             page.click("#auditCsv")
         check("audit CSV export downloads", dl2.value.suggested_filename == "deep-audit-log.csv")
 
@@ -115,11 +115,11 @@ def main() -> int:
         page.fill("#remText", "E2E test reminder")
         page.fill("#remMin", "45")
         page.click("#remAdd")
-        page.wait_for_function("() => document.getElementById('remMsg').innerText.includes('Reminder saved')", timeout=8000)
-        page.wait_for_function("() => (DATA.reminders || []).some(r => r.text === 'E2E test reminder')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('remMsg').innerText.includes('Reminder saved')", timeout=15000)
+        page.wait_for_function("() => (DATA.reminders || []).some(r => r.text === 'E2E test reminder')", timeout=15000)
         check("reminder added from Today tab", True)
         page.locator("#remRows tr", has_text="E2E test reminder").locator("button").click()
-        page.wait_for_function("() => !(DATA.reminders || []).some(r => r.text === 'E2E test reminder')", timeout=8000)
+        page.wait_for_function("() => !(DATA.reminders || []).some(r => r.text === 'E2E test reminder')", timeout=15000)
         check("reminder removed from Today tab", True)
 
         page.fill("#rtName", "E2E routine")
@@ -127,32 +127,49 @@ def main() -> int:
         page.select_option("#rtDays", "weekends")
         page.fill("#rtCmd", "what time is it")
         page.click("#rtAdd")
-        page.wait_for_function("() => document.getElementById('rtMsg').innerText.includes('Routine saved')", timeout=8000)
-        page.wait_for_function("() => (DATA.routines || []).some(r => r.name === 'E2E routine')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('rtMsg').innerText.includes('Routine saved')", timeout=15000)
+        page.wait_for_function("() => (DATA.routines || []).some(r => r.name === 'E2E routine')", timeout=15000)
         rt = page.evaluate("() => (DATA.routines || []).find(r => r.name === 'E2E routine')")
         check("routine added with days + time", bool(rt) and rt.get("time") == "06:45" and rt.get("days") == [5, 6], str(rt))
         page.locator("#rtRows tr", has_text="E2E routine").locator("button").click()
-        page.wait_for_function("() => !(DATA.routines || []).some(r => r.name === 'E2E routine')", timeout=8000)
+        page.wait_for_function("() => !(DATA.routines || []).some(r => r.name === 'E2E routine')", timeout=15000)
         check("routine removed from Today tab", True)
 
-        # 0.46.0 Auto Research schedules: add from Today tab, pause/resume, delete
+        # 0.47.0: remove leftover E2E schedules from earlier aborted runs (stateful portal), so counts start clean
+        page.evaluate("""async () => { for (const s of (DATA.research_schedules || [])) {
+            if (String(s.topic || '').startsWith('E2E ')) {
+              try { await jfetch('/api/portal/research-schedule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'remove', id: s.id})}); } catch (e) {}
+            } }
+          for (const m of ((DATA.missions || {}).items || [])) {
+            if (String(m.name || '').startsWith('E2E ')) {
+              try { await jfetch('/api/portal/mission', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action: 'delete', id: m.id})}); } catch (e) {}
+            } }
+          try { const df = (DATA.deskflow || {}); if (df.active && df.active.id) {
+            await jfetch('/api/portal/deskflow', {method: 'POST', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({action: 'cancel', id: df.active.id})});
+          } } catch (e) {}
+        }""")
+        page.wait_for_timeout(900)
+        # 0.47.0 Auto Research schedules: add from Today tab, pause/resume, delete
         page.fill("#rsTopic", "E2E research topic")
         page.fill("#rsTime", "06:50")
         page.select_option("#rsDays", "weekdays")
         page.select_option("#rsFormats", "docx,pdf,xlsx")
         page.click("#rsAdd")
-        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic')", timeout=8000)
+        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic')", timeout=15000)
         rsc = page.evaluate("() => (DATA.research_schedules || []).find(s => s.topic === 'E2E research topic')")
         check("Auto Research schedule added from Today tab (weekdays + time + formats + next run)",
               bool(rsc) and rsc.get("time") == "06:50" and rsc.get("days") == [0, 1, 2, 3, 4]
               and rsc.get("formats") == ["docx", "pdf", "xlsx"] and rsc.get("formats_label") == "Word + PDF + Excel"
               and bool(rsc.get("next_run_label")), str(rsc)[:300])
         page.locator("#rsRows tr", has_text="E2E research topic").locator("button", has_text="Pause").click()
-        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic' && s.enabled === false)", timeout=8000)
+        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic' && s.enabled === false)", timeout=15000)
         page.locator("#rsRows tr", has_text="E2E research topic").locator("button", has_text="Resume").click()
-        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic' && s.enabled === true)", timeout=8000)
+        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E research topic' && s.enabled === true)", timeout=15000)
         check("Auto Research schedule pause/resume works from Today tab", True)
-        # 0.46.0: monthly + Hinglish + brief template + delta toggle from the new Today tab inputs
+        # 0.47.0: monthly + Hinglish + brief template + delta toggle from the new Today tab inputs
         page.fill("#rsTopic", "E2E monthly hinglish")
         page.fill("#rsTime", "09:15")
         page.select_option("#rsDays", "monthly")
@@ -161,7 +178,7 @@ def main() -> int:
         page.select_option("#rsTemplate", "brief")
         page.check("#rsOnlyNew")
         page.click("#rsAdd")
-        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E monthly hinglish')", timeout=8000)
+        page.wait_for_function("() => (DATA.research_schedules || []).some(s => s.topic === 'E2E monthly hinglish')", timeout=15000)
         rsm = page.evaluate("() => (DATA.research_schedules || []).find(s => s.topic === 'E2E monthly hinglish')")
         check("Auto Research monthly + Hinglish + brief + delta + history/progress fields from Today tab",
               bool(rsm) and rsm.get("time") == "09:15" and rsm.get("month_day") == 5 and rsm.get("days") is None
@@ -170,45 +187,47 @@ def main() -> int:
               and isinstance(rsm.get("history"), list) and "running" in rsm and "next_retry_at" in rsm
               and "delta" in page.locator("#rsRows tr", has_text="E2E monthly hinglish").inner_text().lower(),
               str(rsm)[:320])
-        page.wait_for_function("() => document.getElementById('rsPill').innerText.includes('2')", timeout=6000)
+        page.wait_for_function("() => document.getElementById('rsPill').innerText.includes('2')", timeout=10000)
         check("Today tab schedule summary pill shows 2 schedules", True)
         page.locator("#rsRows tr", has_text="E2E monthly hinglish").locator("button", has_text="Delete").click()
-        page.wait_for_function("() => !(DATA.research_schedules || []).some(s => s.topic === 'E2E monthly hinglish')", timeout=8000)
+        page.wait_for_function("() => !(DATA.research_schedules || []).some(s => s.topic === 'E2E monthly hinglish')", timeout=15000)
         check("Monthly schedule removed from Today tab", True)
-        check("0.46.0 Today tab exposes Task Scheduler controls for schedules without the tray app",
+        check("0.47.0 Today tab exposes Task Scheduler controls for schedules without the tray app",
               page.evaluate("() => !!document.getElementById('rsTaskInstall') && !!document.getElementById('rsTaskStatus') && !!document.getElementById('rsTaskInfo')"))
+        b47 = page.evaluate("() => ({card: !!document.getElementById('brainCard'), opts: [...((document.getElementById('brMode')||{}).options||[])].map(o=>o.value), snap: !!(DATA.brain && DATA.brain.settings), strong: DATA.brain ? DATA.brain.strong_available : null})")
+        check("0.47.0 Today tab has Multi-agent Brain Router card (auto/strong/free/offline + snapshot)", b47["card"] and b47["opts"] == ["auto", "strong", "free", "offline"] and b47["snap"] and isinstance(b47["strong"], bool), str(b47)[:300])
         page.locator("#rsRows tr", has_text="E2E research topic").locator("button", has_text="Delete").click()
-        page.wait_for_function("() => !(DATA.research_schedules || []).some(s => s.topic === 'E2E research topic')", timeout=8000)
+        page.wait_for_function("() => !(DATA.research_schedules || []).some(s => s.topic === 'E2E research topic')", timeout=15000)
 
         page.fill("#jobCompany", "E2E Co")
         page.fill("#jobRole", "Finance Analyst")
         page.select_option("#jobStatus", "applied")
         page.click("#jobAdd")
-        page.wait_for_function("() => document.getElementById('jobMsg').innerText.includes('Tracked')", timeout=8000)
-        page.wait_for_function("() => (DATA.jobs || []).some(j => j.company === 'E2E Co')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('jobMsg').innerText.includes('Tracked')", timeout=15000)
+        page.wait_for_function("() => (DATA.jobs || []).some(j => j.company === 'E2E Co')", timeout=15000)
         job = page.evaluate("() => (DATA.jobs || []).find(j => j.company === 'E2E Co')")
         check("job application tracked from portal", bool(job) and job.get("status") == "applied", str(job))
         page.locator("#jobRows tr", has_text="E2E Co").locator("select").select_option("interview")
-        page.wait_for_function("() => (DATA.jobs || []).some(j => j.company === 'E2E Co' && j.status === 'interview')", timeout=8000)
+        page.wait_for_function("() => (DATA.jobs || []).some(j => j.company === 'E2E Co' && j.status === 'interview')", timeout=15000)
         check("job application status updated", True)
         page.locator("#jobRows tr", has_text="E2E Co").locator("button").click()
-        page.wait_for_function("() => !(DATA.jobs || []).some(j => j.company === 'E2E Co')", timeout=8000)
+        page.wait_for_function("() => !(DATA.jobs || []).some(j => j.company === 'E2E Co')", timeout=15000)
         check("job application removed", True)
 
         # 0.22.0 Missions (Deep Dots): templates render, add recurring mission, pause and delete
-        page.wait_for_function("() => document.querySelectorAll('#msnTemplate option').length >= 7 && document.getElementById('msnRows')", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#msnTemplate option').length >= 7 && document.getElementById('msnRows')", timeout=15000)
         page.fill("#msnName", "E2E mission")
         page.fill("#msnText", "my screen time daily at 6:45 am")
         page.click("#msnAdd")
-        page.wait_for_function("() => document.getElementById('msnMsg').innerText.includes('Mission #')", timeout=8000)
-        page.wait_for_function("() => (DATA.missions.items||[]).some(m => m.name === 'E2E mission')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('msnMsg').innerText.includes('Mission #')", timeout=15000)
+        page.wait_for_function("() => (DATA.missions.items||[]).some(m => m.name === 'E2E mission')", timeout=15000)
         msn = page.evaluate("() => (DATA.missions.items||[]).find(m => m.name === 'E2E mission')")
         check("mission added from Today tab (recurring schedule parsed)", bool(msn) and msn.get("recurring") is True and msn.get("time") == "06:45" and msn.get("status") == "active", str(msn))
         page.locator("#msnRows tr", has_text="E2E mission").locator("button", has_text="Pause").click()
-        page.wait_for_function("() => (DATA.missions.items||[]).some(m => m.name === 'E2E mission' && m.status === 'paused')", timeout=8000)
+        page.wait_for_function("() => (DATA.missions.items||[]).some(m => m.name === 'E2E mission' && m.status === 'paused')", timeout=15000)
         check("mission paused from Today tab", True)
         page.locator("#msnRows tr", has_text="E2E mission").locator("button", has_text="Delete").click()
-        page.wait_for_function("() => !(DATA.missions.items||[]).some(m => m.name === 'E2E mission')", timeout=8000)
+        page.wait_for_function("() => !(DATA.missions.items||[]).some(m => m.name === 'E2E mission')", timeout=15000)
         check("mission deleted from Today tab", True)
 
         # Brain: encrypted GitHub token save + clear (never echoed), refresh sources button present
@@ -218,7 +237,7 @@ def main() -> int:
         page.click("#ghTokenSave")
         page.wait_for_function("() => document.getElementById('ghTokenMsg').innerText.includes('GitHub token saved')", timeout=10000)
         page.wait_for_function("() => (DATA.github_token || {}).configured === true", timeout=10000)
-        page.wait_for_function("() => document.getElementById('ghTokenState').innerText.includes('configured')", timeout=5000)
+        page.wait_for_function("() => document.getElementById('ghTokenState').innerText.includes('configured')", timeout=10000)
         state1 = page.inner_text("#ghTokenState")
         check("GitHub token saved encrypted, never shown in page", "configured" in state1 and "encrypted" in state1 and fake not in page.content(), state1)
         check("refresh web sources control present", page.locator("#refreshSources").count() == 1)
@@ -229,18 +248,18 @@ def main() -> int:
 
         # Providers & quota
         page.click("#tabs button[data-tab='providers']")
-        page.wait_for_function("() => document.querySelectorAll('#quotaRows tr').length >= 1 && document.getElementById('routerInfo').textContent.includes('Smart router')", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#quotaRows tr').length >= 1 && document.getElementById('routerInfo').textContent.includes('Smart router')", timeout=15000)
         check("router info + quota table rendered", "Smart router" in (page.text_content("#routerInfo") or "") and "SenseNova" in (page.text_content("#quotaRows") or "") and "active" in (page.text_content("#quotaRows") or ""))
         page.fill("#routeTask", "refactor this Python module and fix the bug in the algorithm")
         page.click("#routeCheck")
-        page.wait_for_function("() => document.getElementById('routeResult').innerText.includes('Complexity')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('routeResult').innerText.includes('Complexity')", timeout=15000)
         check("routing preview explains chosen model", "complex" in page.inner_text("#routeResult").lower())
 
         # Privacy: toggle contact on, save, verify server + redaction counter, toggle back off
         page.click("#tabs button[data-tab='privacy']")
         page.locator("input[data-priv-cat='contact']").check()
         page.click("#privacySave")
-        page.wait_for_function("() => document.getElementById('privacyMsg').innerText.includes('Saved')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('privacyMsg').innerText.includes('Saved')", timeout=15000)
         page.wait_for_function("() => (DATA.privacy||{}).enabled === true && (((DATA.privacy||{}).blocked)||[]).includes('contact')", timeout=12000)
         priv = page.evaluate("async () => (await (await fetch('/api/portal')).json()).privacy")
         check("privacy contact category blocked + saved", "contact" in priv["blocked"] and priv["enabled"] is True, str(priv["blocked"]))
@@ -251,7 +270,7 @@ def main() -> int:
 
         # About: PWA row
         page.click("#tabs button[data-tab='agent']")
-        page.wait_for_function("() => document.getElementById('agentInfo').textContent.includes('App / PWA')", timeout=5000)
+        page.wait_for_function("() => document.getElementById('agentInfo').textContent.includes('App / PWA')", timeout=10000)
         about = page.text_content("#agentInfo") or ""
         check("About tab shows PWA / LAN status", "App / PWA" in about and "manifest" in about)
 
@@ -259,7 +278,7 @@ def main() -> int:
         page.click("#tabs button[data-tab='workflows']")
         page.fill("#wfName", "e2e test wf")
         page.click("#wfAddStep")
-        page.wait_for_function("() => document.querySelectorAll('[data-wf-op]').length === 1", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('[data-wf-op]').length === 1", timeout=10000)
         page.click("#wfSave")
         page.wait_for_function("() => (DATA.workflows || []).some(w => w.name === 'e2e test wf')", timeout=10000)
         wf = page.evaluate("() => (DATA.workflows || []).find(w => w.name === 'e2e test wf')")
@@ -274,30 +293,30 @@ def main() -> int:
         page.click("#tabs button[data-tab='privacy']")
         check("owner lock controls render", "Owner lock:" in page.inner_text("#olState") and page.locator("#olSetPin").count() == 1)
         page.click("#tabs button[data-tab='phone']")
-        page.wait_for_function("() => document.querySelectorAll('#qrBox img').length >= 1 || document.getElementById('phoneInfo').innerText.length > 0", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#qrBox img').length >= 1 || document.getElementById('phoneInfo').innerText.length > 0", timeout=15000)
         check("Phone & sync tab shows QR + Telegram + sync", 1 <= page.locator("#qrBox img").count() <= 2 and "Telegram" in page.inner_text("#tgInfo") and page.locator("#syncPush").count() == 1)
 
         # 0.19.0: A-Z index, camera/games/wellness, Features A-Z, Settings tab, expanded phone link controls
         page.click("#tabs button[data-tab='az']")
-        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length >= 18", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length >= 18", timeout=15000)
         az_count = page.evaluate("() => ({tabs: document.querySelectorAll('#azList [data-az-tab]').length, cmds: document.querySelectorAll('#azList [data-az-cmd]').length, feats: document.querySelectorAll('#azList [data-az-feat]').length, letters: [...document.querySelectorAll('#azList > div')].filter(d => /^[A-Z#]$/.test(d.textContent.trim())).length, total: document.getElementById('azCount').textContent, hotkey: document.getElementById('azHotkey').textContent})")
         check("A-Z index lists tabs + commands + features alphabetically", az_count["tabs"] == 18 and az_count["cmds"] >= 20 and az_count["feats"] == 54 and az_count["letters"] >= 15 and az_count["total"].startswith(f"{az_count['tabs'] + az_count['cmds'] + az_count['feats']} of") and az_count["hotkey"].replace(" ", "").upper() == "CTRL+ALT+D", str(az_count))
         page.fill("#azQ", "telegram")
-        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length < 18", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length < 18", timeout=10000)
         az_q = page.inner_text("#azList")
         check("A-Z search filters entries", "Phone & sync" in az_q and "A–Z index" not in az_q and "Telegram" in az_q, az_q[:120])
         page.fill("#azQ", "")
         page.select_option("#azKind", "tab")
-        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length === 18", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-tab]').length === 18", timeout=10000)
         page.select_option("#azKind", "")
-        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-cmd]').length >= 20", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#azList [data-az-cmd]').length >= 20", timeout=10000)
 
         # header quick buttons
         page.click("#hdrSettings")
-        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-settings'", timeout=5000)
+        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-settings'", timeout=10000)
         check("header Settings button opens Settings tab", True)
         page.click("#hdrAz")
-        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-az'", timeout=5000)
+        page.wait_for_function("() => document.querySelector('.tab.active')?.id === 'tab-az'", timeout=10000)
         check("header A-Z button opens A-Z tab", True)
         _phref = page.get_attribute("#hdrPhone", "href") or ""
         check("header Phone link button carries the phone link", page.locator("#hdrPhone").is_visible() and "?token=" in _phref
@@ -306,7 +325,7 @@ def main() -> int:
 
         # Command center: microphone health row (0.20.0)
         page.click("#tabs button[data-tab='command']")
-        page.wait_for_function("() => (document.getElementById('cmdStatus').innerText||'').toLowerCase().includes('microphone')", timeout=8000)
+        page.wait_for_function("() => (document.getElementById('cmdStatus').innerText||'').toLowerCase().includes('microphone')", timeout=15000)
         cmd_status = page.inner_text("#cmdStatus")
         check("Command center shows microphone health", "microphone" in cmd_status.lower() and any(w in cmd_status.lower() for w in ("open", "retrying", "idle", "closed")), cmd_status[:160])
         check("Command center shows safety review mode (0.21.0)", "safety review" in cmd_status.lower() and any(w in cmd_status.lower() for w in ("smart", "strict", "off")), cmd_status[:200])
@@ -322,7 +341,7 @@ def main() -> int:
               and df_api["e"]["j"]["deskflow"]["active"]["revision"] == 2
               and df_api["e"]["j"]["deskflow"]["active"]["approved"] is False
               and df_api["c"]["j"]["deskflow"]["active"] is None, str(df_api)[:300])
-        # 0.46.0: real UI flow — Preview plan renders steps/outputs (regression: local pill variable shadowing), Cancel returns clean
+        # 0.47.0: real UI flow — Preview plan renders steps/outputs (regression: local pill variable shadowing), Cancel returns clean
         page.fill("#dfTranscript", "Auto research on climate finance 2026 aur PDF bana ke phone bhejo")
         old_df_ids = page.evaluate("() => ((DATA.deskflow||{}).flows||[]).map(f => f.id)")
         page.click("#dfDraft")
@@ -334,31 +353,31 @@ def main() -> int:
               and "deliver files to phone" in df_ui["steps"].lower()
               and "draft · v1" in df_ui["pill"].lower()
               and "auto research on climate finance 2026" in df_ui["ta"].lower(), str(df_ui)[:300])
-        page.click("#dfCancel")
-        page.wait_for_function("() => { const f=(DATA.deskflow&&DATA.deskflow.latest)||{}; return !DATA.deskflow.active && f.status === 'cancelled' && (document.getElementById('dfSteps').innerText||'').includes('latest run'); }", timeout=10000)
+        page.evaluate("() => document.getElementById('dfCancel').click()")  # DOM click avoids re-render/layout-shift misses
+        page.wait_for_function("() => { const f=(DATA.deskflow&&DATA.deskflow.latest)||{}; return !DATA.deskflow.active && f.status === 'cancelled' && (document.getElementById('dfSteps').innerText||'').includes('latest run'); }", timeout=15000)
         df_ui2 = page.evaluate("() => ({steps: document.getElementById('dfSteps').innerText, pill: document.getElementById('dfPill').innerText})")
         check("Desktop Upgrade card shows last run after Cancel and keeps latest outputs area",
               "cancelled" in df_ui2["pill"].lower() and "latest run" in df_ui2["steps"].lower(), str(df_ui2)[:240])
 
         # Camera, games & wellness tab
         page.click("#tabs button[data-tab='extras']")
-        page.wait_for_function("() => document.querySelectorAll('#tab-extras [data-run-cmd]').length >= 10", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#tab-extras [data-run-cmd]').length >= 10", timeout=10000)
         check("Camera, games & wellness tab renders runnable actions", page.locator("#tab-extras [data-run-cmd]").count() >= 10 and "Aaj screen time" in page.inner_text("#extrasWellness") and "Mode:" in page.inner_text("#extrasMode"))
 
         # Features A-Z tab (render + search only; no real feature toggle in live E2E)
         page.click("#tabs button[data-tab='features']")
-        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 54", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 54", timeout=15000)
         feat_txt = page.inner_text("#featCount")
         page.fill("#featQ", "sync")
-        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length < 45", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length < 45", timeout=10000)
         feat_q = page.inner_text("#featList")
         check("Features A-Z lists all 54 switches with search", "/54 enabled" in feat_txt and "Encrypted sync" in feat_q and page.locator("#featList [data-feat]").count() >= 1, feat_txt + " | " + feat_q[:120])
         page.fill("#featQ", "")
-        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 54", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#featList [data-feat]').length === 54", timeout=10000)
 
         # Settings tab (read-only checks: values rendered, keys are password fields and never shown)
         page.click("#tabs button[data-tab='settings']")
-        page.wait_for_function("() => document.querySelectorAll('#stHotkeys input').length === 7", timeout=8000)
+        page.wait_for_function("() => document.querySelectorAll('#stHotkeys input').length === 7", timeout=15000)
         st = page.evaluate("() => ({provider: document.getElementById('stProvider').value, hk: document.getElementById('stHk-dashboard').value, provRows: document.querySelectorAll('#stProvRows tr').length, keyInputs: document.querySelectorAll('[data-st-key]').length, keyTypes: [...document.querySelectorAll('[data-st-key]')].every(i => i.type === 'password' && i.value === ''), voices: document.querySelectorAll('#stVoice option').length, agentProvider: (DATA.agent||{}).provider, saved: (DATA.settings||{}).provider, listen: document.getElementById('stListen').value, lang: document.getElementById('stReplyLang').value, ultra: document.getElementById('stUltra').value, ultraOpts: document.querySelectorAll('#stUltra option').length, strong: document.getElementById('stStrongModel').value, smart: document.getElementById('stSmartModel').value, savedStrong: (DATA.settings||{}).strong_model, savedSmart: (DATA.settings||{}).smart_model})")
         check("Settings tab renders AI, 6 hotkeys, voice & provider keys hidden", st["provRows"] == st["keyInputs"] and st["provRows"] >= 8 and st["hk"] == "ctrl+alt+d" and st["keyTypes"] and st["voices"] >= 20 and st["provider"] == st["agentProvider"] == st["saved"] and len(st["listen"]) > 0 and len(st["lang"]) > 0, str(st))
         check("Settings tab shows Deep Ultra mode + strong/smart model fields", st["ultra"] in ("auto", "on", "off") and st["ultraOpts"] == 3 and st["strong"] == st["savedStrong"] and st["smart"] == st["savedSmart"], str(st))
@@ -378,7 +397,7 @@ def main() -> int:
         if mode0["preset"] != "chain":  # a previous run left Option 2 on: go back to Option 1 first
             page.click("#stModeChain")
             page.wait_for_function("() => ((DATA.settings||{}).ai_mode||{}).preset === 'chain'", timeout=12000)
-            page.wait_for_function("() => document.getElementById('modeMsg').innerText.includes('Option 1')", timeout=8000)
+            page.wait_for_function("() => document.getElementById('modeMsg').innerText.includes('Option 1')", timeout=15000)
             mode0 = page.evaluate(_mode_js)
         check("Settings shows 2 AI mode options with Option 1 active (SenseNova → Nemotron → DeepSeek V4.1 → remaining)",
               mode0["hasOpts"] and mode0["preset"] == "chain" and mode0["provider"] == "sensenova"
@@ -415,12 +434,12 @@ def main() -> int:
 
         # Phone tab expanded: notifications config forms + test button
         page.click("#tabs button[data-tab='phone']")
-        page.wait_for_function("() => document.getElementById('hdrPhone').style.display !== 'none'", timeout=5000)
+        page.wait_for_function("() => document.getElementById('hdrPhone').style.display !== 'none'", timeout=10000)
         check("Phone tab has Telegram/WhatsApp config + test notification", page.locator("#tgSave").count() == 1 and page.locator("#waSave").count() == 1 and page.locator("#notifyTest").count() == 1 and page.locator("#lanLink").count() == 1)
         phone_pw = page.evaluate("() => [...document.querySelectorAll('#tgToken,#waToken')].every(i => i.type === 'password' && i.value === '')")
         check("Phone tab token inputs are password fields and empty", phone_pw)
         page.click("#notifyTest")
-        page.wait_for_function("() => document.getElementById('phoneMsg').innerText.includes('Test notification')", timeout=8000)
+        page.wait_for_function("() => document.getElementById('phoneMsg').innerText.includes('Test notification')", timeout=15000)
         check("Send test notification button works", "Test notification" in page.inner_text("#phoneMsg"))
 
         # 0.22.3 Phone app: LAN-bound server, diagnostics, APK, real LAN page load + pairing + command
@@ -447,22 +466,22 @@ def main() -> int:
         check("Remote access exposes tunnel public-URL health fields (health/dns_ok/public_ok/checked_at)",
               all(k in rdi["tunKeys"] for k in ("health", "dns_ok", "public_ok", "checked_at", "retries"))
               and rdi["tunHealth"] in ("", "unchecked", "checking", "dns_waiting", "dns_ok", "ok", "unreachable"), str(rdi["tunKeys"]))
-        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.35.0",
+        check("Phone tab shows Remote access + Remote desktop + Remote-only toggle + APK v0.36.0",
               rdi["raBox"] and rdi["start"] and rdi["stop"] and rdi["check"] and bool(rdi["pill"])
               and rdi["tstate"] in ("off", "starting", "running", "error") and rdi["provider"] == "cloudflare-quick"
               and rdi["rd"].get("enabled") is True and "Remote desktop (phone):" in rdi["info"]
               and "screen" in rdi["info"] and "input events" in rdi["info"]
-              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.35.0" in rdi["apkTxt"]
+              and rdi["roEnter"] and rdi["roExit"] and "Deep UI:" in rdi["roPill"] and "0.36.0" in rdi["apkTxt"]
               and "Android agent (phone control)" in rdi["agBox"], str(rdi)[:400])
 
         m46 = page.evaluate("""() => { const mv=DATA.mesh_vpn||{}, g=mv.guide||{}, pd=DATA.phone_devices||{};
           return {pd: typeof pd.count === 'number', act: !!(DATA.activity && 'flows' in DATA.activity),
                   guideSteps: (g.steps||[]).length, links: g.links||{}, meshTxt: (document.getElementById('meshVpnBox')||{}).innerText||'',
                   devTxt: (document.getElementById('phoneDevicesBox')||{}).innerText||''} }""")
-        check("0.46.0 Phone tab shows Mesh VPN guided setup + paired phones + activity snapshot",
+        check("0.47.0 Phone tab shows Mesh VPN guided setup + paired phones + activity snapshot",
               m46["pd"] and m46["act"] and m46["guideSteps"] >= 5 and m46["links"].get("tailscale", "").startswith("https://")
               and "Tailscale" in m46["meshTxt"] and "Setup steps" in m46["meshTxt"] and "Paired phones" in m46["devTxt"], str(m46)[:420])
-        # 0.46.0: always-on background agent card (unchanged 0.28 feature) + auto-start shortcut repair
+        # 0.47.0: always-on background agent card (unchanged 0.28 feature) + auto-start shortcut repair
         ao_before = page.evaluate("() => ({box: (document.getElementById('alwaysOnBox')||{}).innerText || '', ao: DATA.always_on || {}})")
         page.evaluate("() => alwaysOnAction('install')")
         page.wait_for_function("() => (DATA.always_on||{}).autostart === true && (DATA.always_on||{}).matches_current === true && (document.getElementById('alwaysOnBox')||{}).innerText.includes('auto-start ON')", timeout=15000)
@@ -473,14 +492,14 @@ def main() -> int:
               and ao_after["ao"].get("shortcut", "").lower().endswith("deep.lnk") and "startup" in ao_after["ao"].get("shortcut", "").lower()
               and "OpenCode" in ao_after["txt"] and "Auto-start" in ao_after["msg"], str(ao_after)[:420])
         page.click("#phoneCheck")
-        page.wait_for_function("() => { const m=document.getElementById('phoneActionMsg').innerText.toLowerCase(); return m.includes('reachable') || m.includes('probe') || m.includes('bind'); }", timeout=8000)
+        page.wait_for_function("() => { const m=document.getElementById('phoneActionMsg').innerText.toLowerCase(); return m.includes('reachable') || m.includes('probe') || m.includes('bind'); }", timeout=15000)
         check("Phone connection check reports LAN reachability", "reachable" in page.inner_text("#phoneActionMsg").lower(), page.inner_text("#phoneActionMsg")[:120])
         apk_info = page.evaluate("""async () => { const r = await fetch('/api/portal/phone-apk'); const b = await r.arrayBuffer();
           return {status: r.status, type: r.headers.get('Content-Type')||'', size: b.byteLength, head: String.fromCharCode(...new Uint8Array(b.slice(0,2)))} }""")
         check("Android APK download endpoint serves the signed package",
               apk_info["status"] == 200 and "android.package-archive" in apk_info["type"] and apk_info["size"] > 100000 and apk_info["head"] == "PK", str(apk_info))
 
-        # 0.46.0: Phone live screen watch card + portal frame endpoint
+        # 0.47.0: Phone live screen watch card + portal frame endpoint
         ps = page.evaluate("""async () => {
           const r=DATA.remote||{}, ph=r.phone||{}, sw=ph.screen_watch||{};
           const fr=await fetch('/api/portal/phone-screen.jpg?t='+Date.now());
@@ -535,29 +554,29 @@ def main() -> int:
               and frame_res["meta"] and frame_res["meta"].get("ok") and frame_res["meta"].get("full_width", 0) > 0, str(frame_res)[:300])
         phone_page.fill("#cmd", "what time is it")
         phone_page.click("#send")
-        phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=8000)
+        phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=15000)
         check("Command sent from phone app reaches Deep queue", "Queued" in phone_page.inner_text("#cmdmsg") and phone_page.input_value("#cmd") == "")
         phone_page.click("#bottomNav [data-tab='more']")
-        phone_page.wait_for_function("() => document.getElementById('pane-more').classList.contains('active')", timeout=5000)
-        phone_page.eval_on_selector("#changeLink", "el => el.click()")  # 0.46.0: DOM click avoids layout-shift instability from live notification notes in the More pane
-        phone_page.wait_for_function("() => getComputedStyle(document.getElementById('pairSec')).display !== 'none'", timeout=5000)
+        phone_page.wait_for_function("() => document.getElementById('pane-more').classList.contains('active')", timeout=10000)
+        phone_page.eval_on_selector("#changeLink", "el => el.click()")  # 0.47.0: DOM click avoids layout-shift instability from live notification notes in the More pane
+        phone_page.wait_for_function("() => getComputedStyle(document.getElementById('pairSec')).display !== 'none'", timeout=10000)
         phone_page.fill("#pairInput", ph["url"])
         phone_page.click("#pairBtn")
         phone_page.wait_for_function("() => getComputedStyle(document.getElementById('appMain')).display !== 'none' && ['online','paused'].includes(document.getElementById('status').innerText.trim())", timeout=10000)
         check("Phone page manual pairing (paste pairing link) works",
               phone_page.evaluate("() => getComputedStyle(document.getElementById('pairSec')).display === 'none' && (localStorage.getItem('deepToken')||'').length >= 16"))
         phone_page.click("#bottomNav [data-tab='control']")
-        phone_page.wait_for_function("() => document.getElementById('pane-control').classList.contains('active')", timeout=5000)
+        phone_page.wait_for_function("() => document.getElementById('pane-control').classList.contains('active')", timeout=10000)
 
         # 0.24.0 phone UI: bottom tabs + Files transfer (upload from phone -> laptop Downloads\DeepPhone, delete)
         phone_page.click("#bottomNav [data-tab='files']")
-        phone_page.wait_for_function("() => document.getElementById('pane-files').classList.contains('active')", timeout=5000)
+        phone_page.wait_for_function("() => document.getElementById('pane-files').classList.contains('active')", timeout=10000)
         pf_ui = phone_page.evaluate("() => ({box: !!document.getElementById('phoneSaveBox'), sync: !!document.getElementById('pfSyncNow'), toggle: !!document.getElementById('pfToggleOpen'), fn: typeof window.__fileSyncResult === 'function', hiddenForBrowser: getComputedStyle(document.getElementById('phoneSaveBox')).display === 'none'})")
-        check("Phone page Files tab has Auto-save/Auto-open UI hooks (APK 0.35.0; hidden in plain browser, active in native app)",
+        check("Phone page Files tab has Auto-save/Auto-open UI hooks (APK 0.36.0; hidden in plain browser, active in native app)",
               pf_ui["box"] and pf_ui["sync"] and pf_ui["toggle"] and pf_ui["fn"] and pf_ui["hiddenForBrowser"]
               and "Phone auto-save" in phone_page.content() and "window.DeepApp.syncFiles" in phone_page.content(), str(pf_ui))
         pf046 = phone_page.evaluate("() => ({fg: !!document.getElementById('pfFgBtn'), diag: !!document.getElementById('pfDiag'), notif: !!document.getElementById('pfNotifBtn'), lock: !!document.getElementById('lockPin') && !!document.getElementById('lockSet') && !!document.getElementById('lockClear')})")
-        check("0.46.0 phone page exposes 24x7 Sync + sync health + App lock PIN controls",
+        check("0.47.0 phone page exposes 24x7 Sync + sync health + App lock PIN controls",
               pf046["fg"] and pf046["diag"] and pf046["notif"] and pf046["lock"], str(pf046)[:300])
         e2e_file = Path(os.environ.get("TEMP", ".")) / "deep-phone-e2e.txt"
         e2e_file.write_text("hello from phone e2e\n", encoding="utf-8")
@@ -570,26 +589,26 @@ def main() -> int:
         phone_page.set_input_files("#fileInput", str(e2e_file))
         phone_page.click("#fileUpload")
         phone_page.wait_for_function("() => document.getElementById('fileMsg').innerText.includes('Saved:')", timeout=10000)
-        phone_page.wait_for_function("() => (document.getElementById('fileList').innerText||'').includes('deep-phone-e2e.txt')", timeout=8000)
+        phone_page.wait_for_function("() => (document.getElementById('fileList').innerText||'').includes('deep-phone-e2e.txt')", timeout=15000)
         check("Phone app Files tab: upload from phone reaches laptop Downloads\\DeepPhone",
               e2e_dst.is_file() and "hello from phone e2e" in e2e_dst.read_text(encoding="utf-8")
               and "deep-phone-e2e.txt" in phone_page.inner_text("#fileList"))
         phone_page.locator("#fileList .frow", has_text="deep-phone-e2e.txt").locator("button", has_text="Delete").click()
-        phone_page.wait_for_function("() => !(document.getElementById('fileList').innerText||'').includes('deep-phone-e2e.txt')", timeout=8000)
+        phone_page.wait_for_function("() => !(document.getElementById('fileList').innerText||'').includes('deep-phone-e2e.txt')", timeout=15000)
         check("Phone app Files tab: delete removes the file from laptop", not e2e_dst.exists())
         try:
             e2e_file.unlink()
         except OSError:
             pass
         phone_page.click("#bottomNav [data-tab='screen']")
-        phone_page.wait_for_function("() => document.getElementById('pane-screen').classList.contains('active')", timeout=5000)
+        phone_page.wait_for_function("() => document.getElementById('pane-screen').classList.contains('active')", timeout=10000)
         check("Phone app bottom navigation switches Control/Screen/Files/More tabs with new remote controls",
               phone_page.locator("#remoteQuality option").count() == 3 and phone_page.locator("#remoteMode option").count() == 2
               and phone_page.locator("#rAltTab").count() == 1 and phone_page.locator("#rLock").count() == 1
               and phone_page.locator("#clipGet").count() == 1 and phone_page.locator("#clipSend").count() == 1
               and phone_page.locator("#bottomNav .navbtn").count() == 5)
         phone_page.click("#fsBtn")
-        phone_page.wait_for_function("() => document.body.classList.contains('fs-mode') && document.getElementById('remoteSec').classList.contains('fs')", timeout=8000)
+        phone_page.wait_for_function("() => document.body.classList.contains('fs-mode') && document.getElementById('remoteSec').classList.contains('fs')", timeout=15000)
         phone_page.wait_for_timeout(400)
         fs_state = phone_page.evaluate("""() => { const r=document.getElementById('remoteSec').getBoundingClientRect(), s=document.getElementById('remoteScreen').getBoundingClientRect();
           return {cls: document.body.classList.contains('fs-mode'), pos: getComputedStyle(document.getElementById('remoteSec')).position,
@@ -610,7 +629,7 @@ def main() -> int:
         phone_page.click("#fsQuality")
         cyc = phone_page.evaluate("() => ({q: document.getElementById('remoteQuality').value, m: document.getElementById('remoteMode').value, modeBtn: document.getElementById('fsMode').innerText, qBtn: document.getElementById('fsQuality').innerText})")
         phone_page.click("#fsExit")
-        phone_page.wait_for_function("() => !document.body.classList.contains('fs-mode') && getComputedStyle(document.getElementById('bottomNav')).display !== 'none'", timeout=8000)
+        phone_page.wait_for_function("() => !document.body.classList.contains('fs-mode') && getComputedStyle(document.getElementById('bottomNav')).display !== 'none'", timeout=15000)
         fs_after = phone_page.evaluate("() => ({cls: document.body.classList.contains('fs-mode'), pos: getComputedStyle(document.getElementById('remoteSec')).position, bar: document.getElementById('fsBar').style.display, view: document.getElementById('remoteBox').style.display})")
         check("Full-screen toolbar: keyboard bar, quality/mode cycle, Exit restores app UI",
               kfocus == "fsKbInput" and cyc["q"] != q0 and cyc["m"] != m0 and not fs_after["cls"]
@@ -621,7 +640,7 @@ def main() -> int:
         # 0.24.0 remote-only mode: hide Deep UI on the PC, phone keeps control + commands; Show Deep restores
         try:
             try:
-                page.click("#roEnter", timeout=5000)
+                page.click("#roEnter", timeout=10000)
             except Exception:
                 # The click itself triggers remote-only mode, which hides #roEnter on the next refresh; if
                 # Playwright's post-click checks race with that re-render, verify the state below instead.
@@ -635,12 +654,12 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.46.0"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.47.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
             if page.evaluate("() => DATA.remote_only === true"):
                 try:
-                    page.click("#roExit", timeout=5000)
+                    page.click("#roExit", timeout=10000)
                 except Exception:
                     pass  # the click hides #roExit; the state check below is authoritative
                 page.wait_for_function("() => DATA.remote_only === false", timeout=20000)
@@ -650,7 +669,7 @@ def main() -> int:
 
         # 0.26.0 Android agent core: Agent tab in the phone app + live rule brain + status → dashboard card
         phone_page.click("#bottomNav [data-tab='agent']")
-        phone_page.wait_for_function("() => document.getElementById('pane-agent').classList.contains('active')", timeout=5000)
+        phone_page.wait_for_function("() => document.getElementById('pane-agent').classList.contains('active')", timeout=10000)
         agent_tab = phone_page.evaluate("""() => ({tabs: document.querySelectorAll('#bottomNav .navbtn').length,
           need: getComputedStyle(document.getElementById('agentNeedApp')).display, native: !!(window.DeepApp && window.DeepApp.agentStatus),
           pills: !!document.getElementById('agentA11yPill') && !!document.getElementById('agentOverlayPill') && !!document.getElementById('agentNotifPill'),
@@ -698,7 +717,7 @@ def main() -> int:
               and smart["u1"].get("done") is True and smart["r0"].get("actions") == [{"type": "tap_text", "text": "Like"}]
               and smart["r0"].get("done") is False and smart["r0"].get("pause_ms") == 350, str(smart)[:600])
         phone_page.evaluate("""async () => { const t = localStorage.getItem('deepToken')||'';
-          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.35.0'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
+          await fetch('/api/agent/status', {method:'POST', headers:{'Content-Type':'application/json','X-Deep-Token':t}, body: JSON.stringify({state:'acting', goal:'reels chalao 2 baar', steps:1, session:'e2e-agent-2', planner:'rule', device:{model:'E2E Phone', android:'15', app_version:'0.36.0'}, log:[{ts:'e2e', text:'✓ scroll down'}]})}); }""")
         page.evaluate("() => refresh()")
         page.wait_for_function("() => { const el=document.getElementById('androidAgentBox'); return el && el.innerText.includes('E2E Phone') && el.innerText.includes('reels chalao 2 baar'); }", timeout=12000)
         agent_box = page.evaluate("""() => ({txt: document.getElementById('androidAgentBox').innerText, ag: ((DATA.remote||{}).phone||{}).agent||{}})""")

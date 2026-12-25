@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v27"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v28"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v27';
+const CACHE = 'deep-portal-v28';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v27"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v28"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -951,6 +951,11 @@ def portal_snapshot(days: int = 14) -> dict:
     except Exception as e:
         out["reminders"], out["routines"], out["watchers"] = [], [], []
         out["watchers_error"] = str(e)[:120]
+    try:  # 0.47.0: multi-agent Brain Router (DeepSeek V4.1 complex / free keys / offline Ollama) — never exposes keys
+        from . import brain as _brain
+        out["brain"] = _brain.snapshot()
+    except Exception as e:
+        out["brain"] = {"error": str(e)[:120]}
     try:  # 0.46.0: local-only activity stats for the product polish / weekly view (cached, no telemetry)
         from . import activity_stats as _astats
         out["activity"] = _astats.stats()
@@ -1441,6 +1446,27 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   <div class="muted tiny" id="rsTaskInfo" style="margin-top:3px"></div>
   <div id="rsMsg"></div>
   <div class="scroll" style="max-height:280px;margin-top:8px"><table><thead><tr><th>#</th><th>When</th><th>Topic / files</th><th>Last run</th><th>Actions</th></tr></thead><tbody id="rsRows"></tbody></table></div>
+ </section>
+ <section id="brainCard"><h2>🧠 Multi-agent Brain Router <span class="pill" id="brPill">—</span></h2>
+  <div class="muted small" style="margin-bottom:6px">Complex tasks → <b>DeepSeek V4.1</b> (OpenCode Go) supervisor/planner; normal/subtasks → <b>free brain keys</b> (other configured providers); offline/local → Ollama model. A <b>Supervisor → Workers → Writer → Critic</b> team plans, runs subtasks, and delivers a verified final answer. Strong calls are budget-capped per task.</div>
+  <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+   <label class="small">Brain mode<br><select id="brMode"><option value="auto">Auto (complex → DeepSeek V4.1, rest → free/offline)</option><option value="strong">Always DeepSeek first (budgeted)</option><option value="free">Free keys only (+ offline fallback)</option><option value="offline">Offline model only (Ollama)</option></select></label>
+   <label class="small">Complex model<br><select id="brComplex"><option value="deepseek-v4.1-flash">DeepSeek V4.1 Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro (separate balance)</option></select></label>
+   <label class="small">Strong calls / task<br><input id="brCap" type="number" min="0" max="12" value="3" style="width:84px"></label>
+   <label class="small">Max subagents<br><input id="brSubs" type="number" min="1" max="4" value="2" style="width:76px"></label>
+   <label class="small" style="display:inline-flex;align-items:center;gap:5px"><input id="brMulti" type="checkbox" checked> Multi-agent team</label>
+   <label class="small" style="display:inline-flex;align-items:center;gap:5px"><input id="brVerify" type="checkbox" checked> Critic / verifier</label>
+  </div>
+  <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
+   <label class="small" style="min-width:240px">Offline model URL (Ollama OpenAI-compatible)<br><input id="brOffUrl" placeholder="http://127.0.0.1:11434/v1" style="width:100%;box-sizing:border-box" autocomplete="off"></label>
+   <label class="small">Offline model<br><input id="brOffModel" placeholder="qwen3:4b" style="width:170px" autocomplete="off"></label>
+   <button class="btn good small" id="brSave">Save brain settings</button>
+   <button class="btn gray small" id="brTest">Test offline model</button>
+  </div>
+  <div class="muted small" id="brInfo" style="margin-top:6px"></div>
+  <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap"><input id="brGoal" placeholder="Goal e.g. Compare UPI fraud trends 2026 and draft an action plan" style="flex:1;min-width:240px"><button class="btn small" id="brRun">▶ Run verified team task</button></div>
+  <div class="muted small" id="brMsg"></div>
+  <pre id="brOut" style="display:none;white-space:pre-wrap;background:#0b1220;border:1px solid #26364f;border-radius:8px;padding:8px;max-height:240px;overflow:auto;font-size:12px"></pre>
  </section>
  <section><h2>Job applications & follow-ups</h2>
   <div class="row" style="margin-bottom:8px"><input id="jobCompany" placeholder="Company" style="width:170px"><input id="jobRole" placeholder="Role" style="width:190px"><input id="jobUrl" placeholder="Job URL (optional)" style="flex:1;min-width:180px"><select id="jobStatus"><option value="applied">applied</option><option value="saved">saved</option><option value="interview">interview</option><option value="offer">offer</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option></select><button class="btn" id="jobAdd">Track application</button></div>
@@ -2380,12 +2406,37 @@ function rsTaskAction(action){
 }
 if(document.getElementById('rsTaskInstall'))document.getElementById('rsTaskInstall').onclick=()=>rsTaskAction('install_task');
 if(document.getElementById('rsTaskStatus'))document.getElementById('rsTaskStatus').onclick=()=>rsTaskAction('task_status');
+function renderBrain(){
+ const b=(DATA&&DATA.brain)||{},s=b.settings||{},pill=document.getElementById('brPill');if(!pill)return;
+ pill.textContent=(s.mode||'auto')+' · strong:'+(b.strong_available?b.strong_model:'—')+' · offline:'+(b.offline_model||'—');
+ pill.className='pill '+(s.mode==='offline'?'warn':(b.strong_available?'done':''));
+ const set=(id,v)=>{const e=document.getElementById(id);if(e&&document.activeElement!==e)e.value=v};
+ set('brMode',s.mode||'auto');set('brComplex',s.complex_model||'deepseek-v4.1-flash');set('brCap',s.strong_max_calls??3);set('brSubs',s.max_subagents??2);
+ set('brOffUrl',s.offline_url||'');set('brOffModel',s.offline_model||'');
+ for(const [id,val] of [['brMulti',s.multi_agent!==false],['brVerify',s.verifier!==false]]){const e=document.getElementById(id);if(e)e.checked=!!val}
+ const info=document.getElementById('brInfo');if(info)info.innerHTML=`Strong (DeepSeek V4.1): ${b.strong_available?'<span class="pill done">key ready</span>':'<span class="pill warn">OpenCode key nahi</span>'} · Free keys: ${esc((b.free_available||[]).join(', ')||'none')} · Offline: <code>${esc(b.offline_url||'')}</code> (${esc(b.offline_model||'')})`;
+}
+async function brainAction(action,extra){
+ try{const j=await jfetch('/api/portal/ai-brain',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({action},extra||{}))});
+  if(j.brain){DATA.brain=j.brain;renderBrain();} msg('brMsg',j.message||'Brain ok',!!j.ok); return j;
+ }catch(e){msg('brMsg','Brain action fail: '+(e.message||e),false);return null}
+}
+if(document.getElementById('brSave'))document.getElementById('brSave').onclick=()=>brainAction('save',{mode:document.getElementById('brMode').value,complex_model:document.getElementById('brComplex').value,strong_max_calls:Number(document.getElementById('brCap').value||0),max_subagents:Number(document.getElementById('brSubs').value||2),multi_agent:document.getElementById('brMulti').checked,verifier:document.getElementById('brVerify').checked,offline_url:document.getElementById('brOffUrl').value,offline_model:document.getElementById('brOffModel').value});
+if(document.getElementById('brTest'))document.getElementById('brTest').onclick=()=>brainAction('test_offline');
+if(document.getElementById('brRun'))document.getElementById('brRun').onclick=async()=>{
+ const goal=(document.getElementById('brGoal').value||'').trim();if(!goal){msg('brMsg','Goal likho.',false);return}
+ const out=document.getElementById('brOut');msg('brMsg','Verified team chal rahi hai… (plan → workers → critic)',true);if(out){out.style.display='block';out.textContent='⏳ Running…'}
+ try{const j=await jfetch('/api/portal/team-task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal})});
+  let txt='';if(j.ok){const v=j.verification||{};txt=(j.final||'')+'\n\n— '+(j.subtasks||[]).length+' subtask(s) · strong calls: '+(j.strong_calls||0)+' · verifier: '+(v.checked?(v.verified?'verified ✓':'issues: '+(v.issues||[]).join('; ')):'off');if(j.plan)txt+='\nPlan: '+j.plan;msg('brMsg','Team task complete · '+(v.verified?'verified ✓':(v.checked?'critic issues — neeche dekho':'verifier off')),!!j.ok);}else{txt=(j.error||'Team task fail');msg('brMsg',txt,false)}
+  if(out){out.style.display='block';out.textContent=txt}
+ }catch(e){msg('brMsg','Team task fail: '+(e.message||e),false)}
+};
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
  document.getElementById('autologin').textContent='Auto-login: '+((d.owner||{}).name||'Deepanshu Sharma');
  document.getElementById('upd').textContent='updated '+new Date().toLocaleTimeString();
- renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderResearchSchedules();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
+ renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderResearchSchedules();renderBrain();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
 }
 function renderConnectors(){const b=document.getElementById('connBox');if(!b)return;const m=DATA.mcp_client||{},cs=DATA.connectors||[];const srv=m.servers||[];b.innerHTML=`<div class=\"muted small\">MCP client: ${m.enabled?'<span class=\"pill done\">on</span>':'<span class=\"pill warn\">off</span>'} · external servers: ${srv.length?srv.map(x=>'<code>'+esc(x)+'</code>').join(' '):'koi nahi — <code>Vani/mcp_servers.json</code> me add karo'}</div>`+`<div class=\"muted small\" style=\"margin-top:4px\">Connectors: ${cs.length?cs.map(c=>'<span class=\"pill '+(c.configured?'done':'')+'\">'+esc(c.label||c.id)+'</span>').join(' '):'—'}</div>`+`<div class=\"muted tiny\" style=\"margin-top:4px\">Env keys: SLACK_BOT_TOKEN · NOTION_TOKEN · GITHUB_TOKEN · VANI_TELEGRAM_TOKEN · MCP tools: deep_connector_list / deep_connector_call / deep_mcp_servers</div>`;}
 function renderHistory(){const b=document.getElementById('histBox');if(!b)return;const h=DATA.computer_history||{};const apps=(h.apps||[]).map(a=>`<span class="pill">${esc(a.app)} · ${esc(a.count)}</span>`).join(' ');const items=(h.items||[]).slice(0,10).map(it=>{let tm='';try{tm=new Date(it.ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(e){}return `<div class="task">${esc(tm)} · <b>${esc(it.app||'—')}</b>${it.title?' — '+esc(it.title):''}</div>`}).join('');b.innerHTML=(h.total?`<div style="margin-bottom:6px">${apps}</div>${items}`:'Abhi koi Computer History nahi — collector background me foreground windows record karta hai (private/incognito/password windows skip hote hain).')+`<div class="muted tiny" style="margin-top:6px">Local SQLite only · collector: ${h.collector?'on':'off'} · MCP tool: <code>deep_computer_history</code></div>`;}
@@ -2952,6 +3003,40 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 dashboard.record_event("research_schedule", action, str(e)[:200], status="failed", duration_ms=ms)
                 return self._send(400, {"ok": False, "error": str(e)[:220], "schedules": _rs.list_schedules()})
+        if path == "/api/portal/ai-brain":
+            from . import brain as _brain
+            action = str(body.get("action") or "status").strip().lower()
+            ms = round((time.time() - t0) * 1000, 1)
+            try:
+                if action in ("save", "status"):
+                    if action == "save":
+                        fields = {}
+                        for k in ("mode", "complex_model", "strong_max_calls", "multi_agent", "verifier",
+                                  "max_subagents", "offline_url", "offline_model", "role_models"):
+                            if k in body and body.get(k) is not None:
+                                fields[k] = body.get(k)
+                        cfg = _brain.save(fields)
+                        message = "Brain settings saved."
+                        dashboard.record_event("brain", "settings saved", f"mode={cfg['mode']} complex={cfg['complex_model']} multi_agent={cfg['multi_agent']}", status="ok", duration_ms=ms)
+                    else:
+                        cfg = _brain.load()
+                        message = "Brain status."
+                    shot = _brain.snapshot(cfg)
+                    shot["message"] = message
+                    return self._send(200, {"ok": True, "brain": shot, "message": message})
+                if action == "test_offline":
+                    res = _brain.ping_offline(_brain.load())
+                    return self._send(200, {"ok": True, "test": res, "brain": _brain.snapshot(), "message": res.get("message") or res.get("error") or "Offline test."})
+                raise ValueError(f"Unknown ai-brain action: {action}")
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)[:220], "brain": _brain.snapshot()})
+        if path == "/api/portal/team-task":
+            from . import brain as _brain
+            goal = str(body.get("goal") or "").strip()
+            if not goal:
+                return self._send(400, {"ok": False, "error": "goal chahiye."})
+            res = _brain.run_team(goal, context=str(body.get("context") or ""))
+            return self._send(200 if res.get("ok") else 502, res)
         if path == "/api/portal/phone-devices":
             from . import devices as _dev
             action = str(body.get("action") or "list").strip().lower()

@@ -416,7 +416,7 @@ def test_appshot_hotkey_portal_safety_and_vision_tool_schemas(store, monkeypatch
     live.start(port=0)
     port = live._STATE["port"]
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v27"
+    assert st == 200 and data["portal"] == "portal-v28"
     assert data["safety"]["mode"] == "smart" and isinstance(data["safety"]["recent"], list)
     hk = data["settings"]["hotkeys"]
     assert hk["appshot"] == "ctrl+alt+w" and len(hk) == 7

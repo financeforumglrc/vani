@@ -34,7 +34,7 @@ def test_phone_fullscreen_page_markers_and_apk_ping(env_sandbox, monkeypatch):
             assert marker in html, marker
         with urllib.request.urlopen(base + "/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk"] is True and pj["apk_version"] == "0.35.0" and pj["apk_code"] == "22"
+        assert pj["apk"] is True and pj["apk_version"] == "0.36.0" and pj["apk_code"] == "23"
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16] and pj["apk_size"] == phone.apk_meta()["size"]
     finally:
         phone.stop()
@@ -43,9 +43,9 @@ def test_phone_fullscreen_page_markers_and_apk_ping(env_sandbox, monkeypatch):
 def test_fullscreen_apk_metadata_dex_and_android_immersive_source():
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     apk = Path("assets/DeepPhone.apk")
-    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"
+    assert meta["versionName"] == "0.36.0" and meta["versionCode"] == "23"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.35.0"
+    assert phone.apk_meta()["versionName"] == "0.36.0"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"setFullscreen", b"applyImmersive", b"__exitFullscreen", b"startVoice", b"appVersion"):
@@ -57,4 +57,4 @@ def test_fullscreen_apk_metadata_dex_and_android_immersive_source():
                    "onWindowFocusChanged", "window.__exitFullscreen", "public void setFullscreen(final boolean on)"):
         assert marker in src, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.35.0"' in build and 'VERSION_CODE = "22"' in build
+    assert 'VERSION_NAME = "0.36.0"' in build and 'VERSION_CODE = "23"' in build

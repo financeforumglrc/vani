@@ -1,7 +1,7 @@
-"""0.46.0 — MCP everywhere + connectors + named-tunnel wizard + verified vision clicks:
+"""0.47.0 — MCP everywhere + connectors + named-tunnel wizard + verified vision clicks:
 token connectors (Slack/Notion/GitHub/Telegram), tunnel named config files/status/endpoint, MCP server proxy tools
 (deep_mcp_servers/deep_mcp_call/deep_connector_list/deep_connector_call), vision_click verify wiring, 52 features,
-portal-v27."""
+portal-v28."""
 from __future__ import annotations
 
 import json
@@ -192,7 +192,7 @@ def test_portal_v18_connectors_named_tunnel_endpoint_and_version(iso, env_sandbo
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.46.0" and data["portal"] == "portal-v27"
+        assert st == 200 and data["version"] == "0.47.0" and data["portal"] == "portal-v28"
         assert len(data["features_detail"]) == 54 and len(features.FEATURES) == 54
         assert "connectors" in {f["id"] for f in data["features_detail"]}
         assert [c["id"] for c in data["connectors"]] == ["slack", "notion", "github", "telegram"]
@@ -218,7 +218,7 @@ def test_portal_v18_connectors_named_tunnel_endpoint_and_version(iso, env_sandbo
         assert "tunnel_named" in json.dumps(json.loads(_http(base, "/api/portal")[1])["audit"])
 
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v27" in raw.decode() and "deep-portal-v17" not in raw.decode()
+        assert st == 200 and "deep-portal-v28" in raw.decode() and "deep-portal-v17" not in raw.decode()
         html = _http(base, "/")[1].decode("utf-8")
         for marker in ('id="connBox"', "MCP client &amp; Connectors", "renderConnectors", "renderConnectors();",
                        'id="tnToken"', 'id="tnHost"', 'id="tnSave"', 'id="tnClear"', "tunnelNamedAction",
@@ -230,7 +230,7 @@ def test_portal_v18_connectors_named_tunnel_endpoint_and_version(iso, env_sandbo
     call = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "deep_status", "arguments": {}}},
                              base="http://127.0.0.1:1")
     payload = json.loads(call["result"]["content"][0]["text"])
-    assert payload["features_total"] == 54 and payload["version"] == "0.46.0"
-    assert vani.__version__ == "0.46.0"
+    assert payload["features_total"] == 54 and payload["version"] == "0.47.0"
+    assert vani.__version__ == "0.47.0"
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"
+    assert meta["versionName"] == "0.36.0" and meta["versionCode"] == "23"

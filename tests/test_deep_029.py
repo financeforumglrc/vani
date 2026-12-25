@@ -1,6 +1,6 @@
-"""0.35.0 — Reliability + Integrations: tunnel named-token mode + public URL health probe/auto-retry, Computer
+"""0.36.0 — Reliability + Integrations: tunnel named-token mode + public URL health probe/auto-retry, Computer
 History local timeline (collector, private-window skip, search, summary, dashboard card), Deep MCP server (stdio
-JSON-RPC tools), 50 features, portal-v27."""
+JSON-RPC tools), 50 features, portal-v28."""
 from __future__ import annotations
 
 import json
@@ -179,7 +179,7 @@ def test_computer_history_timeline_search_private_skip_collector(monkeypatch):
 # ---------------- MCP server ----------------
 def test_mcp_server_handlers_and_stdio_roundtrip(tmp_path):
     init = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    assert init["result"]["serverInfo"] == {"name": "deep-assistant", "version": "0.46.0"}
+    assert init["result"]["serverInfo"] == {"name": "deep-assistant", "version": "0.47.0"}
     assert init["result"]["protocolVersion"] == mcp_server.PROTOCOL and "tools" in init["result"]["capabilities"]
     assert mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
@@ -197,7 +197,7 @@ def test_mcp_server_handlers_and_stdio_roundtrip(tmp_path):
                              base="http://127.0.0.1:1")
     payload = json.loads(call["result"]["content"][0]["text"])
     assert call["result"]["isError"] is False and payload["ok"] and payload["source"] == "local"
-    assert payload["version"] == "0.46.0" and payload["features_on"] >= 1 and payload["features_total"] == 54
+    assert payload["version"] == "0.47.0" and payload["features_on"] >= 1 and payload["features_total"] == 54
 
     # stdio JSON-RPC round-trip in a subprocess (same protocol an MCP client speaks)
     env = {k: v for k, v in os.environ.items() if not k.startswith("VANI_") and k not in ("PYTHONPATH",)}
@@ -221,10 +221,10 @@ def test_mcp_server_handlers_and_stdio_roundtrip(tmp_path):
     hist = json.loads(out[2]["result"]["content"][0]["text"])
     assert out[2]["result"]["isError"] is False and hist["ok"] and "items" in hist and "total" in hist
     status = json.loads(out[3]["result"]["content"][0]["text"])
-    assert status["ok"] and status["source"] == "local" and status["version"] == "0.46.0"
+    assert status["ok"] and status["source"] == "local" and status["version"] == "0.47.0"
 
 
-# ---------------- live portal: 50 features, portal-v27, history card, tunnel health ----------------
+# ---------------- live portal: 50 features, portal-v28, history card, tunnel health ----------------
 def test_portal_v16_computer_history_card_50_features_and_version(iso, monkeypatch):
     monkeypatch.delenv("VANI_PHONE_TOKEN", raising=False)
     monkeypatch.setattr(tunnel, "HEALTH_INTERVAL", 0.01)
@@ -238,7 +238,7 @@ def test_portal_v16_computer_history_card_50_features_and_version(iso, monkeypat
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.46.0" and data["portal"] == "portal-v27"
+        assert st == 200 and data["version"] == "0.47.0" and data["portal"] == "portal-v28"
         assert len(data["features_detail"]) == 54 and len(features.FEATURES) == 54
         ids = {f["id"] for f in data["features_detail"]}
         assert {"computer_history", "mcp_server"} <= ids
@@ -249,7 +249,7 @@ def test_portal_v16_computer_history_card_50_features_and_version(iso, monkeypat
             assert k in t, k
         assert data["always_on"]["expected_args"] == "-m vani --supervise"
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v27" in raw.decode() and "deep-portal-v15" not in raw.decode()
+        assert st == 200 and "deep-portal-v28" in raw.decode() and "deep-portal-v15" not in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ('id="histBox"', "Computer History", "renderHistory()", "deep_computer_history",
@@ -259,17 +259,17 @@ def test_portal_v16_computer_history_card_50_features_and_version(iso, monkeypat
         out = mcp_server.call_tool("deep_computer_history", {"query": "Portal history"}, base=base)
         assert out["ok"] and out["items"] and out["items"][0]["app"] == "chrome"
         st2 = mcp_server.call_tool("deep_status", {}, base=base)
-        assert st2["ok"] and st2["source"] == "live portal" and st2["version"] == "0.46.0" and st2["features_total"] == 54
+        assert st2["ok"] and st2["source"] == "live portal" and st2["version"] == "0.47.0" and st2["features_total"] == 54
     finally:
         phone.stop()
         live.stop()
 
 
 def test_version_bumped_029():
-    assert vani.__version__ == "0.46.0" and providers.VERSION == "0.46.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.46.0"
-    assert '#define AppVersion "0.46.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
-    # APK unchanged from 0.35.0 (code 8) — phone app not modified in 0.35.0
+    assert vani.__version__ == "0.47.0" and providers.VERSION == "0.47.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.47.0"
+    assert '#define AppVersion "0.47.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    # APK unchanged from 0.36.0 (code 8) — phone app not modified in 0.36.0
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"
+    assert meta["versionName"] == "0.36.0" and meta["versionCode"] == "23"
     assert always_on.ARGS == "-m vani --supervise"

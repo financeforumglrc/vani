@@ -833,7 +833,7 @@ body.fs-mode .screenhint{display:none!important}
   </div>
   <div class="panel" id="pane-files" data-pane="files">
    <section class="card"><h2>File transfer — phone ⇄ laptop</h2>
-    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.37.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, nayi copy ka naam <code>(1)</code> bina badle same rehta hai, newest file <b>auto-open</b>, background sync (JobScheduler + notification actions) ya optional <b>24×7 Sync</b> (foreground service), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> built-in. Max 8 MB per upload.</div>
+    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.38.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, nayi copy ka naam <code>(1)</code> bina badle same rehta hai, newest file <b>auto-open</b>, background sync (JobScheduler + notification actions) ya optional <b>24×7 Sync</b> (foreground service), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> built-in. Max 8 MB per upload.</div>
     <div id="phoneSaveBox" style="display:none;margin-bottom:8px;padding:8px 10px;border:1px solid #26344f;border-radius:10px;background:#0f1a2e">
      <div class="small"><b>&#128229; Phone auto-save:</b> <span id="pfSavePill" class="pill">ON</span> · <b>Auto-open newest:</b> <span id="pfOpenPill" class="pill">ON</span></div>
      <div class="muted tiny" id="pfWhere" style="margin-top:3px"></div>
@@ -908,7 +908,7 @@ body.fs-mode .screenhint{display:none!important}
    <section class="card"><h2>App lock</h2><div class="muted small" id="lockStatus">—</div>
     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="lockPin" type="password" inputmode="numeric" placeholder="4–8 digit PIN" style="max-width:150px" autocomplete="off"><button id="lockSet" class="good small">Set / Change PIN</button><button id="lockClear" class="gray small">Remove lock</button></div>
     <div id="lockMsg" class="muted tiny" style="margin-top:4px"></div>
-    <div class="muted tiny" style="margin-top:3px">Native lock (APK 0.37.0+): app kholne par PIN ya phone ke fingerprint / screen lock se unlock. Lock ON hone par WebView ka data bhi lock screen ke peeche chhupa rehta hai.</div>
+    <div class="muted tiny" style="margin-top:3px">Native lock (APK 0.38.0+): app kholne par PIN ya phone ke fingerprint / screen lock se unlock. Lock ON hone par WebView ka data bhi lock screen ke peeche chhupa rehta hai.</div>
    </section>
    <section class="card"><h2>Notifications</h2><div id="notes" class="muted">None yet.</div></section>
    <section class="card"><h2>Control</h2><div class="row"><button id="pause" class="gray">Pause</button><button id="report" class="gray">Session report</button></div><div id="reportbox" style="display:none;margin-top:8px"><pre id="reporttext"></pre></div></section>
@@ -1228,7 +1228,7 @@ if($('pfSyncNow'))$('pfSyncNow').onclick=()=>{pfLastSync=0;nativeSyncNow(true)};
 if($('pfToggleSave'))$('pfToggleSave').onclick=()=>{try{window.DeepApp.setFileAutoSave(!pfState.auto_save);}catch(e){}refreshNativeFileState();};
 if($('pfToggleOpen'))$('pfToggleOpen').onclick=()=>{try{window.DeepApp.setFileAutoOpen(!pfState.auto_open);}catch(e){}refreshNativeFileState();};
 if($('pfFgBtn'))$('pfFgBtn').onclick=()=>{
- if(!nativeFileCap()||!window.DeepApp.setFgSync){say('fileMsg','24×7 Sync ke liye native APK 0.37.0+ chahiye.',false);return}
+ if(!nativeFileCap()||!window.DeepApp.setFgSync){say('fileMsg','24×7 Sync ke liye native APK 0.38.0+ chahiye.',false);return}
  const want=!(pfDiag.fg_sync!==undefined?pfDiag.fg_sync:pfState.fg_sync);
  try{const r=window.DeepApp.setFgSync(want);try{pfDiag=JSON.parse(r||'{}')||{};}catch(_){} renderNativeFileCtl();say('fileMsg',want?'24×7 Sync ON — persistent notification ke saath ~40s me sync. Battery zyada lagegi.':'24×7 Sync OFF — JobScheduler + app-open sync wapas.',true);}catch(e){say('fileMsg','24×7 Sync fail: '+e,false)}
 };
@@ -1236,25 +1236,25 @@ if($('pfNotifBtn'))$('pfNotifBtn').onclick=()=>{try{window.DeepApp.requestNotifi
 function nativeLockCap(){return !!(window.DeepApp&&window.DeepApp.appLockEnabled&&window.DeepApp.setAppLock);}
 function renderLockUi(){
  const st=$('lockStatus');if(!st)return;
- if(!nativeLockCap()){st.textContent='App lock native APK 0.37.0+ me milega.';return;}
+ if(!nativeLockCap()){st.textContent='App lock native APK 0.38.0+ me milega.';return;}
  let on=false;try{on=!!window.DeepApp.appLockEnabled()}catch(e){}
  st.innerHTML=on?'<span class="pill done">App lock ON</span> PIN + device lock (fingerprint/screen lock) se app khulti hai.':'<span class="pill">App lock OFF</span> Set PIN dabao (4–8 digits).';
 }
 if($('lockSet'))$('lockSet').onclick=()=>{
- if(!nativeLockCap()){say('lockMsg','App lock ke liye native APK 0.37.0+ chahiye.',false);return}
+ if(!nativeLockCap()){say('lockMsg','App lock ke liye native APK 0.38.0+ chahiye.',false);return}
  const p=($('lockPin').value||'').trim();
  if(!/^[0-9]{4,8}$/.test(p)){say('lockMsg','4–8 digit PIN daalo.',false);return}
  try{const ok=window.DeepApp.setAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock ON — agla open PIN ya fingerprint/screen lock maangega.',true);}else say('lockMsg','PIN set nahi hua (4–8 digits).',false);renderLockUi();}catch(e){say('lockMsg','Lock fail: '+e,false)}
 };
 if($('lockClear'))$('lockClear').onclick=()=>{
- if(!nativeLockCap()){say('lockMsg','Native APK 0.37.0+ chahiye.',false);return}
+ if(!nativeLockCap()){say('lockMsg','Native APK 0.38.0+ chahiye.',false);return}
  const p=($('lockPin').value||'').trim();
  if(!p){say('lockMsg','Pehle current PIN daalo, phir Remove dabao.',false);return}
  try{const ok=window.DeepApp.clearAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock hata diya.',true);}else say('lockMsg','PIN galat hai — lock nahi hata.',false);renderLockUi();}catch(e){say('lockMsg','Remove fail: '+e,false)}
 };
 try{renderLockUi();}catch(e){}
 function phBrainRender(j){
- const b=(j&&j.brain)||{},s=b.settings||{},info=$('phBrainInfo');
+ const b=(j&&(j.brain||j))||{},s=b.settings||{},info=$('phBrainInfo');
  const set=(id,v)=>{const e=$(id);if(e&&document.activeElement!==e)e.value=v};
  set('phBrMode',s.mode||'auto');set('phBrModel',s.complex_model||'deepseek-v4.1-flash');set('phBrCap',s.strong_max_calls??3);
  set('phBrUrl',s.offline_url||'');set('phBrOffModel',s.offline_model||'');
@@ -1276,7 +1276,7 @@ if($('phBrSave')){
 }
 if($('offlineModeBtn')){
  if(window.DeepApp&&window.DeepApp.openOfflineMode){$('offlineModeBtn').style.display='inline-flex';$('offlineModeBtn').onclick=()=>{try{const ok=window.DeepApp.openOfflineMode();if(!ok)say('offlineMsg','Offline mode open nahi hua.',false);}catch(e){say('offlineMsg','Offline mode fail: '+e,false)}};}
- else{$('offlineMsg').textContent='Offline Mode ke liye native APK 0.37.0+ chahiye.';}
+ else{$('offlineMsg').textContent='Offline Mode ke liye native APK 0.38.0+ chahiye.';}
 }
 if($('fileUpload'))$('fileUpload').onclick=async()=>{
  const f=$('fileInput')&&$('fileInput').files[0];

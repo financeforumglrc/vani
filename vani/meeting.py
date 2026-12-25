@@ -345,7 +345,9 @@ def actions_to_reminders(text: str | None = None, notes_dir=None, add_fn=None, n
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error") or "actions nahi mile", "reminders": []}
     created = []
-    base_ts = time.time()
+    # 0.49.0: when a caller supplies `now` (tests / replay), the "future due" floor must use that clock too —
+    # otherwise actions due earlier today than the wall clock get bumped to wall-clock + 60s (time-of-day flaky test).
+    base_ts = now.timestamp() if hasattr(now, "timestamp") else time.time()
     for i, action in enumerate(res["actions"]):
         due = parse_due(action, now=now)
         if due < base_ts:

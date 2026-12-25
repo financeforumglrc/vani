@@ -1,5 +1,5 @@
-"""0.37.0 Always-on background agent: Startup shortcut status/repair (starts with Windows, no OpenCode needed),
-detached WMI launch, portal-v29 snapshot + `POST /api/portal/always-on` + dashboard card."""
+"""0.38.0 Always-on background agent: Startup shortcut status/repair (starts with Windows, no OpenCode needed),
+detached WMI launch, portal-v30 snapshot + `POST /api/portal/always-on` + dashboard card."""
 from __future__ import annotations
 
 import json
@@ -122,13 +122,13 @@ def test_launch_detached_builds_wmi_command_and_reports_result(monkeypatch, tmp_
 
 
 def test_version_bumped_028():
-    assert vani.__version__ == "0.48.0" and providers.VERSION == "0.48.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.48.0"
+    assert vani.__version__ == "0.49.0" and providers.VERSION == "0.49.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.49.0"
     iss = Path("installer/vani.iss").read_text(encoding="utf-8")
-    assert '#define AppVersion "0.48.0"' in iss
-    # APK stays 0.37.0 (code 8) — phone app unchanged in this release
+    assert '#define AppVersion "0.49.0"' in iss
+    # APK stays 0.38.0 (code 8) — phone app unchanged in this release
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.37.0" and meta["versionCode"] == "24"
+    assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
 
 
 def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, monkeypatch):
@@ -146,7 +146,7 @@ def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, mon
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.48.0" and data["portal"] == "portal-v29"
+        assert st == 200 and data["version"] == "0.49.0" and data["portal"] == "portal-v30"
         ao = data["always_on"]
         assert ao["autostart"] is False and ao["matches_current"] is False and ao["expected_args"] == "-m vani --supervise"
         assert "background" in ao["method"].lower() or "startup" in ao["method"].lower()
@@ -186,7 +186,7 @@ def test_portal_always_on_card_endpoint_and_autostart_install(iso, tmp_path, mon
         assert "always_on" in audit
 
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v29" in raw.decode() and "deep-portal-v14" not in raw.decode()
+        assert st == 200 and "deep-portal-v30" in raw.decode() and "deep-portal-v14" not in raw.decode()
         st, raw, _ = _http(base, "/")
         html = raw.decode("utf-8")
         for marker in ('id="alwaysOnBox"', 'id="aoMsg"', "/api/portal/always-on", "alwaysOnAction",

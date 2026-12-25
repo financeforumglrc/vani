@@ -141,9 +141,9 @@ def test_phone_new_endpoints_clipboard_files_lock_ping_and_ui(iso, monkeypatch):
         pj = _json(raw)
         meta = phone.apk_meta()
         assert st == 200 and pj["ok"] and pj["app"] == "Deep Phone" and pj["version"] == phone.PHONE_VERSION
-        assert pj["apk"] is True and pj["apk_version"] == "0.37.0" and pj["apk_code"] == "24"
+        assert pj["apk"] is True and pj["apk_version"] == "0.38.0" and pj["apk_code"] == "25"
         assert pj["apk_sha256"] == meta["sha256"][:16] and pj["apk_size"] > 100_000
-        assert meta["versionName"] == "0.37.0" and meta["versionCode"] == "24"
+        assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
 
         # clipboard sync
         assert _http(base, "/api/clipboard")[0] == 401
@@ -239,9 +239,9 @@ def test_portal_remote_only_endpoint_snapshot_apk_meta_and_ui(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v29" and data["remote_only"] is False
+        assert st == 200 and data["portal"] == "portal-v30" and data["remote_only"] is False
         ph = data["remote"]["phone"]
-        assert ph["apk_version"] == "0.37.0" and len(ph["apk_sha256"]) >= 16
+        assert ph["apk_version"] == "0.38.0" and len(ph["apk_sha256"]) >= 16
         # without a connected app the endpoint says remote-only is unavailable
         st, raw, _ = _http(base, "/api/portal/remote-only", "POST", {"action": "enter"})
         assert st == 503 and _json(raw)["ok"] is False
@@ -309,7 +309,7 @@ def test_remote_only_flags_worker_state_and_apk_update_metadata(iso, monkeypatch
     assert w._phone_state()["remote_only"] is False
     w.remote_only = True
     st = w._phone_state()
-    assert st["remote_only"] is True and st["version"] == "0.48.0"
+    assert st["remote_only"] is True and st["version"] == "0.49.0"
     asrc = inspect.getsource(app_mod)
     for marker in ("def enter_remote_only", "def resume_deep", "def _quit_all", "mark_quit_all",
                    "remote_only=remote_mode_handler", "[remote] Deep app quit", 'remote_only["on"] = True',
@@ -318,10 +318,10 @@ def test_remote_only_flags_worker_state_and_apk_update_metadata(iso, monkeypatch
 
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert apk.is_file() and meta["versionName"] == "0.37.0" and meta["versionCode"] == "24"
+    assert apk.is_file() and meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"startVoice", b"appVersion"):
             assert needle in dex, needle
-    assert phone.apk_meta()["versionName"] == "0.37.0"
+    assert phone.apk_meta()["versionName"] == "0.38.0"

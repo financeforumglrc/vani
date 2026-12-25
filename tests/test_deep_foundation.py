@@ -244,7 +244,7 @@ def test_portal_telemetry_mic_and_ultra_settings(store):
     live.start(port=0)
     port = live._STATE["port"]
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v29"
+    assert st == 200 and data["portal"] == "portal-v30"
     assert data["bench"]["available"] is True and data["bench"]["tasks_total"] == 30 and data["bench"]["mode"] == "dry"
     assert data["bench"]["categories"]["A"]["name"] == "Live computer use"
     assert data["metrics"]["boot_last_s"] == 12.5 and data["metrics"]["tasks_done"] == 1
@@ -282,7 +282,7 @@ def test_portal_telemetry_mic_and_ultra_settings(store):
                    "function renderTelemetry", "Deep Ultra mode", "Microphone"):
         assert marker in page, marker
     st, sw, _ = _http(port, "/sw.js")
-    assert st == 200 and b"deep-portal-v29" in sw
+    assert st == 200 and b"deep-portal-v30" in sw
 
 
 def test_portal_snapshot_without_bench_report(store):

@@ -48,6 +48,7 @@ final class AgentOverlay {
     private static View pickerRoot;
     private static boolean islandMode = false;
     private static int islandCutW = 0, islandCutH = 0;  // 0.46.0: real display-cutout size (px) the island wraps
+    private static int islandLeftW = 0, islandRightW = 0;  // 0.49.0: asymmetric wings (realme GT 7: compact right wing clears status-bar icons)
     private static final Runnable TICK = new Runnable() {
         public void run() {
             update();
@@ -64,9 +65,12 @@ final class AgentOverlay {
 
     /**
      * 0.46.0 iPhone-style Dynamic Island around the REAL camera cutout (realme GT 7 punch-hole, notches, etc.):
-     * reads DisplayCutout via WindowMetrics/WindowInsets (API 30+) and returns {x, y, w, h, cutW, cutH}.
-     * The capsule wraps the camera hole with a wing on both sides; when no cutout exists (emulator/tablet) a compact
-     * synthetic camera window is drawn at top-center. [[0.46.0 island geometry]]
+     * reads DisplayCutout via WindowMetrics/WindowInsets (API 30+) and returns {x, y, w, h, cutW, cutH, leftW, rightW}.
+     * 0.49.0 (realme GT 7 on-device fix): the pill is asymmetric like the iPhone island — wide LEFT wing (brand/status)
+     * and compact RIGHT wing on real cutout devices — so its right edge stops before the status-bar icons
+     * (Bluetooth / charging / network speed draw ABOVE overlay windows on realme UI and used to sit on the right wing).
+     * The pill is also a bit taller (cutH + 18dp) because the top status-bar touch zone swallows taps: the lower part
+     * of the island (below the status bar) is now a bigger tap target. [[0.46.0 island geometry]] [[0.49.0 island wings]]
      */
     static int[] computeIsland(Context ctx) {
         float d = ctx.getResources().getDisplayMetrics().density;
@@ -103,13 +107,15 @@ final class AgentOverlay {
             cutH = 0;
             cy = Math.round(d * 25f);
         }
-        int wing = Math.round(d * 46f);
+        int leftWing = Math.round(d * 46f);
+        int rightWing = cut != null ? Math.round(d * 16f) : leftWing;  // compact right wing only when a real cutout exists
         int visualCut = cut != null ? cutW : Math.round(d * 18f);
-        int w = Math.min(sw, visualCut + 2 * wing);
-        int h = Math.max(Math.round(d * 34f), (cut != null ? cutH : Math.round(d * 18f)) + Math.round(d * 10f));
-        int x = Math.max(0, Math.min(sw - w, cx - w / 2));
+        int w = Math.min(sw, visualCut + leftWing + rightWing);
+        int h = Math.max(Math.round(d * 34f), (cut != null ? cutH : Math.round(d * 18f)) + Math.round(d * 18f));
+        int x = cut != null ? Math.max(0, Math.min(sw - w, cx - leftWing - visualCut / 2))
+                : Math.max(0, Math.min(sw - w, cx - w / 2));
         int y = cut != null ? Math.max(0, cy - h / 2) : Math.round(d * 8f);
-        return new int[]{x, y, w, h, cutW, cutH};
+        return new int[]{x, y, w, h, cutW, cutH, leftWing, rightWing};
     }
 
     /** 0.46.0: switch the overlay window to the cutout-hugging Dynamic Island capsule. [[0.46.0 island apply]] */
@@ -119,6 +125,8 @@ final class AgentOverlay {
         islandMode = true;
         islandCutW = g[4];
         islandCutH = g[5];
+        islandLeftW = g[6];
+        islandRightW = g[7];
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.width = g[2];
         lp.height = g[3];
@@ -144,6 +152,8 @@ final class AgentOverlay {
         islandMode = false;
         islandCutW = 0;
         islandCutH = 0;
+        islandLeftW = 0;
+        islandRightW = 0;
         if (lp != null) {
             lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
@@ -278,6 +288,8 @@ final class AgentOverlay {
         islandMode = false;
         islandCutW = 0;
         islandCutH = 0;
+        islandLeftW = 0;
+        islandRightW = 0;
     }
 
     static void refresh() {
@@ -779,33 +791,39 @@ final class AgentOverlay {
                 ring.setAlpha(conf ? 240 : 165);
                 ring.setStrokeWidth(density * 1.4f);
                 cv.drawRoundRect(new RectF(density * 1.6f, density * 1.6f, w - density * 1.6f, hgt - density * 1.6f), rad - density, rad - density, ring);
-                // the phone's physical camera hole sits in this middle zone; draw a subtle lens ring cue around it
+                // 0.49.0 realme GT 7: asymmetric wings — wide LEFT wing (brand glyph) + compact RIGHT wing (status dot) on
+                // real cutout devices so the pill ends before the system status-bar icons (they draw above overlays and
+                // used to sit right on top of the right wing dot). The camera hole is left-of-centre like the iPhone island.
                 float cutW = islandCutW, cutH = islandCutH;
+                float leftW = islandLeftW > 0 ? islandLeftW : (w - cutW) / 2f;
+                float rightW = islandRightW > 0 ? islandRightW : (w - cutW) / 2f;
+                float cutCx = cutW > 0f ? leftW + cutW / 2f : w / 2f;
                 if (cutW > 0f && cutH > 0f) {
                     ring.setStrokeWidth(Math.max(1f, density * 1.2f));
                     ring.setColor(0xFF1E293B);
                     ring.setAlpha(230);
-                    cv.drawCircle(w / 2f, cy, Math.min(cutW, cutH) * 0.42f, ring);
+                    cv.drawCircle(cutCx, cy, Math.min(cutW, cutH) * 0.42f, ring);  // lens cue around the REAL cutout centre
                 }
-                float wingW = cutW > 0f ? (w - cutW) / 2f : w / 2f;
-                float lx = wingW / 2f, rx = w - wingW / 2f;
+                float lx = leftW / 2f, rx = w - rightW / 2f;
                 // left wing: brand glyph / confirm glyph / busy dots
                 txt.setColor(conf ? 0xFFFBBF24 : 0xFFE0E7FF);
                 txt.setTextAlign(Paint.Align.CENTER);
                 txt.setTypeface(Typeface.DEFAULT_BOLD);
-                txt.setTextSize(hgt * 0.38f);
+                txt.setTextSize(Math.min(hgt * 0.36f, leftW * 0.56f));
                 Paint.FontMetrics fm = txt.getFontMetrics();
                 cv.drawText(conf ? "?" : (busy ? "…" : "D"), lx, cy - (fm.ascent + fm.descent) / 2f, txt);
-                // right wing: live status dot with pulsing halo while working
+                // right wing: live status dot with pulsing halo while working (sized to the compact right wing)
                 float pulse = busy ? (0.55f + 0.45f * (float) Math.abs(Math.sin((SystemClock.uptimeMillis() % 900) / 900f * Math.PI))) : 1f;
+                float halo = Math.max(density * 6.4f, Math.min(hgt * 0.18f, rightW * 0.40f));
+                float dot = Math.max(density * 3.2f, halo * 0.55f);
                 fill.setColor(col);
                 fill.setAlpha((int) (255 * pulse));
-                cv.drawCircle(rx, cy, Math.max(density * 3.2f, hgt * 0.10f), fill);
+                cv.drawCircle(rx, cy, dot, fill);
                 ring.setStyle(Paint.Style.STROKE);
                 ring.setStrokeWidth(density * 1.3f);
                 ring.setColor(col);
                 ring.setAlpha((int) (150 * pulse));
-                cv.drawCircle(rx, cy, Math.max(density * 6.4f, hgt * 0.20f), ring);
+                cv.drawCircle(rx, cy, halo, ring);
                 if (busy) postInvalidateDelayed(70);
                 return;
             }

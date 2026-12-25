@@ -1,4 +1,4 @@
-"""0.48.0 — Long comprehensive tasks + casual, speak-less/do-more assistant.
+"""0.49.0 — Long comprehensive tasks + casual, speak-less/do-more assistant.
 
 * PC agent: 80-step default budget with one automatic 2x extension while it is making progress, no early
   "finish within the next few steps" nudge; long-task prompt (complete every chained stage: open → search →
@@ -8,7 +8,7 @@
 * Live voice + reply language + phone planner: casual Hinglish (tu/tum, no formal aap/ji/boliye/karoon), ONE short
   sentence (2-8 words), no "Theek hai / Han ji / Vo / Okay" filler, "Hi, bolo." for hello, stay silent on songs/chat,
   do more talk less, pass a whole multi-stage chain in ONE start_task with every step + contact preserved.
-APK stays 0.37.0 (15)."""
+APK stays 0.38.0 (15)."""
 from __future__ import annotations
 
 import json
@@ -25,11 +25,11 @@ from vani import browser as browser_mod, everyday_chrome as ec_mod
 
 
 def test_version_0360_and_apk_unchanged():
-    assert vani.__version__ == "0.48.0" and providers.VERSION == "0.48.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.48.0"
-    assert '#define AppVersion "0.48.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.49.0" and providers.VERSION == "0.49.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.49.0"
+    assert '#define AppVersion "0.49.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.37.0" and meta["versionCode"] == "24"
+    assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
     assert Path("assets/DeepPhone.apk").stat().st_size == 517419
     assert 'max_steps=int(env("VANI_MAX_STEPS", "80"))' in Path("vani/config.py").read_text(encoding="utf-8")
     assert "VANI_MAX_STEPS=80" in Path(".env.example").read_text(encoding="utf-8")

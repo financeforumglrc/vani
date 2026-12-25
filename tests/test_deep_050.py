@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""0.48.0 — Deep Phone Edge Offline Agent + Phone-native AI Brain settings/team UI + auto offline fallback;
-APK 0.37.0/24 (517,419 bytes), portal-v29."""
+"""0.49.0 — Deep Phone Edge Offline Agent + Phone-native AI Brain settings/team UI + auto offline fallback;
+APK 0.38.0/25 (517,419 bytes), portal-v30."""
 from __future__ import annotations
 
 import json
@@ -107,10 +107,10 @@ def test_apk_037_offline_agent_pdf_phone_brain_card_and_auto_fallback():
                    "phBrSave", "phBrTest", "phBrRun", "phBrGoal", "phBrOut", "phBrainRender", "phBrainAction", "/api/brain"):
         assert marker in page, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.37.0"' in build and 'VERSION_CODE = "24"' in build
+    assert 'VERSION_NAME = "0.38.0"' in build and 'VERSION_CODE = "25"' in build
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     apk = Path("assets/DeepPhone.apk")
-    assert meta["versionName"] == "0.37.0" and str(meta["versionCode"]) == "24"
+    assert meta["versionName"] == "0.38.0" and str(meta["versionCode"]) == "25"
     assert meta["size"] == apk.stat().st_size == 517419 and len(meta["sha256"]) == 64
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
@@ -121,11 +121,11 @@ def test_apk_037_offline_agent_pdf_phone_brain_card_and_auto_fallback():
 def test_version_048_docs_and_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.48.0" and providers.VERSION == "0.48.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.48.0"
-    assert '#define AppVersion "0.48.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.49.0" and providers.VERSION == "0.49.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.49.0"
+    assert '#define AppVersion "0.49.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v29" in live_src and "deep-portal-v29" in live_src
+    assert "portal-v30" in live_src and "deep-portal-v30" in live_src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.48.0", "Phone-native AI Brain", "Auto offline fallback", "Offline Agent", "offline PDF"):
+    for marker in ("0.49.0", "Phone-native AI Brain", "Auto offline fallback", "Offline Agent", "offline PDF"):
         assert marker.lower() in readme.lower(), marker

@@ -39,7 +39,9 @@ final class OfflineHtml {
             + "let last='';"
             + "function $(id){return document.getElementById(id)}"
             + "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]})}"
-            + "function bridge(name,arg){try{const r=window.OfflineApp[name](arg==null?'':String(arg));return JSON.parse(r||'{}')}catch(e){return {ok:false,error:String(e)}}}"
+            // 0.49.0 realme fix: Java @JavascriptInterface methods are matched by arity — call 0-arg methods with NO arg
+            // (passing '' made listFiles/listNotes/listReminders/pcMode/listen throw NoSuchMethod on device).
+            + "function bridge(name,arg){try{const r=(arg===undefined||arg===null)?window.OfflineApp[name]():window.OfflineApp[name](String(arg));return JSON.parse(r||'{}')}catch(e){return {ok:false,error:String(e)}}}"
             + "function run(t){t=(t||'').trim();if(!t)return;$('out').className='muted';$('out').textContent='Chal raha hai…';const j=bridge('run',t);last=j.message||j.error||'';$('out').className=j.ok?'ok':'err';$('out').textContent=(j.ok?'✓ ':'✗ ')+(j.message||j.error||'');refresh()}"
             + "function refresh(){"
             + " const fi=bridge('listFiles');const f=fi.files||[];"

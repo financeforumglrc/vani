@@ -225,3 +225,26 @@ def apply_patch_and_test(patch_text: str, root: str | Path | None = None, timeou
             tmp.unlink()
         except OSError:
             pass
+
+
+def loop_patch_and_test(patches, root: str | Path | None = None, timeout: float = 120.0,
+                        test_cmd: str | None = None, on_attempt=None) -> dict:
+    """0.46.0: try candidate unified diffs one by one (safe apply → test → auto-revert failures); stop at first pass.
+    A safe retry loop for the coding companion — callers can feed LLM/hand-written candidates; nothing is committed."""
+    cands = [patches] if isinstance(patches, str) else list(patches or [])
+    tried = []
+    last = None
+    for i, patch in enumerate(cands):
+        res = apply_patch_and_test(patch, root=root, timeout=timeout, test_cmd=test_cmd)
+        last = res
+        tried.append({"attempt": i + 1, "ok": bool(res.get("ok")), "applied": bool(res.get("applied")),
+                      "reverted": bool(res.get("reverted")), "message": str(res.get("message") or "")[:180]})
+        if on_attempt is not None:
+            try:
+                on_attempt(i + 1, res)
+            except Exception:
+                pass
+        if res.get("ok"):
+            return {"ok": True, "attempts": i + 1, "result": res, "tried": tried}
+    return {"ok": False, "attempts": len(tried), "result": last, "tried": tried,
+            "error": "Koi patch tests pass nahi kiya." if cands else "Koi patch candidate nahi diya."}

@@ -1,7 +1,7 @@
-"""0.45.0 — Phone self-update / PC-pushed APK updates: phone reports app_version/app_code in the idle poll, the PC
+"""0.46.0 — Phone self-update / PC-pushed APK updates: phone reports app_version/app_code in the idle poll, the PC
 answers with the newer APK info (+ explicit push), SelfUpdater downloads /app.apk, verifies SHA-256, commits a
 PackageInstaller session, UpdateResultReceiver handles the result and DeepAgentService auto-confirms the system
-install dialog; phone page "Update now"; APK 0.34.0 (code 14)."""
+install dialog; phone page "Update now"; APK 0.35.0 (code 14)."""
 from __future__ import annotations
 
 import json
@@ -48,14 +48,14 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0343_and_apk_0303_metadata():
-    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
-    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.46.0" and providers.VERSION == "0.46.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.46.0"
+    assert '#define AppVersion "0.46.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.34.0" and meta["versionCode"] == "21"
-    assert meta["size"] == apk.stat().st_size == 501035 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.34.0" and phone.apk_meta()["versionCode"] == "21"
+    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"
+    assert meta["size"] == apk.stat().st_size == 509227 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.35.0" and phone.apk_meta()["versionCode"] == "22"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         man = z.read("AndroidManifest.xml")
@@ -112,22 +112,22 @@ def test_self_updater_java_and_hooks_source():
     man = Path("android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert "android.permission.REQUEST_INSTALL_PACKAGES" in man and 'android:name=".UpdateResultReceiver"' in man
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.34.0"' in build and 'VERSION_CODE = "21"' in build
+    assert 'VERSION_NAME = "0.35.0"' in build and 'VERSION_CODE = "22"' in build
 
 
 def test_update_payload_and_status_logic(iso):
     info = phone.latest_apk_info()
-    assert info["version_code"] == 21 and info["version_name"] == "0.34.0" and info["url"] == "/app.apk"
-    assert len(info["sha256"]) == 64 and info["size"] == 501035
+    assert info["version_code"] == 22 and info["version_name"] == "0.35.0" and info["url"] == "/app.apk"
+    assert len(info["sha256"]) == 64 and info["size"] == 509227
     # older phone gets the update payload; current phone gets nothing; old APKs without app_code need a push
     p = phone.update_payload_for(13, False)
-    assert p and p["version_code"] == 21 and p["version_name"] == "0.34.0" and p["auto"] is True and p["push"] is False
-    assert phone.update_payload_for(21, False) is None and phone.update_payload_for(21, True) is None
+    assert p and p["version_code"] == 22 and p["version_name"] == "0.35.0" and p["auto"] is True and p["push"] is False
+    assert phone.update_payload_for(22, False) is None and phone.update_payload_for(22, True) is None
     assert phone.update_payload_for(0, False) is None
     p2 = phone.update_payload_for(0, True)
-    assert p2 and p2["push"] is True and p2["version_code"] == 21
+    assert p2 and p2["push"] is True and p2["version_code"] == 22
     st = phone.update_status()
-    assert st["apk_code"] == 21 and st["push_active"] is False
+    assert st["apk_code"] == 22 and st["push_active"] is False
     phone.push_update()
     st = phone.update_status()
     assert st["push_active"] is True and st["push_left_s"] > 500
@@ -142,18 +142,18 @@ def test_phone_server_update_endpoints_flow(iso):
         assert _http(base, "/api/phone/update-info")[0] == 401
         st, raw, _ = _http(base, "/api/phone/update-info", token=tok)
         j = json.loads(raw)
-        assert st == 200 and j["ok"] and j["version_code"] == 21 and j["version_name"] == "0.34.0" and j["url"] == "/app.apk"
+        assert st == 200 and j["ok"] and j["version_code"] == 22 and j["version_name"] == "0.35.0" and j["url"] == "/app.apk"
         # idle poll with an older app_code → update block (auto download+install), phone info recorded
         st, raw, _ = _http(base, "/api/phone/screen/poll", "POST",
                            {"device": "Test Phone", "app_version": "0.30.2", "app_code": 13}, token=tok)
         j = json.loads(raw)
         assert st == 200 and j["ok"] and j["watch"] is False
-        assert j["update"]["version_code"] == 21 and j["update"]["auto"] is True and j["update"]["push"] is False
+        assert j["update"]["version_code"] == 22 and j["update"]["auto"] is True and j["update"]["push"] is False
         stt = phone.update_status()
         assert stt["phone_code"] == 13 and stt["phone_version"] == "0.30.2" and stt["update_pending"] is True
         # same poll from the latest app → no update block
         j = json.loads(_http(base, "/api/phone/screen/poll", "POST",
-                             {"device": "Test Phone", "app_version": "0.34.0", "app_code": 21}, token=tok)[1])
+                             {"device": "Test Phone", "app_version": "0.35.0", "app_code": 22}, token=tok)[1])
         assert "update" not in j
         assert phone.update_status()["update_pending"] is False
         # push: an old-APK phone (no app_code) gets the payload with push=true; a current phone clears the push
@@ -162,21 +162,21 @@ def test_phone_server_update_endpoints_flow(iso):
         j = json.loads(raw)
         assert st == 200 and j["ok"] and j["push_active"] is True
         assert phone.update_status()["push_active"] is True
-        j = json.loads(_http(base, "/api/phone/screen/poll", "POST", {"app_code": 21}, token=tok)[1])
+        j = json.loads(_http(base, "/api/phone/screen/poll", "POST", {"app_code": 22}, token=tok)[1])
         assert "update" not in j and phone.update_status()["push_active"] is False
         # push again → old phone (app_code 13) receives push=true; /app.apk route serves the APK
         phone.push_update()
         j = json.loads(_http(base, "/api/phone/screen/poll", "POST", {"app_code": 13}, token=tok)[1])
-        assert j["update"]["push"] is True and j["update"]["version_code"] == 21
+        assert j["update"]["push"] is True and j["update"]["version_code"] == 22
         st, raw, _ = _http(base, "/app.apk")
-        assert st == 200 and raw[:2] == b"PK" and len(raw) == 501035
+        assert st == 200 and raw[:2] == b"PK" and len(raw) == 509227
         # old client without app_code: update only when a push is active
         phone.push_update()
         j = json.loads(_http(base, "/api/phone/screen/poll", "POST", {}, token=tok)[1])
         assert j["update"]["push"] is True
         # /api/state exposes update summary
         sw = json.loads(_http(base, "/api/state", token=tok)[1])["update"]
-        assert sw["apk_code"] == 21 and "push_active" in sw
+        assert sw["apk_code"] == 22 and "push_active" in sw
     finally:
         phone.stop()
         with phone._LOCK:
@@ -197,7 +197,7 @@ def test_ping_reports_apk_0303(iso):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.34.0" and pj["apk_code"] == "21" and pj["apk_size"] == 501035
+        assert pj["apk_version"] == "0.35.0" and pj["apk_code"] == "22" and pj["apk_size"] == 509227
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

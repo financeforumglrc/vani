@@ -3203,6 +3203,20 @@ def main(settings_provider=None) -> int:
                            double_escape=_double_escape if getattr(cfg, "double_esc", True) else None)
     hotkeys.start()
     hotkeys.ready.wait(timeout=4)
+    ptt_ctrl = None  # 0.46.0: optional hold-to-talk hotkey (VANI_PTT_HOTKEY=ctrl+shift+space)
+    _ptt_spec = (os.environ.get("VANI_PTT_HOTKEY") or "").strip()
+    if _ptt_spec:
+        try:
+            from . import ptt as _ptt
+            ptt_ctrl = _ptt.PttController(
+                on_text=lambda t: worker.type_command(t),
+                transcribe=lambda a: worker.ears.transcribe_command(a),
+                hotkey=_ptt_spec)
+            ptt_ctrl.start()
+            print(f"[ptt] push-to-talk ON: {_ptt_spec} (hold dabao → bolo → chhodo)")
+        except Exception as e:
+            ptt_ctrl = None
+            print(f"[ptt] start failed: {type(e).__name__}: {str(e)[:100]}")
     if cfg.api_key:
         worker.start()
     else:
@@ -3317,6 +3331,11 @@ def main(settings_provider=None) -> int:
 
     def shutdown():
         # Stop native-facing helpers first so nothing can call back into Python while the interpreter exits.
+        try:
+            if ptt_ctrl is not None:
+                ptt_ctrl.stop()  # 0.46.0: remove keyboard hooks for push-to-talk
+        except Exception as e:
+            print(f"[shutdown] ptt: {e}")
         try:
             hotkeys.stop()  # unregisters Win32 hotkeys; no low-level keyboard hook stays behind
         except Exception as e:

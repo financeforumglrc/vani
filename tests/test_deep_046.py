@@ -1,9 +1,9 @@
-"""0.45.0 — Scheduled Auto Research + Phone auto-save/open (APK 0.34.0/20).
+"""0.46.0 — Scheduled Auto Research + Phone auto-save/open (APK 0.35.0/20).
 
 Phase 1: persistent Auto Research schedules (daily / weekdays / weekends / fixed weekdays + time), catch-up window,
 once-per-occurrence claiming, Hinglish/English voice+typed add/list/pause/resume/remove/run-now, dashboard Today tab
 card + `/api/portal/research-schedule`, background scheduler thread in the live app.
-Phase 2: APK 0.34.0 auto-saves PC-delivered `Downloads\\DeepPhone` files into the phone's `Download/DeepPhone`
+Phase 2: APK 0.35.0 auto-saves PC-delivered `Downloads\\DeepPhone` files into the phone's `Download/DeepPhone`
 (MediaStore on Android 10+, read-only DeepFileProvider on Android 8-9), auto-opens the newest new file, shows
 `✓ Phone me saved` + Open in the Files tab, with auto-save / auto-open toggles.
 """
@@ -179,9 +179,14 @@ def test_schedule_due_claim_catchup_grace_once_per_day_and_weekdays():
     assert rs.claim_due(datetime(2026, 12, 22, 8, 1)) == []  # Tuesday
     due_mon = rs.claim_due(datetime(2026, 12, 21, 8, 1))
     assert [x["id"] for x in due_mon] == [mon["id"]]
-    # Friday schedule: next run jumps to Monday
+    # Friday schedule: next run is the next upcoming Friday 08:00 (wall-clock independent, 0.46.0)
     fri = rs.update_schedule(mon["id"], days=[4], time="08:00")
-    assert fri["next_run"].startswith("2026-12-25 08:00")
+    from datetime import timedelta as _td
+    _now = datetime.now()
+    _exp = _now.replace(hour=8, minute=0, second=0, microsecond=0)
+    while _exp <= _now or _exp.weekday() != 4:
+        _exp += _td(days=1)
+    assert fri["next_run"].startswith(_exp.strftime("%Y-%m-%d %H:%M")), (fri["next_run"], _exp)
     # 23:50 occurrence caught up at 00:30 next day, keyed to occurrence date so the next night still runs
     rs.clear_schedules()
     late = rs.add_schedule("night topic", "23:50", catchup_minutes=120, now=datetime(2026, 12, 24, 10, 0))
@@ -417,7 +422,7 @@ def test_schedule_portal_api_snapshot_and_today_card(monkeypatch, tmp_path, env_
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.45.0" and data["portal"] == "portal-v26"
+        assert st == 200 and data["version"] == "0.46.0" and data["portal"] == "portal-v27"
         assert data["research_schedules"] == [] and data["research_scheduler"]["catchup_minutes"] == 120
         st, raw = _http(base, "/api/portal/research-schedule", "POST",
                         {"action": "add", "topic": "climate finance 2026", "time": "08:00", "days": [0, 1, 2, 3, 4],
@@ -459,7 +464,7 @@ def test_schedule_portal_api_snapshot_and_today_card(monkeypatch, tmp_path, env_
                        "rsAction('add'", "rsAction('remove'", "2 ghante"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v26" in sw and "deep-portal-v24" not in sw
+        assert "deep-portal-v27" in sw and "deep-portal-v24" not in sw
     finally:
         live.stop()
 
@@ -488,12 +493,12 @@ def test_apk_033_native_auto_save_open_sources_and_binary_markers():
                    'android:grantUriPermissions="true"'):
         assert marker in manifest, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.34.0"' in build and 'VERSION_CODE = "21"' in build
+    assert 'VERSION_NAME = "0.35.0"' in build and 'VERSION_CODE = "22"' in build
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     apk = Path("assets/DeepPhone.apk")
-    assert meta["versionName"] == "0.34.0" and str(meta["versionCode"]) == "21"
+    assert meta["versionName"] == "0.35.0" and str(meta["versionCode"]) == "22"
     assert meta["size"] == apk.stat().st_size and len(meta["sha256"]) == 64
-    assert apk.stat().st_size == 501035
+    assert apk.stat().st_size == 509227
     with zipfile.ZipFile(apk) as z:
         assert {"AndroidManifest.xml", "classes.dex", "resources.arsc", "META-INF/MANIFEST.MF"} <= set(z.namelist())
         dex = z.read("classes.dex")
@@ -534,16 +539,16 @@ def test_phone_page_auto_save_markers_and_notify_files_metadata(monkeypatch):
 def test_version_044_env_and_readme_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
-    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.46.0" and providers.VERSION == "0.46.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.46.0"
+    assert '#define AppVersion "0.46.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_RESEARCH_SCHEDULER=true" in env_ex and "VANI_AUTO_RESEARCH_RUN=true" in env_ex
     app_src = Path("vani/app.py").read_text(encoding="utf-8")
     for marker in ("ResearchScheduler", "VANI_RESEARCH_SCHEDULER", 'name="deep-research-scheduler"' if False else "ResearchScheduler(worker=self)"):
         assert marker in app_src, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ('portal-v26', 'deep-portal-v26', '"/api/portal/research-schedule"', 'id="rsCard"',
+    for marker in ('portal-v27', 'deep-portal-v27', '"/api/portal/research-schedule"', 'id="rsCard"',
                    "renderResearchSchedules()", "research_schedules", "next_run_label"):
         assert marker in live_src, marker
     df_src = Path("vani/deskflow.py").read_text(encoding="utf-8")

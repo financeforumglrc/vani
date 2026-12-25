@@ -700,6 +700,48 @@ def _parse_docops(t: str):
         return "meeting_actions", None
     if re.fullmatch(r"(?:mesh\s*vpn|vpn\s+status|tailscale(?:\s+status)?|zerotier(?:\s+status)?|mesh\s+vpn\s+status)", s, re.I):
         return "meshvpn", None
+    # ---------------- 0.46.0 phases 1-6 quick commands ----------------
+    if re.fullmatch(r"(?:piper|local|neural)\s+tts(?:\s+status)?|tts\s+status", s, re.I):
+        return "tts_status", None
+    if re.fullmatch(r"(?:ptt|push[- ]to[- ]talk)\s+status", s, re.I):
+        return "ptt_status", None
+    if re.fullmatch(r"(?:apni\s+)?aawaz\s+(?:sikhao|seekho|enroll\s+karo|register\s+karo)|voice\s*onboard(?:ing)?|"
+                    r"enroll\s+(?:my\s+)?voice", s, re.I):
+        return "voice_enroll", None
+    if re.fullmatch(r"(?:(?:meeting|notes?)\s+(?:ke\s+|ki\s+)?action\s+items?\s+(?:se\s+|ko\s+)?reminders?\s*(?:banao|bana\s*do|set\s+karo)?|"
+                    r"meeting\s+action\s+reminders?)", s, re.I):
+        return "meeting_reminders", None
+    if re.fullmatch(r"(?:(?:receipts?|kharcha|kharch)\s+(?:summary|report|total|hisaab)|receipt\s+summary)", s, re.I):
+        return "receipts", ("summary", None, None)
+    if re.fullmatch(r"(?:(?:research\s+|auto\s+research\s+)?schedule\s+task|task\s+scheduler)\s+status", s, re.I):
+        return "taskrunner", ("status", None, None)
+    if re.fullmatch(r"(?:(?:(?:research|auto\s+research|schedule)\s+)?task\s+(?:install\s+karo|install)|"
+                    r"(?:schedule\s+task|task\s+scheduler)\s+(?:install\s+karo|install)|"
+                    r"schedule\s+task\s+on\s+karo|task\s+scheduler\s+on\s+karo)", s, re.I):
+        return "taskrunner", ("install", None, None)
+    if re.fullmatch(r"(?:(?:research|auto\s+research|schedule)\s+task\s+(?:remove\s+karo|hatao|uninstall)|"
+                    r"(?:schedule\s+task|task\s+scheduler)\s+(?:remove\s+karo|hatao|uninstall|off\s+karo))", s, re.I):
+        return "taskrunner", ("remove", None, None)
+    m = re.fullmatch(r"arena\s+(?:copilot|guide|manual\s+guide)\s*(?:for|on|ke\s+liye)?\s*(.*)", s, re.I)
+    if m:
+        return "arena_copilot", (m[1].strip() or None)
+    m = re.fullmatch(r"(?:compress|chhota(?:\s+karo)?)\s+pdf\s+(?:\"([^\"]+)\"|'([^']+)'|(.+))", s, re.I)
+    if m:
+        return "docops", ("compress", (m[1] or m[2] or m[3] or "").strip(), None)
+    m = re.fullmatch(r"(?:images?|photos?|pics?)\s+(?:to|se|ka|ki)\s+pdf\s*[: ]+(.+)", s, re.I)
+    if m:
+        return "docops", ("images2pdf", _split_paths(m[1]), None)
+    m = re.fullmatch(r"ocr\s+pdf\s+(?:\"([^\"]+)\"|'([^']+)'|(.+))", s, re.I)
+    if m:
+        return "docops", ("ocrpdf", (m[1] or m[2] or m[3] or "").strip(), None)
+    m = re.fullmatch(r"(?:encrypt|lock)\s+file\s+(?:\"([^\"]+)\"|'([^']+)'|(.+))", s, re.I)
+    if m:
+        return "securefile", ("encrypt", (m[1] or m[2] or m[3] or "").strip(), None)
+    if re.fullmatch(r"(?:stats|deep\s+(?:activity\s+)?stats|(?:activity|weekly)\s+(?:stats|summary|report)|hafte\s+ka\s+report)", s, re.I):
+        return "activity_stats", None
+    m = re.fullmatch(r"(?:decrypt|unlock)\s+file\s+(?:\"([^\"]+)\"|'([^']+)'|(.+))", s, re.I)
+    if m:
+        return "securefile", ("decrypt", (m[1] or m[2] or m[3] or "").strip(), None)
     return None
 
 
@@ -742,6 +784,9 @@ def parse(text):
     sel = _parse_selection(s)
     if sel:
         return "selection", sel
+    docops_plan = _parse_docops(t)  # 0.46.0: local extras run before the generic command parser ("ocr pdf", "lock file", …)
+    if docops_plan:
+        return docops_plan
     try:  # 0.12.0 features (coding companion, project brain, vision, office, profile, trust, ...)
         from . import commands as _commands
         _extra_plan = _commands.parse(t)
@@ -750,9 +795,6 @@ def parse(text):
         _extra_plan = None
     if _extra_plan:
         return _extra_plan
-    docops_plan = _parse_docops(t)
-    if docops_plan:
-        return docops_plan
     wf = _parse_workflow(t)
     if wf:
         return wf
@@ -1436,6 +1478,51 @@ def run(plan, agent):
     if kind == "meshvpn":
         from . import meshvpn
         return meshvpn.summary()
+    if kind == "tts_status":
+        from . import piper_tts
+        return piper_tts.summary()
+    if kind == "ptt_status":
+        from . import ptt
+        import os as _os
+        spec = (_os.environ.get("VANI_PTT_HOTKEY") or "").strip()
+        return ptt.status_text(active=bool(spec), spec=spec)
+    if kind == "voice_enroll":
+        from . import voice_onboard
+        res = voice_onboard.enroll_guided()
+        return str(res.get("message") or res.get("error") or "Voice onboarding fail.")
+    if kind == "meeting_reminders":
+        from . import meeting
+        res = meeting.actions_to_reminders()
+        if not res.get("ok"):
+            return str(res.get("error") or "Meeting action reminders set nahi hue.")
+        lines = [f"{len(res['reminders'])} reminder(s) set — actions: {res['path']}"]
+        for r in res["reminders"][:8]:
+            lines.append(f"- {time.strftime('%d %b %H:%M', time.localtime(r['due']))} · {r['action'][:110]}")
+        return "\n".join(lines)
+    if kind == "taskrunner":
+        from . import taskrunner
+        act = data[0] if data else "status"
+        if act == "install":
+            res = taskrunner.install()
+            return (f"Task Scheduler install ✓ ({res.get('task')}, every {res.get('minutes')} min) — tray app band ho to bhi due schedules chalenge."
+                    if res.get("ok") else f"Task Scheduler install fail: {res.get('error')}")
+        if act == "remove":
+            res = taskrunner.remove()
+            return (f"Task Scheduler task '{res.get('task')}' hata diya." if res.get("ok")
+                    else f"Task Scheduler remove fail: {res.get('error')}")
+        return taskrunner.summary()
+    if kind == "arena_copilot":
+        from . import arena_copilot
+        return arena_copilot.prepare(data or "").get("text", "")
+    if kind == "securefile":
+        from . import secure_store
+        act = data[0] if data else "encrypt"
+        path = data[1] if len(data) > 1 else ""
+        res = secure_store.encrypt_path(path) if act == "encrypt" else secure_store.decrypt_path(path)
+        return str(res.get("message") or res.get("error") or "secure file fail")
+    if kind == "activity_stats":
+        from . import activity_stats
+        return activity_stats.text()
     if kind == "workflow":
         return _run_workflow(data, agent)
     if kind == "watch":

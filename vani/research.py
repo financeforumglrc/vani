@@ -185,12 +185,13 @@ def search_news(topic: str, limit: int = 4, timeout: float = 5.0) -> list[dict]:
 
 
 def gather_web(topic: str, limit: int = 9, timeout: float = 5.0) -> list[dict]:
-    """Multi-source free web research: deep Wikipedia + Google News + arXiv + Crossref + DuckDuckGo fallback."""
-    limit = max(1, min(13, int(limit)))
+    """Multi-source free web research: deep Wikipedia + Google News + arXiv + Crossref + OpenAlex + PubMed + DDG fallback."""
+    limit = max(1, min(17, int(limit)))
     cands: list[dict] = []
     providers = [
         (lambda t, limit=2, timeout=timeout: search_wikipedia(t, limit=limit, timeout=timeout, deep=True), 2),
-        (search_news, 3), (search_arxiv, 2), (search_crossref, 2), (search_web, 2),
+        (search_news, 3), (search_arxiv, 2), (search_crossref, 2), (search_openalex, 2), (search_pubmed, 2),
+        (search_web, 2),
     ]
     for fn, n in providers:
         if len(cands) >= limit:
@@ -285,6 +286,91 @@ def search_crossref(topic: str, limit: int = 2, timeout: float = 4.0) -> list[di
                     "source": container or "doi.org", "credibility": "high"})
         if len(out) >= max(1, int(limit)):
             break
+    return out
+
+
+def search_openalex(topic: str, limit: int = 2, timeout: float = 4.5) -> list[dict]:
+    """OpenAlex public works API (no key): reconstructs abstracts from the inverted index. Returns [] on error."""
+    try:
+        import requests
+        rows = max(1, min(5, int(limit)))
+        r = requests.get("https://api.openalex.org/works", params={
+            "search": topic, "per-page": rows, "sort": "relevance_score:desc"},
+            headers={"User-Agent": _UA}, timeout=float(timeout))
+        if getattr(r, "status_code", 0) != 200:
+            return []
+        items = ((r.json() or {}).get("results")) or []
+    except Exception:
+        return []
+    out: list[dict] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        title = _clean(it.get("display_name") or it.get("title") or "", 180)
+        url = str(it.get("doi") or (it.get("primary_location") or {}).get("landing_page_url") or "").strip()
+        if not title or not url.startswith(("http://", "https://")):
+            continue
+        inv = it.get("abstract_inverted_index")
+        abstract = ""
+        if isinstance(inv, dict) and inv:
+            pos: list[tuple[int, str]] = []
+            for word, idxs in inv.items():
+                for ix in (idxs or []):
+                    if isinstance(ix, int) and 0 <= ix < 600:
+                        pos.append((ix, str(word)))
+            if pos:
+                pos.sort(key=lambda x: x[0])
+                abstract = _clean(" ".join(w for _, w in pos), 850)
+        venue = ""
+        try:
+            pl = it.get("primary_location") or {}
+            venue = _clean(((pl.get("source") or {}).get("display_name")) or "", 80)
+        except Exception:
+            venue = ""
+        year = it.get("publication_year")
+        snippet = abstract or (title + (f" — {venue}" if venue else "") + (f" ({year})" if year else ""))
+        out.append({"title": title, "url": url, "snippet": snippet[:900], "kind": "web",
+                    "source": venue or "openalex.org", "credibility": "high"})
+        if len(out) >= rows:
+            break
+    return out
+
+
+def search_pubmed(topic: str, limit: int = 2, timeout: float = 4.0) -> list[dict]:
+    """PubMed E-utilities (esearch + esummary, no key, max 5): biomedical / health evidence. [] on error."""
+    try:
+        import requests
+        rows = max(1, min(5, int(limit)))
+        r1 = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+                          params={"db": "pubmed", "term": topic, "retmode": "json", "retmax": rows},
+                          headers={"User-Agent": _UA}, timeout=float(timeout))
+        if getattr(r1, "status_code", 0) != 200:
+            return []
+        ids = ((r1.json() or {}).get("esearchresult") or {}).get("idlist") or []
+        ids = [str(x) for x in ids if str(x).isdigit()][:rows]
+        if not ids:
+            return []
+        r2 = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+                          params={"db": "pubmed", "id": ",".join(ids), "retmode": "json"},
+                          headers={"User-Agent": _UA}, timeout=float(timeout))
+        if getattr(r2, "status_code", 0) != 200:
+            return []
+        result = ((r2.json() or {}).get("result")) or {}
+    except Exception:
+        return []
+    out: list[dict] = []
+    for pid in ids:
+        it = result.get(pid)
+        if not isinstance(it, dict):
+            continue
+        title = _clean(it.get("title") or "", 180)
+        if not title:
+            continue
+        journal = _clean(it.get("source") or it.get("fulljournalname") or "", 80)
+        date = _clean(it.get("pubdate") or it.get("epubdate") or "", 40)
+        snippet = title + (f" — {journal}" if journal else "") + (f" ({date})" if date else "")
+        out.append({"title": title, "url": f"https://pubmed.ncbi.nlm.nih.gov/{pid}/", "snippet": snippet[:900],
+                    "kind": "web", "source": journal or "pubmed.ncbi.nlm.nih.gov", "credibility": "high"})
     return out
 
 
@@ -574,6 +660,85 @@ def research(topic: str, *, use_web: bool | None = None, web_search_fn=None, loc
             "count": len(sources), "local": local_n, "web": len(sources) - local_n,
             "markdown": md, "text": text, "path": str(md_path), "pdf_path": str(pdf_path) if pdf_path else "",
             "ingested": ingested}
+
+
+_CLAIM_NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_CITE_RE = re.compile(r"\[(\d+(?:\s*[,\-]\s*\d+)*)\]")
+
+
+def _numbers_in(text: str) -> set[str]:
+    out = set()
+    for m in _CLAIM_NUM_RE.finditer(str(text or "")):
+        s = m.group(0).replace(",", "").rstrip(".")
+        if s:
+            out.add(s)
+    return out
+
+
+def fact_check(report_md: str, sources: list[dict]) -> dict:
+    """0.46.0 fact-check lane: every sentence with numbers is checked against the snippets of the sources it cites.
+    Number-presence match only (conservative, never claims semantic truth); unsupported claims are surfaced for review."""
+    raw = str(report_md or "")
+    # ignore references list + code fences
+    body = raw.split("\n## References")[0]
+    body = re.sub(r"```.*?```", " ", body, flags=re.S)
+    support_all = []
+    for s in sources or []:
+        if isinstance(s, dict):
+            t = f"{s.get('title') or ''} {s.get('snippet') or ''}"
+            support_all.append(t)
+    claims: list[dict] = []
+    unsupported: list[dict] = []
+    seen: set[str] = set()
+    for chunk in re.split(r"\n+|(?<=[.!?।])\s+", body):
+        line = chunk.strip()
+        if not line or line.startswith(("#", "|", ">", "- [", "```")):
+            continue
+        line = re.sub(r"^[-*•]\s+", "", line)
+        line = re.sub(r"^\d+[.)]\s+", "", line)
+        cites: list[int] = []
+        for m in _CITE_RE.finditer(line):
+            for part in re.split(r"\s*,\s*", m.group(1)):
+                mm = re.fullmatch(r"(\d+)\s*-\s*(\d+)", part)
+                if mm:
+                    a, b = int(mm.group(1)), int(mm.group(2))
+                    if 0 < a <= b <= max(1, len(support_all)):
+                        cites.extend(range(a, b + 1))
+                elif part.isdigit():
+                    cites.append(int(part))
+        plain = _CITE_RE.sub(" ", line)
+        nums = _numbers_in(plain)
+        # ignore lone sentence-index numbers / years-only trivialities? keep years: reports cite 2026 claims too
+        if not nums or len(plain.strip()) < 25:
+            continue
+        key = plain.strip().lower()[:160]
+        if key in seen:
+            continue
+        seen.add(key)
+        srcs = [support_all[i - 1] for i in sorted(set(cites)) if 1 <= i <= len(support_all)] or support_all
+        sup_nums: set[str] = set()
+        for t in srcs:
+            sup_nums |= _numbers_in(t)
+        missing = sorted(n for n in nums if n not in sup_nums)
+        item = {"claim": plain.strip()[:240], "citations": sorted(set(cites)), "numbers": sorted(nums),
+                "missing": missing, "supported": not missing}
+        claims.append(item)
+        if missing:
+            unsupported.append(item)
+    return {"checked": len(claims), "supported": len(claims) - len(unsupported), "unsupported": unsupported[:12],
+            "claims": claims[:24], "note": "Automatic number-vs-snippet check only; not semantic fact-checking."}
+
+
+def fact_check_markdown(result: dict) -> str:
+    r = result or {}
+    n = int(r.get("checked") or 0)
+    ok = int(r.get("supported") or 0)
+    lines = [f"- Automatic number check: {ok}/{n} numeric claims ke numbers cited source snippets me mile."]
+    for item in (r.get("unsupported") or [])[:8]:
+        miss = ", ".join(str(x) for x in item.get("missing") or [])
+        lines.append(f"- Check karo (source snippet me number nahi mila: {miss}): {str(item.get('claim') or '')[:200]}")
+    lines.append("- Ye sirf number-presence check hai (semantic truth verify nahi); critical claims khud verify karo.")
+    return "\n".join(lines)
 
 
 def reset_for_tests() -> None:

@@ -285,6 +285,81 @@ def write_actions(text: str | None = None, notes_dir=None) -> dict:
     return {"ok": True, "path": str(out), "actions": actions, "source": str(src) if src else ""}
 
 
+_DAY_WORDS = {"somvar": 0, "somvaar": 0, "monday": 0, "mon": 0, "mangalvar": 1, "mangalvaar": 1, "tuesday": 1, "tue": 1,
+              "budhvar": 2, "budhvaar": 2, "wednesday": 2, "wed": 2, "guruvar": 3, "guruvaar": 3, "brihaspativar": 3,
+              "thursday": 3, "thu": 3, "shukravar": 4, "shukravaar": 4, "friday": 4, "fri": 4, "shanivar": 5, "shanivaar": 5,
+              "saturday": 5, "sat": 5, "ravivar": 6, "ravivaar": 6, "sunday": 6, "sun": 6}
+
+
+def parse_due(text: str, now=None) -> float:
+    """0.46.0: heuristic due time from an action item ('kal subah 9 baje', 'by friday', 'shaam 6 baje') → epoch.
+    Default: next day 09:00 local; always returns a future epoch."""
+    from datetime import datetime, timedelta, time as dtime
+    now = now or datetime.now()
+    low = str(text or "").lower()
+    days_ahead = 1  # default: tomorrow
+    if re.search(r"\b(aaj|today|abhi|tonight)\b", low):
+        days_ahead = 0
+    elif re.search(r"\b(parso|parson|day after)\b", low):
+        days_ahead = 2
+    elif re.search(r"\b(kal|tomorrow|tmrw)\b", low):
+        days_ahead = 1
+    wd = next((v for k, v in _DAY_WORDS.items() if re.search(r"\b" + re.escape(k) + r"\b", low)), None)
+    hour, minute = 9, 0
+    tm = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|bje)\b", low)
+    if not tm:
+        tm = re.search(r"\b(?:at|by|se\s+pehle)\s+(\d{1,2})(?::(\d{2}))?\b", low)
+    if tm:
+        hour = int(tm.group(1))
+        minute = int(tm.group(2) or 0)
+        ap = (tm.group(3) or "").lower()
+        if ap == "pm" and hour < 12:
+            hour += 12
+        elif ap == "am" and hour == 12:
+            hour = 0
+        elif re.search(r"\b(shaam|sham|evening|raat|night)\b", low) and hour < 12:
+            hour += 12
+    hour = max(0, min(23, hour))
+    minute = max(0, min(59, minute))
+    base_date = now.date()
+    if wd is not None:
+        ahead = (wd - base_date.weekday()) % 7
+        if ahead == 0 and now.time() >= dtime(hour, minute):
+            ahead = 7
+        target = base_date + timedelta(days=ahead)
+    else:
+        target = base_date + timedelta(days=days_ahead)
+    dt = datetime.combine(target, dtime(hour, minute))
+    if dt <= now:
+        dt += timedelta(days=1)
+    return dt.timestamp()
+
+
+def actions_to_reminders(text: str | None = None, notes_dir=None, add_fn=None, now=None) -> dict:
+    """0.46.0: turn extracted action items into real Deep reminders (watchers store). add_fn(text, due_epoch) injectable."""
+    if add_fn is None:
+        def add_fn(rem_text, due_epoch):
+            from . import watchers
+            return watchers.add_reminder(rem_text, due_epoch)
+    res = write_actions(text, notes_dir=notes_dir)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "actions nahi mile", "reminders": []}
+    created = []
+    base_ts = time.time()
+    for i, action in enumerate(res["actions"]):
+        due = parse_due(action, now=now)
+        if due < base_ts:
+            due = base_ts + 60
+        rem = f"Meeting action: {action[:300]}"
+        try:
+            item = add_fn(rem, due)
+            created.append({"action": action, "due": due, "reminder": item})
+        except Exception as e:
+            return {"ok": False, "error": f"reminder set fail: {type(e).__name__}: {str(e)[:100]}",
+                    "actions": res["actions"], "reminders": created, "path": res["path"]}
+    return {"ok": True, "actions": res["actions"], "reminders": created, "path": res["path"]}
+
+
 def open_latest() -> str:
     if not MEETING_DIR.exists():
         return "There are no meeting notes yet. Say 'start meeting mode' during a meeting or lecture."

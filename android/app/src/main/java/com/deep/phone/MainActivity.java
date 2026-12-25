@@ -2,6 +2,7 @@ package com.deep.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,6 +14,8 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.ViewGroup;
@@ -25,13 +28,19 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -43,11 +52,17 @@ public class MainActivity extends Activity {
     static final String K_SHARE = "pending_share";
     private static final int REQ_VOICE = 51;
     private static final int REQ_NOTIF = 52;
+    private static final int REQ_UNLOCK = 53;
+    private static final String K_LOCK_HASH = "app_lock_hash";
+    private static final String K_LOCK_SALT = "app_lock_salt";
+    private static boolean sessionUnlocked = false;  // 0.46.0: app lock stays unlocked for this process session
     private boolean jsFullscreen = false;
 
     private WebView web;
     private ProgressBar bar;
     private SharedPreferences prefs;
+    private FrameLayout rootView;
+    private View lockView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +81,8 @@ public class MainActivity extends Activity {
         bar.setIndeterminate(true);
         root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
         setContentView(root);
+        rootView = root;
+        if (lockEnabled() && !sessionUnlocked) showLockOverlay();  // 0.46.0: native app-lock gate over everything
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -304,6 +321,8 @@ public class MainActivity extends Activity {
                 }
             }
             callVoiceResult(text, err);
+        } else if (requestCode == REQ_UNLOCK && resultCode == RESULT_OK) {
+            unlockNow();  // 0.46.0: phone fingerprint / screen-lock unlock for the app lock
         }
     }
 
@@ -354,7 +373,13 @@ public class MainActivity extends Activity {
                             }
                         });
                 DeepFileJob.schedule(this);  // 0.45.0: periodic background sync stays scheduled
+                // 0.46.0: optional 24x7 sync runs in a foreground service only while the toggle is ON
+                if (DeepFileSync.fgSync(this)) DeepSyncService.start(this);
+                else DeepSyncService.stop(this);
+            } else {
+                DeepSyncService.stop(this);
             }
+            if (lockEnabled() && !sessionUnlocked && lockView == null) showLockOverlay();
         } catch (Throwable ignored) {
         }
     }
@@ -385,6 +410,138 @@ public class MainActivity extends Activity {
             }
         }
         super.onDestroy();
+    }
+
+    // ---------------- 0.46.0: app lock (PIN + device lock / fingerprint) ----------------
+    private boolean lockEnabled() {
+        return prefs != null && !prefs.getString(K_LOCK_HASH, "").isEmpty();
+    }
+
+    static String lockHash(String salt, String pin) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] b = md.digest((salt + ":" + pin).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private boolean verifyAppLock(String pin) {
+        String salt = prefs.getString(K_LOCK_SALT, "");
+        String hash = prefs.getString(K_LOCK_HASH, "");
+        if (salt.isEmpty() || hash.isEmpty() || pin == null) return false;
+        return lockHash(salt, pin.trim()).equalsIgnoreCase(hash);
+    }
+
+    private boolean setAppLockPin(String pin) {
+        String p = pin == null ? "" : pin.trim();
+        if (!p.matches("\\d{4,8}")) return false;
+        String salt = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        prefs.edit().putString(K_LOCK_SALT, salt).putString(K_LOCK_HASH, lockHash(salt, p)).apply();
+        sessionUnlocked = true;  // current session stays open; next cold start asks for PIN / device lock
+        return true;
+    }
+
+    private boolean clearAppLockPin(String pin) {
+        if (!verifyAppLock(pin)) return false;
+        prefs.edit().remove(K_LOCK_HASH).remove(K_LOCK_SALT).apply();
+        if (lockView != null && rootView != null) {
+            try { rootView.removeView(lockView); } catch (Throwable ignored) {}
+            lockView = null;
+        }
+        return true;
+    }
+
+    private void showLockOverlay() {
+        if (rootView == null || lockView != null) return;
+        if (prefs.getString(K_LOCK_HASH, "").isEmpty()) {
+            unlockNow();
+            return;
+        }
+        final float d = getResources().getDisplayMetrics().density;
+        FrameLayout layer = new FrameLayout(this);
+        layer.setBackgroundColor(Color.parseColor("#0b1220"));
+        layer.setClickable(true);  // swallow touches to the WebView behind
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding((int) (d * 28), 0, (int) (d * 28), 0);
+        TextView title = new TextView(this);
+        title.setText("Deep locked");
+        title.setTextColor(Color.parseColor("#f8fafc"));
+        title.setTextSize(26);
+        title.setGravity(Gravity.CENTER);
+        col.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText("App PIN daalo, ya phone ke fingerprint / screen lock se kholo.");
+        sub.setTextColor(Color.parseColor("#94a3b8"));
+        sub.setTextSize(13.5f);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, (int) (d * 8), 0, (int) (d * 20));
+        col.addView(sub);
+        final EditText pin = new EditText(this);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setHint("App PIN (4–8 digits)");
+        pin.setTextColor(Color.parseColor("#f8fafc"));
+        pin.setHintTextColor(Color.parseColor("#64748b"));
+        pin.setGravity(Gravity.CENTER);
+        pin.setSingleLine(true);
+        col.addView(pin, new LinearLayout.LayoutParams((int) (d * 220), ViewGroup.LayoutParams.WRAP_CONTENT));
+        final TextView msg = new TextView(this);
+        msg.setTextColor(Color.parseColor("#f87171"));
+        msg.setTextSize(12.5f);
+        msg.setPadding(0, (int) (d * 6), 0, (int) (d * 8));
+        col.addView(msg);
+        Button unlock = new Button(this);
+        unlock.setText("Unlock with PIN");
+        unlock.setAllCaps(false);
+        unlock.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (verifyAppLock(pin.getText().toString())) {
+                    unlockNow();
+                } else {
+                    msg.setText("Galat PIN — dobara try karo.");
+                    pin.setText("");
+                }
+            }
+        });
+        col.addView(unlock);
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isDeviceSecure()) {
+                Button dev = new Button(this);
+                dev.setText("Unlock with fingerprint / device lock");
+                dev.setAllCaps(false);
+                dev.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            KeyguardManager km2 = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                            Intent i = km2 == null ? null : km2.createConfirmDeviceCredentialIntent(
+                                    "Unlock Deep", "Confirm phone lock (PIN / pattern / fingerprint / face)");
+                            if (i != null) startActivityForResult(i, REQ_UNLOCK);
+                        } catch (Throwable e) {
+                            msg.setText("Device lock khul nahi raha: " + e.getMessage());
+                        }
+                    }
+                });
+                col.addView(dev);
+            }
+        } catch (Throwable ignored) {
+        }
+        layer.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootView.addView(layer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        lockView = layer;
+    }
+
+    private void unlockNow() {
+        sessionUnlocked = true;
+        if (lockView != null && rootView != null) {
+            try { rootView.removeView(lockView); } catch (Throwable ignored) {}
+        }
+        lockView = null;
     }
 
     private class Bridge {
@@ -716,6 +873,42 @@ public class MainActivity extends Activity {
                 }
             }, 4000);
             return box[0].toString();
+        }
+
+        // ---------------- 0.46.0: 24x7 sync toggle, sync diagnostics, app lock ----------------
+        @JavascriptInterface
+        public String syncDiagnostics() {
+            return DeepFileSync.diagnosticsJson(getApplicationContext()).toString();
+        }
+
+        @JavascriptInterface
+        public String setFgSync(boolean on) {
+            try {
+                DeepFileSync.setFgSync(getApplicationContext(), on);
+                if (on && paired() && DeepFileSync.autoSave(getApplicationContext())) {
+                    DeepFileJob.schedule(getApplicationContext());
+                    DeepSyncService.start(getApplicationContext());
+                } else {
+                    DeepSyncService.stop(getApplicationContext());
+                }
+            } catch (Throwable ignored) {
+            }
+            return DeepFileSync.diagnosticsJson(getApplicationContext()).toString();
+        }
+
+        @JavascriptInterface
+        public boolean appLockEnabled() {
+            return lockEnabled();
+        }
+
+        @JavascriptInterface
+        public boolean setAppLock(String pin) {
+            return setAppLockPin(pin);
+        }
+
+        @JavascriptInterface
+        public boolean clearAppLock(String pin) {
+            return clearAppLockPin(pin);
         }
     }
 }

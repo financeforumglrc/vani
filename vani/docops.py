@@ -109,8 +109,116 @@ def protect_pdf(path: str, password: str, out_path=None) -> dict:
     return {"ok": True, "path": str(out), "pages": len(r.pages), "encrypted": True, "size": out.stat().st_size}
 
 
+def compress_pdf(path: str, out_path=None) -> dict:
+    """0.46.0: lossless-ish content-stream compression (pypdf) → smaller PDF; keeps pages/text."""
+    from pypdf import PdfWriter
+    r = _reader(path)
+    src = Path(str(path)).expanduser()
+    w = PdfWriter()
+    for pg in r.pages:
+        try:
+            pg.compress_content_streams()
+        except Exception:
+            pass
+        w.add_page(pg)
+    try:
+        w.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    except Exception:
+        pass
+    out = Path(out_path) if out_path else _dir() / f"{src.stem}-compressed-{time.strftime('%Y%m%d-%H%M%S')}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as f:
+        w.write(f)
+    before, after = src.stat().st_size, out.stat().st_size
+    return {"ok": True, "path": str(out), "pages": len(r.pages), "before": before, "after": after,
+            "saved_pct": round(max(0.0, (1 - after / max(1, before)) * 100.0), 1)}
+
+
+def images_to_pdf(paths: list, out_path=None) -> dict:
+    """0.46.0: combine JPG/PNG images into one A4 PDF (ReportLab, local)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+    clean = [str(p).strip().strip('"') for p in (paths or []) if str(p).strip().strip('"')]
+    if not clean:
+        raise ValueError("Kam se kam ek image path do.")
+    pw, ph = A4
+    out = Path(out_path) if out_path else _dir() / f"images-{time.strftime('%Y%m%d-%H%M%S')}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    c = canvas.Canvas(str(out), pagesize=A4)
+    n = 0
+    for p in clean:
+        ip = Path(p).expanduser()
+        if not ip.is_file():
+            raise FileNotFoundError(f"Image nahi mili: {ip}")
+        img = ImageReader(str(ip))
+        iw, ih = img.getSize()
+        margin = 30
+        scale = min((pw - 2 * margin) / float(iw), (ph - 2 * margin) / float(ih))
+        w, h = iw * scale, ih * scale
+        c.drawImage(img, (pw - w) / 2.0, (ph - h) / 2.0, width=w, height=h, preserveAspectRatio=True, mask="auto")
+        c.showPage()
+        n += 1
+    c.save()
+    return {"ok": True, "path": str(out), "images": n, "size": out.stat().st_size}
+
+
+def ocr_pdf(path: str, ocr_fn=None, out_path=None, max_pages: int = 8) -> dict:
+    """0.46.0: OCR a scanned PDF page by page (pypdfium2 render → existing vision.ocr_image) → text file."""
+    import os
+    import tempfile
+    import pypdfium2 as pdfium
+    src = Path(str(path)).expanduser()
+    if not src.is_file():
+        raise FileNotFoundError(f"PDF nahi mili: {src}")
+    if ocr_fn is None:
+        from . import vision
+        ocr_fn = vision.ocr_image
+    pdf = pdfium.PdfDocument(str(src))
+    total = len(pdf)
+    pages = []
+    tmpd = Path(tempfile.mkdtemp(prefix="deep-ocrpdf-"))
+    try:
+        for i in range(min(int(max_pages), total)):
+            img = pdf[i].render(scale=2.0).to_pil()
+            ip = tmpd / f"page-{i + 1}.png"
+            img.save(ip)
+            res = ocr_fn(str(ip)) or {}
+            text = res.get("text") if isinstance(res, dict) else str(res)
+            pages.append(f"## Page {i + 1}\n" + str(text or "").strip())
+        try:
+            pdf.close()
+        except Exception:
+            pass
+    finally:
+        for f in tmpd.glob("*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        try:
+            tmpd.rmdir()
+        except OSError:
+            pass
+    out = Path(out_path) if out_path else _dir() / f"{src.stem}-ocr-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    body = "\n\n".join(pages).strip() + "\n"
+    out.write_text(body, encoding="utf-8")
+    return {"ok": True, "path": str(out), "pages": total, "ocr_pages": len(pages), "chars": len(body)}
+
+
 def run(action: str, arg=None, extra=None) -> str:
     try:
+        if action == "compress":
+            res = compress_pdf(str(arg), extra)
+            return (f"PDF compressed: {res['pages']} pages · {res['before']:,} → {res['after']:,} bytes "
+                    f"({res['saved_pct']}% saved) → {res['path']}")
+        if action == "images2pdf":
+            res = images_to_pdf(arg if isinstance(arg, list) else [arg], extra)
+            return f"Images → PDF: {res['images']} image(s) · {res['size']:,} bytes → {res['path']}"
+        if action == "ocrpdf":
+            res = ocr_pdf(str(arg))
+            return f"OCR PDF: {res['ocr_pages']}/{res['pages']} page(s) → {res['chars']} chars → {res['path']}"
         if action == "merge":
             res = merge_pdfs(arg if isinstance(arg, list) else [arg, extra])
             return f"Merged {res['inputs']} PDFs → {res['pages']} pages · {res['path']}"

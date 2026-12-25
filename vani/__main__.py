@@ -53,10 +53,24 @@ def main() -> int:
     ap.add_argument("--benchmark", action="store_true", help="run the offline self-benchmark suite")
     ap.add_argument("--version", action="store_true", help="print Deep's version")
     ap.add_argument("--wait-for-previous", action="store_true", help=argparse.SUPPRESS)  # restart from Settings
+    ap.add_argument("--schedule-once", action="store_true",
+                    help="run any due Auto Research schedules once and exit (used by Windows Task Scheduler)")
     ap.add_argument("--supervise", action="store_true", help="keep Deep running; restart her if she stops")
     ap.add_argument("--settings", choices=["opencode", "current"], nargs="?", const="current",
                     help="Open Settings before starting the voice listener")
     args = ap.parse_args()
+    if args.schedule_once:  # 0.46.0: Task Scheduler entry — same atomic claim_due store, no tray app needed
+        try:
+            from .config import load_config
+            load_config()
+        except Exception:
+            pass
+        from . import taskrunner
+        results = taskrunner.run_due_now()
+        print(f"[schedule-once] ran {len(results)} schedule(s)")
+        for r in results:
+            print(f"  #{r.get('id')} {r.get('status')}: {r.get('message')}")
+        return 0 if all(r.get("ok") for r in results) else 1
     if args.supervise:
         from .supervisor import main as supervise
         return supervise()

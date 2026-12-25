@@ -7,6 +7,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -14,11 +16,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
+import java.util.List;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -40,6 +46,8 @@ final class AgentOverlay {
     private static volatile boolean showing = false;
     private static View panelRoot;
     private static View pickerRoot;
+    private static boolean islandMode = false;
+    private static int islandCutW = 0, islandCutH = 0;  // 0.46.0: real display-cutout size (px) the island wraps
     private static final Runnable TICK = new Runnable() {
         public void run() {
             update();
@@ -52,6 +60,126 @@ final class AgentOverlay {
 
     static boolean isShowing() {
         return showing;
+    }
+
+    /**
+     * 0.46.0 iPhone-style Dynamic Island around the REAL camera cutout (realme GT 7 punch-hole, notches, etc.):
+     * reads DisplayCutout via WindowMetrics/WindowInsets (API 30+) and returns {x, y, w, h, cutW, cutH}.
+     * The capsule wraps the camera hole with a wing on both sides; when no cutout exists (emulator/tablet) a compact
+     * synthetic camera window is drawn at top-center. [[0.46.0 island geometry]]
+     */
+    static int[] computeIsland(Context ctx) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int cutW, cutH, cx = sw / 2, cy;
+        Rect cut = null;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                WindowManager w = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+                WindowMetrics wmtr = w.getCurrentWindowMetrics();
+                WindowInsets wi = wmtr.getWindowInsets();
+                DisplayCutout dc = wi.getDisplayCutout();  // null when the display has no cutout
+                if (dc != null) {
+                    List<Rect> rects = dc.getBoundingRects();
+                    if (rects != null && !rects.isEmpty()) {
+                        for (Rect r : rects) {
+                            if (r != null && r.width() > 0 && r.height() > 0) {
+                                cut = new Rect(r);
+                                if (r.top <= (int) (d * 10f)) break;  // prefer the top camera cutout
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (cut != null) {
+            cutW = cut.width();
+            cutH = cut.height();
+            cx = cut.centerX();
+            cy = cut.centerY();
+        } else {
+            cutW = 0;
+            cutH = 0;
+            cy = Math.round(d * 25f);
+        }
+        int wing = Math.round(d * 46f);
+        int visualCut = cut != null ? cutW : Math.round(d * 18f);
+        int w = Math.min(sw, visualCut + 2 * wing);
+        int h = Math.max(Math.round(d * 34f), (cut != null ? cutH : Math.round(d * 18f)) + Math.round(d * 10f));
+        int x = Math.max(0, Math.min(sw - w, cx - w / 2));
+        int y = cut != null ? Math.max(0, cy - h / 2) : Math.round(d * 8f);
+        return new int[]{x, y, w, h, cutW, cutH};
+    }
+
+    /** 0.46.0: switch the overlay window to the cutout-hugging Dynamic Island capsule. [[0.46.0 island apply]] */
+    static void applyIsland(Context ctx) {
+        if (ctx == null || lp == null) return;
+        int[] g = computeIsland(ctx);
+        islandMode = true;
+        islandCutW = g[4];
+        islandCutH = g[5];
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.width = g[2];
+        lp.height = g[3];
+        lp.x = g[0];
+        lp.y = g[1];
+        lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;  // draw around the camera hole
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        if (root != null && bubble != null) {
+            if (label != null) label.setVisibility(View.GONE);
+            root.setPadding(0, 0, 0, 0);
+            bubble.setLayoutParams(new LinearLayout.LayoutParams(g[2], g[3]));
+        }
+    }
+
+    /** 0.46.0: back to the normal 56dp draggable bubble. [[0.46.0 bubble restore]] */
+    static void applyBubble(Context ctx) {
+        if (ctx == null) return;
+        float d = ctx.getResources().getDisplayMetrics().density;
+        islandMode = false;
+        islandCutW = 0;
+        islandCutH = 0;
+        if (lp != null) {
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            }
+        }
+        if (root != null && bubble != null) {
+            int bs = (int) (d * 56);
+            bubble.setLayoutParams(new LinearLayout.LayoutParams(bs, bs));
+        }
+    }
+
+    /** 0.46.0: dragging out of the top island restores the bubble under the finger. [[0.46.0 island drag]] */
+    static int[] dragFromIsland(Context ctx, float rawX, float rawY) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+        int bs = (int) (d * 56);
+        applyBubble(ctx);
+        if (lp != null) {
+            lp.x = Math.max(0, Math.min(sw - bs, Math.round(rawX - bs / 2f)));
+            lp.y = Math.max((int) (d * 24), Math.min(sh - bs - (int) (d * 24), Math.round(rawY - bs / 2f)));
+            if (root != null && wm != null) {
+                try {
+                    wm.updateViewLayout(root, lp);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return new int[]{lp != null ? lp.x : 0, lp != null ? lp.y : 0};
+    }
+
+    static boolean isIslandMode() {
+        return islandMode;
     }
 
     static boolean show(Context ctx) {
@@ -99,8 +227,8 @@ final class AgentOverlay {
             int sx = sp.getInt("agent_bubble_x", -1), sy = sp.getInt("agent_bubble_y", -1);
             String dock = sp.getString("agent_bubble_dock", "");
             if ("island".equals(dock)) {
-                lp.x = Math.max(0, sw / 2 - bs / 2);
-                lp.y = 0;
+                lp.gravity = Gravity.TOP | Gravity.START;
+                applyIsland(appCtx);  // 0.46.0: wrap the real camera cutout (punch-hole) instead of a blind top-center pill
             } else if ("left".equals(dock)) {
                 lp.x = 0;
                 lp.y = Math.max((int) (d * 40), Math.min(sh - bs - (int) (d * 40), sy >= 0 ? sy : sh / 2));
@@ -147,6 +275,9 @@ final class AgentOverlay {
         bubble = null;
         label = null;
         showing = false;
+        islandMode = false;
+        islandCutW = 0;
+        islandCutH = 0;
     }
 
     static void refresh() {
@@ -164,6 +295,11 @@ final class AgentOverlay {
     private static void update() {
         if (root == null || label == null) return;
         try {
+            if (islandMode) {  // island draws its own status wings around the camera — no floating label above it
+                label.setVisibility(View.GONE);
+                if (bubble != null) bubble.invalidate();
+                return;
+            }
             String st = AgentRunner.getState();
             boolean run = AgentRunner.isRunning();
             boolean conf = AgentRunner.isConfirmPending();
@@ -579,7 +715,7 @@ final class AgentOverlay {
         private final int slop;
         private float downRawX, downRawY;
         private int startX, startY;
-        private boolean moved, longFired;
+        private boolean moved, longFired, wasIsland;
         private long downAt;
         private final Runnable longPress = new Runnable() {
             public void run() {
@@ -628,19 +764,49 @@ final class AgentOverlay {
                 cv.drawCircle(cx + pr * 0.16f, cy - pr * 0.16f, pr * 0.26f, ring);
                 return;
             }
-            if ("island".equals(dockMode)) {  // Dynamic Island style pill docked at top-center
-                float pw = w - 4f * density, ph = Math.max(20f * density, hh * 0.46f);
-                float left = cx - pw / 2f, top = cy - ph / 2f;
+            if (islandMode && !moved) {  // 0.46.0: Dynamic Island capsule wrapped around the real camera cutout (wings on both sides)
+                float hgt = hh, rad = hgt / 2f;
+                fill.setStyle(Paint.Style.FILL);
                 fill.setColor(0xFF05070C);
-                cv.drawRoundRect(new android.graphics.RectF(left, top, left + pw, top + ph), ph / 2f, ph / 2f, fill);
+                fill.setAlpha(255);
+                cv.drawRoundRect(new RectF(0, 0, w, hgt), rad, rad, fill);
                 ring.setStyle(Paint.Style.STROKE);
-                ring.setStrokeWidth(density * 1.4f);
+                ring.setStrokeWidth(density * 1.5f);
+                ring.setColor(0xFF0F172A);
+                ring.setAlpha(220);
+                cv.drawRoundRect(new RectF(density * 1.5f, density * 1.5f, w - density * 1.5f, hgt - density * 1.5f), rad, rad, ring);
                 ring.setColor(col);
-                ring.setAlpha(225);
-                cv.drawRoundRect(new android.graphics.RectF(left + 1.5f, top + 1.5f, left + pw - 1.5f, top + ph - 1.5f), ph / 2f, ph / 2f, ring);
+                ring.setAlpha(conf ? 240 : 165);
+                ring.setStrokeWidth(density * 1.4f);
+                cv.drawRoundRect(new RectF(density * 1.6f, density * 1.6f, w - density * 1.6f, hgt - density * 1.6f), rad - density, rad - density, ring);
+                // the phone's physical camera hole sits in this middle zone; draw a subtle lens ring cue around it
+                float cutW = islandCutW, cutH = islandCutH;
+                if (cutW > 0f && cutH > 0f) {
+                    ring.setStrokeWidth(Math.max(1f, density * 1.2f));
+                    ring.setColor(0xFF1E293B);
+                    ring.setAlpha(230);
+                    cv.drawCircle(w / 2f, cy, Math.min(cutW, cutH) * 0.42f, ring);
+                }
+                float wingW = cutW > 0f ? (w - cutW) / 2f : w / 2f;
+                float lx = wingW / 2f, rx = w - wingW / 2f;
+                // left wing: brand glyph / confirm glyph / busy dots
+                txt.setColor(conf ? 0xFFFBBF24 : 0xFFE0E7FF);
+                txt.setTextAlign(Paint.Align.CENTER);
+                txt.setTypeface(Typeface.DEFAULT_BOLD);
+                txt.setTextSize(hgt * 0.38f);
+                Paint.FontMetrics fm = txt.getFontMetrics();
+                cv.drawText(conf ? "?" : (busy ? "…" : "D"), lx, cy - (fm.ascent + fm.descent) / 2f, txt);
+                // right wing: live status dot with pulsing halo while working
+                float pulse = busy ? (0.55f + 0.45f * (float) Math.abs(Math.sin((SystemClock.uptimeMillis() % 900) / 900f * Math.PI))) : 1f;
                 fill.setColor(col);
-                cv.drawCircle(left + ph * 0.56f, cy, ph * 0.25f, fill);
-                if (busy) postInvalidateDelayed(100);
+                fill.setAlpha((int) (255 * pulse));
+                cv.drawCircle(rx, cy, Math.max(density * 3.2f, hgt * 0.10f), fill);
+                ring.setStyle(Paint.Style.STROKE);
+                ring.setStrokeWidth(density * 1.3f);
+                ring.setColor(col);
+                ring.setAlpha((int) (150 * pulse));
+                cv.drawCircle(rx, cy, Math.max(density * 6.4f, hgt * 0.20f), ring);
+                if (busy) postInvalidateDelayed(70);
                 return;
             }
             fill.setColor(col);
@@ -674,6 +840,7 @@ final class AgentOverlay {
                     startY = lp.y;
                     moved = false;
                     longFired = false;
+                    wasIsland = islandMode;  // 0.46.0: dragging out of the cutout island switches back to the free bubble
                     downAt = SystemClock.uptimeMillis();
                     h.postDelayed(longPress, 560);
                     return true;
@@ -682,6 +849,16 @@ final class AgentOverlay {
                     if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
                         moved = true;
                         h.removeCallbacks(longPress);
+                        if (wasIsland || islandMode) {
+                            int[] ip = dragFromIsland(getContext(), e.getRawX(), e.getRawY());
+                            startX = ip[0];
+                            startY = ip[1];
+                            downRawX = e.getRawX();
+                            downRawY = e.getRawY();
+                            wasIsland = false;
+                            dx = 0;
+                            dy = 0;
+                        }
                     }
                     if (moved) {
                         lp.x = startX + (int) dx;
@@ -706,8 +883,7 @@ final class AgentOverlay {
                             String dock;
                             if (e.getRawY() < sh * 0.16f && e.getRawX() > sw * 0.25f && e.getRawX() < sw * 0.75f) {
                                 dock = "island";
-                                lp.x = Math.max(0, sw / 2 - bs / 2);
-                                lp.y = 0;
+                                applyIsland(c);  // 0.46.0: snap around the real camera cutout (or compact top-center fallback)
                             } else if (e.getRawX() < sw / 2f) {
                                 dock = "left";
                                 lp.x = 0;
@@ -719,6 +895,8 @@ final class AgentOverlay {
                             }
                             if (wm != null && root != null) wm.updateViewLayout(root, lp);
                             sp.edit().putString("agent_bubble_dock", dock).putInt("agent_bubble_x", lp.x).putInt("agent_bubble_y", lp.y).apply();
+                            moved = false;
+                            update();
                             invalidate();
                         } catch (Throwable ignored) {
                         }

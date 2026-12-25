@@ -1,6 +1,6 @@
-"""0.45.0 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
+"""0.46.0 — Game loops (repeat/1 hour/until stopped), reels by duration, game app aliases, bubble iPhone-style
 punch-hole drag + edge/island dock, notification quick-features panel, in-overlay game tap picker → macro → loop;
-APK 0.34.0 (code 10)."""
+APK 0.35.0 (code 10)."""
 from __future__ import annotations
 
 import json
@@ -13,14 +13,14 @@ import vani
 
 
 def test_version_033_and_apk_029_metadata():
-    assert vani.__version__ == "0.45.0" and providers.VERSION == "0.45.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.45.0"
-    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.46.0" and providers.VERSION == "0.46.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.46.0"
+    assert '#define AppVersion "0.46.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.34.0" and meta["versionCode"] == "21"
-    assert meta["size"] == apk.stat().st_size == 501035 and len(meta["sha256"]) == 64
-    assert phone.apk_meta()["versionName"] == "0.34.0" and phone.apk_meta()["versionCode"] == "21"
+    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"
+    assert meta["size"] == apk.stat().st_size == 509227 and len(meta["sha256"]) == 64
+    assert phone.apk_meta()["versionName"] == "0.35.0" and phone.apk_meta()["versionCode"] == "22"
     with zipfile.ZipFile(apk) as z:
         dex = z.read("classes.dex")
         for needle in (b"LocalBrain", b"runLocalFast", b"runLocalLoop", b"execLocalSteps", b"P_LOOP_TIMES",
@@ -30,7 +30,7 @@ def test_version_033_and_apk_029_metadata():
                        b"Last macro 1 ghanta", b"Last macro chalte raho", b"Loop chal raha hai",
                        b"DeepAgentService", b"deep-agent", b"agent_last_macro"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 54  # no new feature flag in 0.45.0
+    assert len(features.FEATURES) == 54  # no new feature flag in 0.46.0
 
 
 def test_local_brain_loops_duration_and_game_verbs_source():
@@ -58,7 +58,7 @@ def test_overlay_picker_quick_panel_and_punch_hole_source():
     ov = Path("android/app/src/main/java/com/deep/phone/AgentOverlay.java").read_text(encoding="utf-8")
     for marker in ("static void showQuickPanel(", "static void showTapPicker(", "private static final class PickerView",
                    "static void hideTapPicker(", "private static Button compactButton(", "private static void runLastMacro(",
-                   "agent_last_macro", "agent_bubble_dock", "\"island\".equals(dock)", "\"island\".equals(dockMode)",
+                   "agent_last_macro", "agent_bubble_dock", "\"island\".equals(dock)", "islandMode && !moved",
                    "iPhone-style camera punch-hole look", "Game tap picker (macro record)",
                    "Last macro chalte raho (jab tak na rokun)", "Last macro 1 ghanta", "Stop task / loop",
                    "jab tak main na rokun", " for 60 minutes", "if (moved) {", "pts.size() >= 16",
@@ -88,7 +88,7 @@ def test_ping_reports_apk_029(env_sandbox, monkeypatch):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/ping", timeout=8) as r:
             pj = json.loads(r.read().decode("utf-8"))
-        assert pj["apk_version"] == "0.34.0" and pj["apk_code"] == "21" and pj["apk_size"] == 501035
+        assert pj["apk_version"] == "0.35.0" and pj["apk_code"] == "22" and pj["apk_size"] == 509227
         assert pj["apk_sha256"] == phone.apk_meta()["sha256"][:16]
     finally:
         phone.stop()

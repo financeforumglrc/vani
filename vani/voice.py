@@ -286,6 +286,9 @@ class Mouth:
     def __init__(self, rate: int = 1, engine: str = "off", gemini_voice=None, on_error=None):
         self.rate = rate
         self.engine = engine
+        # 0.46.0: engine "piper" or env VANI_TTS=piper → optional local neural TTS (Piper binary + voice model)
+        self.piper = (str(engine).strip().lower() == "piper"
+                      or (os.environ.get("VANI_TTS") or "").strip().lower() == "piper")
         self.gemini = gemini_voice
         self.on_error = on_error or (lambda msg: None)
         self._q: queue.Queue = queue.Queue()
@@ -346,6 +349,48 @@ class Mouth:
             time.sleep(0.05)
         return True
 
+    def _speak_piper(self, text: str) -> bool:
+        """0.46.0: optional local neural voice — Piper synthesizes a WAV offline, played with barge-in stop support."""
+        wav = None
+        try:
+            from . import piper_tts
+            wav = piper_tts.synthesize(text)
+            audio, sr = piper_tts.read_wav(wav)
+        except Exception as e:
+            print(f"[voice] Piper TTS failed: {str(e)[:160]}")
+            self.on_error(f"Piper TTS: {str(e)[:120]}")
+            try:
+                if wav is not None:
+                    wav.unlink()
+            except Exception:
+                pass
+            return False
+        try:
+            import numpy as np
+            audio = np.asarray(audio, dtype=np.float32).copy()
+            fade = min(len(audio) // 4, int(sr * 0.03))
+            if fade > 0:
+                ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+                audio[:fade] *= ramp
+                audio[-fade:] *= ramp[::-1]
+            sd.play(audio, sr)
+            end = time.time() + len(audio) / float(sr) + 0.25
+            while time.time() < end:
+                if self._stop.is_set():
+                    sd.stop()
+                    break
+                time.sleep(0.05)
+            return True
+        except Exception as e:
+            print(f"[voice] Piper playback failed: {e}")
+            return False
+        finally:
+            try:
+                if wav is not None:
+                    wav.unlink()
+            except Exception:
+                pass
+
     def _run(self) -> None:
         import pythoncom
         import win32com.client
@@ -362,6 +407,11 @@ class Mouth:
                 if self.engine == "off" and not force:
                     continue
                 self.speaking.set()
+                if self.piper and (self.engine == "piper" or self.engine == "windows" or (self.engine == "off" and force)):
+                    if self._speak_piper(text):
+                        continue
+                    if self.engine == "piper":
+                        continue  # explicit Piper engine: report the setup error instead of silently switching voice
                 if (self.engine == "gemini" or (force and self.engine == "off" and self.gemini)) and self.gemini:
                     self._speak_gemini(text)
                     continue

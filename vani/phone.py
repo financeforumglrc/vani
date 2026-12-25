@@ -45,6 +45,39 @@ NOTES: deque = deque(maxlen=25)
 _STATE = {"server": None, "host": "", "port": 0, "token": "", "last_poll": 0.0, "state": None, "on_command": None,
           "pending": {}, "started": 0.0, "on_mirror": None}
 _LOCK = threading.RLock()
+# 0.46.0 security: per-IP failed-token lockout (5 min window, 8 failures) + revoked-device refusal
+_AUTH_FAILS: dict[str, list[float]] = {}
+AUTH_WINDOW_S = 300.0
+AUTH_MAX_FAILS = 8
+
+
+def auth_fail_count(ip: str, now: float | None = None) -> int:
+    now = time.time() if now is None else float(now)
+    with _LOCK:
+        rows = [t for t in _AUTH_FAILS.get(str(ip), []) if now - float(t) < AUTH_WINDOW_S]
+        _AUTH_FAILS[str(ip)] = rows
+        return len(rows)
+
+
+def auth_blocked(ip: str, now: float | None = None) -> bool:
+    return auth_fail_count(ip, now) >= AUTH_MAX_FAILS
+
+
+def record_auth_fail(ip: str, now: float | None = None) -> int:
+    now = time.time() if now is None else float(now)
+    with _LOCK:
+        rows = [t for t in _AUTH_FAILS.get(str(ip), []) if now - float(t) < AUTH_WINDOW_S]
+        rows.append(now)
+        _AUTH_FAILS[str(ip)] = rows
+        return len(rows)
+
+
+def clear_auth_fails(ip: str | None = None) -> None:
+    with _LOCK:
+        if ip is None:
+            _AUTH_FAILS.clear()
+        else:
+            _AUTH_FAILS.pop(str(ip), None)
 _DIAG_CACHE: dict = {"at": 0.0, "data": None}
 _AGENT_BRAIN: dict = {"fn": None}
 
@@ -800,12 +833,14 @@ body.fs-mode .screenhint{display:none!important}
   </div>
   <div class="panel" id="pane-files" data-pane="files">
    <section class="card"><h2>File transfer — phone ⇄ laptop</h2>
-    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.34.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, newest file <b>auto-open</b>, background me bhi sync (JobScheduler + notification), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> (WhatsApp/Telegram/Email) built-in (toggle neeche). Max 8 MB per upload.</div>
+    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.35.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, nayi copy ka naam <code>(1)</code> bina badle same rehta hai, newest file <b>auto-open</b>, background sync (JobScheduler + notification actions) ya optional <b>24×7 Sync</b> (foreground service), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> built-in. Max 8 MB per upload.</div>
     <div id="phoneSaveBox" style="display:none;margin-bottom:8px;padding:8px 10px;border:1px solid #26344f;border-radius:10px;background:#0f1a2e">
      <div class="small"><b>&#128229; Phone auto-save:</b> <span id="pfSavePill" class="pill">ON</span> · <b>Auto-open newest:</b> <span id="pfOpenPill" class="pill">ON</span></div>
      <div class="muted tiny" id="pfWhere" style="margin-top:3px"></div>
-     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button id="pfSyncNow" class="good small">Sync now</button><button id="pfToggleSave" class="gray small">Auto-save: ON</button><button id="pfToggleOpen" class="gray small">Auto-open: ON</button></div>
+     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button id="pfSyncNow" class="good small">Sync now</button><button id="pfToggleSave" class="gray small">Auto-save: ON</button><button id="pfToggleOpen" class="gray small">Auto-open: ON</button><button id="pfFgBtn" class="gray small">24×7 Sync: OFF</button><button id="pfNotifBtn" class="gray small" style="display:none">Allow notifications</button></div>
      <div id="pfStatus" class="muted tiny" style="margin-top:4px"></div>
+     <div id="pfDiag" class="muted tiny" style="margin-top:3px"></div>
+     <div class="muted tiny" style="margin-top:3px">24×7 Sync ON = battery thodi zyada lagegi (persistent notification). OFF = battery-friendly JobScheduler (15 min) + app kholne par turant sync.</div>
     </div>
     <div class="row"><label class="btn gray filepick">Choose file<input id="fileInput" type="file"></label><button id="fileUpload" class="good" style="background:linear-gradient(135deg,#059669,#047857)">Laptop par bhejo</button><button id="fileRefresh" class="gray">Refresh</button></div>
     <div id="fileMsg" class="msg muted"></div>
@@ -854,6 +889,11 @@ body.fs-mode .screenhint{display:none!important}
    <section class="card"><h2>Guardrails</h2><div class="muted small">Banking / UPI / password-manager apps hard-blocked. Send, post, comment, delete, call, pay, buy, submit, install jaise actions par confirm poochha jata hai — aap "haan" bolo ya wahi command dobara bolo (2 baar) = send it. Payment/OTP/PIN hamesha aap khud karo. Screenshots sirf memory me — save nahi hote. Reels me "like karo", "save karo", "skip ads", "slow/fast" bhi bol sakte ho; "Settings kholo aur Network &amp; internet tap karo" jaise 2-3 step ke flows aur "YouTube par &lt;query&gt; search karo" / "&lt;site&gt;.com kholo" deep links bhi chalte hain. ⚡ Fast local mode (PC ke bina, phone par hi instant): open app, back/home/recents, scroll (N baar), tap text, type, "screen padho", "reels chalao 5 baar" (jaldi/fast bolo to aur fast), aur game combos — "tap 540 1200 20 times", "swipe 540 1700 540 500 180 10 times", "tap 540 1200; wait 300; swipe 500 1500 500 500 180". 🎮 Game loops (0.33): kisi bhi combo ko "loop 100 times: …" / "loop: … for 60 minutes" / "… 1 ghante tak karo" / "loop: … jab tak main na rokun" se ghanton chalate raho (bubble tap ya notification → Stop se rukta hai); "reels chalao 1 ghanta" bhi. Notification par tap karo → ⚡ quick features panel (Bolo, 🎯 Game tap picker, ▶ Last macro chalte raho, ⏱ Last macro 1 ghanta, Stop). Tap picker me game ke buttons par order me tap karke Done dabao — macro save hoke loop ke liye ready. Bubble ko drag karo to iPhone punch-hole jaisa dikhega; chhodne par side ya upar-center (Dynamic Island style) me dock ho jata hai. 📺 Phone live watch (0.34): PC se bolo "phone ki screen dekhta raho" (ya phone par "Screen PC ko bhejo" / notification quick panel) → PC dashboard ke Phone tab par phone ki screen live aati hai (~1 frame/sec, sirf memory me); "phone ki screen dekhna band karo" / panel Stop se band. Deep app 0.30.0+ chahiye. 🎮 Game auto-play (0.34.2): pehle 🎯 Game tap picker se game ke buttons record karo; phir bolo "game khelo" / "Clash Royale khelo 1 ghanta" / "auto play karo" → phone par hi fast loop (PC/LLM ke bina) jab tak stop na karo; "badbada mat" bolo to bilkul chup. PC brain ab step-by-step nahi bolta — sirf final line.</div></section>
   </div>
   <div class="panel" id="pane-more" data-pane="more">
+   <section class="card"><h2>App lock</h2><div class="muted small" id="lockStatus">—</div>
+    <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="lockPin" type="password" inputmode="numeric" placeholder="4–8 digit PIN" style="max-width:150px" autocomplete="off"><button id="lockSet" class="good small">Set / Change PIN</button><button id="lockClear" class="gray small">Remove lock</button></div>
+    <div id="lockMsg" class="muted tiny" style="margin-top:4px"></div>
+    <div class="muted tiny" style="margin-top:3px">Native lock (APK 0.35.0+): app kholne par PIN ya phone ke fingerprint / screen lock se unlock. Lock ON hone par WebView ka data bhi lock screen ke peeche chhupa rehta hai.</div>
+   </section>
    <section class="card"><h2>Notifications</h2><div id="notes" class="muted">None yet.</div></section>
    <section class="card"><h2>Control</h2><div class="row"><button id="pause" class="gray">Pause</button><button id="report" class="gray">Session report</button></div><div id="reportbox" style="display:none;margin-top:8px"><pre id="reporttext"></pre></div></section>
    <section class="card"><h2>App &amp; updates</h2><div id="appinfo" class="muted small"></div><div id="updateBox" style="display:none"></div>
@@ -881,7 +921,7 @@ const isNative=!!(window.DeepApp&&window.DeepApp.isNative);
 let deferredPrompt=null,lastNoteTs=0,notesInit=false,shareApplied=false,ping=null,refreshing=false;
 let viewing=false,screenTimer=null,objUrl=null,remoteMeta=null,lastTap=0,lastTapX=0,lastTapY=0,lastXY={nx:0.5,ny:0.5};
 let FSMODE=false,wl=null,voiceFor='cmd';
-let pfState={},pfLastSync=0,pfSyncing=false;
+let pfState={},pfDiag={},pfLastSync=0,pfSyncing=false;
 let PANE=(['control','screen','files','agent','more'].includes(qs.get('tab'))?qs.get('tab'):'control');
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1125,6 +1165,15 @@ function renderNativeFileCtl(){
  if($('pfWhere'))$('pfWhere').textContent='Phone folder: '+(pfState.folder||'Download/DeepPhone')+(pfState.public_folder?' (Files app me dikhega)':'')+(pfSyncing?' · syncing…':'');
  const n=pfState.saved?Object.keys(pfState.saved).length:0;const last=pfState.last_message||'';
  if($('pfStatus'))$('pfStatus').textContent=(n?n+' file(s) phone par saved':'Abhi koi file saved nahi')+(last?' · '+last:'')+(pfState.last_sync_at?' · '+new Date(Number(pfState.last_sync_at)).toLocaleTimeString():'');
+ try{refreshNativeDiag();}catch(e){}
+ const fgOn=!!(pfDiag.fg_sync!==undefined?pfDiag.fg_sync:pfState.fg_sync);
+ if($('pfFgBtn')){$('pfFgBtn').textContent='24×7 Sync: '+(fgOn?'ON':'OFF');$('pfFgBtn').className='small '+(fgOn?'good':'gray');}
+ if($('pfDiag'))$('pfDiag').textContent='Sync health: Job '+((pfDiag.job_scheduled===true)?'✓ scheduled':'—')+' · 24×7 '+(pfDiag.fg_service_running?'running':(fgOn?'starting…':'off'))+' · Notifications '+(pfDiag.notification_allowed===false?'blocked — Allow dabao':'✓ allowed')+' · saved '+((pfDiag.saved_count!==undefined)?pfDiag.saved_count:n);
+ if($('pfNotifBtn'))$('pfNotifBtn').style.display=(pfDiag.notification_allowed===false)?'inline-flex':'none';
+}
+function refreshNativeDiag(){
+ if(!nativeFileCap()||!window.DeepApp.syncDiagnostics)return;
+ try{pfDiag=JSON.parse(window.DeepApp.syncDiagnostics()||'{}')||{};}catch(e){pfDiag={};}
 }
 function nativeSyncNow(force){
  if(!nativeFileCap()||!tok)return;const now=Date.now();if(!force&&now-pfLastSync<3500)return;if(pfSyncing)return;
@@ -1162,6 +1211,32 @@ async function loadFiles(){
 if($('pfSyncNow'))$('pfSyncNow').onclick=()=>{pfLastSync=0;nativeSyncNow(true)};
 if($('pfToggleSave'))$('pfToggleSave').onclick=()=>{try{window.DeepApp.setFileAutoSave(!pfState.auto_save);}catch(e){}refreshNativeFileState();};
 if($('pfToggleOpen'))$('pfToggleOpen').onclick=()=>{try{window.DeepApp.setFileAutoOpen(!pfState.auto_open);}catch(e){}refreshNativeFileState();};
+if($('pfFgBtn'))$('pfFgBtn').onclick=()=>{
+ if(!nativeFileCap()||!window.DeepApp.setFgSync){say('fileMsg','24×7 Sync ke liye native APK 0.35.0+ chahiye.',false);return}
+ const want=!(pfDiag.fg_sync!==undefined?pfDiag.fg_sync:pfState.fg_sync);
+ try{const r=window.DeepApp.setFgSync(want);try{pfDiag=JSON.parse(r||'{}')||{};}catch(_){} renderNativeFileCtl();say('fileMsg',want?'24×7 Sync ON — persistent notification ke saath ~40s me sync. Battery zyada lagegi.':'24×7 Sync OFF — JobScheduler + app-open sync wapas.',true);}catch(e){say('fileMsg','24×7 Sync fail: '+e,false)}
+};
+if($('pfNotifBtn'))$('pfNotifBtn').onclick=()=>{try{window.DeepApp.requestNotifications();setTimeout(()=>{try{refreshNativeFileState()}catch(e){}},800);}catch(e){say('fileMsg','Notification permission request fail: '+e,false)}};
+function nativeLockCap(){return !!(window.DeepApp&&window.DeepApp.appLockEnabled&&window.DeepApp.setAppLock);}
+function renderLockUi(){
+ const st=$('lockStatus');if(!st)return;
+ if(!nativeLockCap()){st.textContent='App lock native APK 0.35.0+ me milega.';return;}
+ let on=false;try{on=!!window.DeepApp.appLockEnabled()}catch(e){}
+ st.innerHTML=on?'<span class="pill done">App lock ON</span> PIN + device lock (fingerprint/screen lock) se app khulti hai.':'<span class="pill">App lock OFF</span> Set PIN dabao (4–8 digits).';
+}
+if($('lockSet'))$('lockSet').onclick=()=>{
+ if(!nativeLockCap()){say('lockMsg','App lock ke liye native APK 0.35.0+ chahiye.',false);return}
+ const p=($('lockPin').value||'').trim();
+ if(!/^[0-9]{4,8}$/.test(p)){say('lockMsg','4–8 digit PIN daalo.',false);return}
+ try{const ok=window.DeepApp.setAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock ON — agla open PIN ya fingerprint/screen lock maangega.',true);}else say('lockMsg','PIN set nahi hua (4–8 digits).',false);renderLockUi();}catch(e){say('lockMsg','Lock fail: '+e,false)}
+};
+if($('lockClear'))$('lockClear').onclick=()=>{
+ if(!nativeLockCap()){say('lockMsg','Native APK 0.35.0+ chahiye.',false);return}
+ const p=($('lockPin').value||'').trim();
+ if(!p){say('lockMsg','Pehle current PIN daalo, phir Remove dabao.',false);return}
+ try{const ok=window.DeepApp.clearAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock hata diya.',true);}else say('lockMsg','PIN galat hai — lock nahi hata.',false);renderLockUi();}catch(e){say('lockMsg','Remove fail: '+e,false)}
+};
+try{renderLockUi();}catch(e){}
 if($('fileUpload'))$('fileUpload').onclick=async()=>{
  const f=$('fileInput')&&$('fileInput').files[0];
  if(!f){say('fileMsg','Pehle file select karo.',false);return}
@@ -1374,10 +1449,32 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _client_ip(self) -> str:
+        try:
+            return str(self.client_address[0])
+        except Exception:
+            return "?"
+
     def _token_ok(self) -> bool:
+        ip = self._client_ip()
+        if auth_blocked(ip):  # 0.46.0: repeated bad tokens → temporary lockout (even a correct token waits it out)
+            return False
         want = token()
         got = self.headers.get("X-Deep-Token", "") or (parse_qs(urlsplit(self.path).query).get("token") or [""])[0]
-        return bool(want) and hmac.compare_digest(str(got), str(want))
+        if not (bool(want) and hmac.compare_digest(str(got), str(want))):
+            record_auth_fail(ip)
+            return False
+        clear_auth_fails(ip)
+        did = str(self.headers.get("X-Deep-Device") or "").strip()
+        if did:  # 0.46.0: paired-device tracking + per-device revoke
+            try:
+                from . import devices as _dev
+                if _dev.is_revoked(did):
+                    return False
+                _dev.touch(did, self.headers.get("X-Deep-Device-Name") or "", ip, throttle_s=15.0)
+            except Exception as e:
+                print(f"[phone] device touch failed: {str(e)[:80]}")
+        return True
 
     def _send(self, code: int, body, ctype: str = "application/json; charset=utf-8", headers: dict | None = None,
               cache: str = "no-store"):
@@ -1808,6 +1905,7 @@ def start(host: str | None = None, port: int | None = None, state=None, on_comma
     VANI_PHONE_HOST=127.0.0.1 (or pass host=) to keep it PC-only."""
     get = env if callable(env) else (env or os.environ).get
     with _LOCK:
+        _AUTH_FAILS.clear()  # fresh server start → fresh lockout table (server restarts in tests get a clean slate)
         srv = _STATE.get("server")
         if srv is not None:
             return {"url": url(), "host": _STATE["host"], "port": _STATE["port"], "token": token(env)}

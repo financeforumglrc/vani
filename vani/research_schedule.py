@@ -1012,7 +1012,8 @@ def run_schedule_job(schedule: dict, worker=None) -> dict:
         if status == "completed" and only_new and prev_sources:
             ns = int(gather_ev.get("new_sources") or 0)
             if ns:
-                msg = f"{ns} naye source mile · " + msg
+                new_titles = [str(x)[:70] for x in (gather_ev.get("new_titles") or []) if str(x).strip()][:3]
+                msg = f"{ns} naye source mile" + (f" ({'; '.join(new_titles)})" if new_titles else "") + " · " + msg
         mark_result(sid, status, flow_id=rec["id"], message=msg, outputs=outputs, source_keys=source_keys,
                     new_sources=(int(gather_ev.get("new_sources") or 0) if gather_ev else None),
                     engine=str(outputs.get("engine") or ""), language=language, template=template)

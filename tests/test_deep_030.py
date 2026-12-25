@@ -1,6 +1,6 @@
-"""0.34.0 — Vision reliability + MCP client: multi-monitor capture helpers + live vision uses all monitors,
+"""0.35.0 — Vision reliability + MCP client: multi-monitor capture helpers + live vision uses all monitors,
 click_verified (verify screen change + retry with fresh OCR), MCP client (stdio, external servers from
-mcp_servers.json), snapshot displays + mcp_client, 51 features, portal-v26."""
+mcp_servers.json), snapshot displays + mcp_client, 51 features, portal-v27."""
 from __future__ import annotations
 
 import json
@@ -134,7 +134,7 @@ def test_mcp_client_connects_to_mcp_server(tmp_path, monkeypatch):
     out = mcp_client.call("deep", "deep_status", {})
     assert out["ok"] and out["isError"] is False
     payload = json.loads(out["text"])
-    assert payload["ok"] and payload["source"] == "local" and payload["version"] == "0.45.0"
+    assert payload["ok"] and payload["source"] == "local" and payload["version"] == "0.46.0"
     out2 = mcp_client.call("deep", "deep_computer_history", {"hours": 24})
     assert out2["ok"] and "items" in json.loads(out2["text"])
     bad = mcp_client.call("nope", "x")
@@ -159,22 +159,22 @@ def test_portal_v17_displays_mcp_client_and_version(iso, monkeypatch):
     try:
         st, raw, _ = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.45.0" and data["portal"] == "portal-v26"
+        assert st == 200 and data["version"] == "0.46.0" and data["portal"] == "portal-v27"
         assert len(data["features_detail"]) == 54 and len(features.FEATURES) == 54
         ids = {f["id"] for f in data["features_detail"]}
         assert "mcp_client" in ids
         assert isinstance(data["displays"], list) and len(data["displays"]) >= 1 and "width" in data["displays"][0]
         assert data["mcp_client"] == {"enabled": True, "servers": []}
         st, raw, _ = _http(base, "/sw.js")
-        assert st == 200 and "deep-portal-v26" in raw.decode() and "deep-portal-v16" not in raw.decode()
+        assert st == 200 and "deep-portal-v27" in raw.decode() and "deep-portal-v16" not in raw.decode()
     finally:
         phone.stop()
         live.stop()
     call = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "deep_status", "arguments": {}}},
                              base="http://127.0.0.1:1")
     payload = json.loads(call["result"]["content"][0]["text"])
-    assert payload["features_total"] == 54 and payload["version"] == "0.45.0"
-    assert vani.__version__ == "0.45.0" and providers.USER_AGENT == "Deep-Assistant/0.45.0"
-    assert '#define AppVersion "0.45.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert payload["features_total"] == 54 and payload["version"] == "0.46.0"
+    assert vani.__version__ == "0.46.0" and providers.USER_AGENT == "Deep-Assistant/0.46.0"
+    assert '#define AppVersion "0.46.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
-    assert meta["versionName"] == "0.34.0" and meta["versionCode"] == "21"
+    assert meta["versionName"] == "0.35.0" and meta["versionCode"] == "22"

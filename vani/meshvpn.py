@@ -69,6 +69,35 @@ def urls(port: int = 47830) -> list[dict]:
     return out
 
 
+VPN_LINKS = {
+    "tailscale": "https://tailscale.com/download/windows",
+    "zerotier": "https://www.zerotier.com/download/",
+}
+
+
+def guide() -> dict:
+    """0.46.0: guided setup text + links (detection only — nothing is installed or joined automatically)."""
+    return {
+        "links": dict(VPN_LINKS),
+        "steps": [
+            "1. Tailscale (recommended) ya ZeroTier install karo (links upar).",
+            "2. Apne PC par login/join karo; phone par bhi wahi app install karke SAME account/network join karo.",
+            "3. Windows par 'tailscale ip -4' chalao (ya ZeroTier network IP) — dashboard yahan automatically detect karega.",
+            "4. Phone me VPN on rakho aur browser me http://<vpn-ip>:47830/?token=... kholo (ya QR me link).",
+            "5. Chaaho to Cloudflare tunnel off rakho — matlab ghar ke bahar bhi sirf aapke private VPN se Deep khulega.",
+        ],
+        "vpn_only_tip": "Phone VPN on ho to Cloudflare/public tunnel ki zaroorat nahi; LAN/VPN IP se Deep khulta hai.",
+    }
+
+
+def status(port: int = 47830) -> dict:
+    info = detect()
+    info["urls"] = urls(port)
+    info["guide"] = guide()
+    info["any_installed"] = bool(info["tailscale"]["installed"] or info["zerotier"]["installed"])
+    return info
+
+
 def summary(port: int = 47830) -> str:
     info = detect()
     rows = []
@@ -77,6 +106,9 @@ def summary(port: int = 47830) -> str:
     if info["zerotier"]["installed"]:
         rows.append("ZeroTier: " + (", ".join(info["zerotier"]["ips"]) if info["zerotier"]["ips"] else "installed (no network)"))
     if not rows:
-        return ("Mesh VPN detect nahi hua — Tailscale (tailscale.com) ya ZeroTier install karke login karo, phir phone "
-                "same VPN me hone par Cloudflare ke bina bhi http://<vpn-ip>:%d/ se Deep khulega." % int(port))
-    return "Mesh VPN: " + " · ".join(rows) + (f" — phone URL: {urls(port)[0]['url']}" if urls(port) else "")
+        return (f"Mesh VPN detect nahi hua. Setup:\n" + "\n".join(guide()["steps"])
+                + f"\nLinks: Tailscale {VPN_LINKS['tailscale']} · ZeroTier {VPN_LINKS['zerotier']}")
+    us = urls(port)
+    return ("Mesh VPN: " + " · ".join(rows)
+            + (f" — phone URL: {us[0]['url']}" if us else " — connect/join karne ke baad URL yahan aayega. ")
+            + " " + guide()["vpn_only_tip"])

@@ -1692,9 +1692,25 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         if ai_md and len(ai_md.strip()) >= 200:
             md = ai_md.strip() + "\n"
             engine = "ai+extractive"
+        # 0.46.0 fact-check lane: numbers in each claim must appear in the cited source snippets
+        fact = {"checked": 0, "supported": 0, "unsupported": [], "claims": []}
+        try:
+            fcf = getattr(_rs, "fact_check", None)
+            if callable(fcf):
+                fact = fcf(md, srcs) or fact
+                if int(fact.get("checked") or 0) > 0:
+                    fcmd = getattr(_rs, "fact_check_markdown", None)
+                    block = "\n## Fact-Check (automatic)\n" + (fcmd(fact) if callable(fcmd) else "") + "\n"
+                    if "\n## References" in md:
+                        md = md.replace("\n## References", block + "\n## References", 1)
+                    else:
+                        md = md.rstrip() + "\n" + block
+        except Exception as e:
+            print(f"[research] fact-check skipped: {type(e).__name__}: {str(e)[:120]}")
         _atomic_write_text(work / "research.md", md)
         _atomic_write_text(work / "sources.json", json.dumps(srcs, ensure_ascii=False, indent=1))
         title = str(res.get("title") or f"Deep Research: {topic}")
+        new_titles = [str(s.get("title") or "")[:160] for s, k in zip(srcs, keys) if k in set(new_keys)]
         return {"status": "done", "evidence": {"markdown_file": str(work / "research.md"),
                                                "extractive_file": str(work / "research-extractive.md"),
                                                "sources_count": int(res.get("count") or len(srcs)),
@@ -1702,6 +1718,8 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                                                "title": title, "topic": topic[:200], "style": style,
                                                "language": language, "template": template,
                                                "new_sources": len(new_keys) if prev_sources else len(keys),
+                                               "new_titles": new_titles[:8],
+                                               "fact_check": fact,
                                                "source_keys": keys[-40:],
                                                "engine": engine, "words": word_count(md)}}
     if op == "document.render_auto":
@@ -1727,6 +1745,9 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
         safe = re.sub(r"[^A-Za-z0-9._-]+", "-", title).strip("-")[:80] or "Deep-Research"
         ev: dict = {"title": title, "style": style, "words": word_count(md), "formats": formats, "engine": engine,
                     "language": language, "template": template}
+        fact = gather_ev.get("fact_check") if isinstance(gather_ev.get("fact_check"), dict) else None
+        if fact:
+            ev["fact_check"] = {"checked": int(fact.get("checked") or 0), "supported": int(fact.get("supported") or 0)}
         if "docx" in formats or "pdf" in formats:
             rendered = _render_docx_pdf(md, out_dir, title, style)
             ev.update(rendered)
@@ -1754,7 +1775,9 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                 sheets = [{"name": "Summary", "rows": [
                     ["Title", title], ["Topic", topic], ["Style", style], ["Language", language], ["Template", template],
                     ["Format", "Research report (auto)"], ["Engine", engine], ["Words", word_count(md)],
-                    ["Sources", max(0, len(rows) - 1)], ["Generated", time.strftime("%Y-%m-%d %H:%M:%S")]]},
+                    ["Sources", max(0, len(rows) - 1)],
+                    ["Fact-Check", (f"{int(fact.get('supported') or 0)}/{int(fact.get('checked') or 0)} numeric claims matched cited snippets" if fact else "not run")],
+                    ["Generated", time.strftime("%Y-%m-%d %H:%M:%S")]]},
                     {"name": "Key Points", "rows": find_rows},
                     {"name": "Sources", "rows": rows}]
                 xp = out_dir / f"{safe}.xlsx"
@@ -1794,13 +1817,18 @@ def _step_exec(rec: dict, step: dict, adapters: DefaultAdapters, *, fixture: boo
                          f"- Words: {word_count(md)}",
                          f"- Files: {', '.join(k for k in ('docx', 'pdf', 'xlsx', 'onepager') if ev.get(k))}",
                          f"- Sources: {gather_ev.get('sources_count', 0)} ({gather_ev.get('local', 0)} local, {gather_ev.get('web', 0)} web)",
+                         (f"- Fact-check: {int(fact.get('supported') or 0)}/{int(fact.get('checked') or 0)} numeric claims matched cited source snippets" if fact else "- Fact-check: not run"),
+                         (f"- New sources this run: {'; '.join(str(x) for x in (gather_ev.get('new_titles') or [])[:5])}" if gather_ev.get("new_titles") else None),
                          "", "Sources are cited in the report; verify critical claims before submission."]
+        summary_lines = [x for x in summary_lines if x is not None]
         sp = _atomic_write_text(out_dir / "research-summary.md", "\n".join(summary_lines) + "\n")
         ev["summary"] = str(sp)
         rec.setdefault("outputs", {}).update({k: v for k, v in ev.items() if k in ("docx", "pdf", "xlsx", "onepager", "summary")})
         rec["outputs"]["engine"] = engine
         rec["outputs"]["language"] = language
         rec["outputs"]["template"] = template
+        if fact:
+            rec["outputs"]["fact_check"] = f"{int(fact.get('supported') or 0)}/{int(fact.get('checked') or 0)}"
         return {"status": "done", "evidence": ev}
     if op == "arena.prepare_prompt":
         prompt = str(inputs.get("prompt") or f"Research and answer: {inputs.get('query')}. Provide a downloadable file.")[:4000]

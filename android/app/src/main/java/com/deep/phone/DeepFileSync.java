@@ -1,11 +1,14 @@
 package com.deep.phone;
 
+import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Activity;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentUris;
@@ -13,6 +16,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -59,6 +63,8 @@ public class DeepFileSync {
     static final String K_AUTO_OPEN = "auto_open";
     static final String K_LAST_AT = "last_sync_at";
     static final String K_LAST_MSG = "last_message";
+    static final String K_FG_SYNC = "fg_sync";  // 0.46.0: optional 24x7 foreground-service sync toggle
+    static final String K_DEVICE_ID = "device_id";  // 0.46.0: stable device id sent as X-Deep-Device (portal device management)
     static final long MAX_FILE_BYTES = 80L * 1024L * 1024L;
     static final int MAX_FILES_PER_SYNC = 30;
     public static final String PUBLIC_FOLDER = "DeepPhone";
@@ -84,6 +90,33 @@ public class DeepFileSync {
 
     static void setAutoOpen(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_AUTO_OPEN, on).apply();
+    }
+
+    /** 0.46.0: optional persistent foreground-service sync (default OFF; battery-friendly JobScheduler stays on). */
+    static boolean fgSync(Context ctx) {
+        return prefs(ctx).getBoolean(K_FG_SYNC, false);
+    }
+
+    static void setFgSync(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_FG_SYNC, on).apply();
+    }
+
+    /** 0.46.0: stable random device id so the PC can list / revoke this phone. */
+    static String deviceId(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        String id = sp.getString(K_DEVICE_ID, "");
+        if (id == null || id.length() < 8) {
+            id = "dev-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            sp.edit().putString(K_DEVICE_ID, id).apply();
+        }
+        return id;
+    }
+
+    static String deviceName() {
+        String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String n = Build.MODEL == null ? "Android" : Build.MODEL.trim();
+        if (!m.isEmpty() && !n.toLowerCase().startsWith(m.toLowerCase())) n = m + " " + n;
+        return n;
     }
 
     static JSONObject index(Context ctx) {
@@ -141,6 +174,8 @@ public class DeepFileSync {
             o.put("ok", true);
             o.put("auto_save", autoSave(ctx));
             o.put("auto_open", autoOpen(ctx));
+            o.put("fg_sync", fgSync(ctx));
+            o.put("device_id", deviceId(ctx));
             o.put("public_folder", Build.VERSION.SDK_INT >= 29);
             o.put("folder", Build.VERSION.SDK_INT >= 29 ? "Download/" + PUBLIC_FOLDER : "DeepPhone (app storage)");
             o.put("saved", index(ctx));
@@ -154,6 +189,40 @@ public class DeepFileSync {
 
     static String statusJson(Context ctx) {
         return settingsJson(ctx).toString();
+    }
+
+    static boolean notificationAllowed(Context ctx) {
+        return Build.VERSION.SDK_INT < 33
+                || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** 0.46.0 sync health for the Files tab: why did a notification/sync not happen? [[0.46.0 sync diagnostics]] */
+    static JSONObject diagnosticsJson(Context ctx) {
+        JSONObject o = new JSONObject();
+        try {
+            SharedPreferences sp = prefs(ctx);
+            o.put("ok", true);
+            o.put("auto_save", autoSave(ctx));
+            o.put("auto_open", autoOpen(ctx));
+            o.put("fg_sync", fgSync(ctx));
+            o.put("fg_service_running", DeepSyncService.isRunning());
+            o.put("notification_allowed", notificationAllowed(ctx));
+            o.put("job_scheduled", false);
+            if (Build.VERSION.SDK_INT >= 24) {
+                try {
+                    JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                    o.put("job_scheduled", js != null && js.getPendingJob(DeepFileJob.JOB_ID) != null);
+                } catch (Throwable ignored) {
+                }
+            }
+            o.put("saved_count", index(ctx).length());
+            o.put("last_sync_at", sp.getLong(K_LAST_AT, 0L));
+            o.put("last_message", sp.getString(K_LAST_MSG, ""));
+            o.put("device_id", deviceId(ctx));
+            o.put("device_name", deviceName());
+        } catch (Throwable ignored) {
+        }
+        return o;
     }
 
     // ------------------------------------------------------------------ network helpers
@@ -172,11 +241,13 @@ public class DeepFileSync {
         return o;
     }
 
-    static JSONObject fetchFiles(String base, String token) throws Exception {
+    static JSONObject fetchFiles(Context ctx, String base, String token) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/files").openConnection();
         c.setConnectTimeout(5000);
         c.setReadTimeout(9000);
         c.setRequestProperty("X-Deep-Token", token);
+        c.setRequestProperty("X-Deep-Device", deviceId(ctx));
+        c.setRequestProperty("X-Deep-Device-Name", deviceName().replaceAll("[^\\x20-\\x7E]", "?"));
         c.setRequestProperty("Accept", "application/json");
         try {
             int code = c.getResponseCode();
@@ -247,7 +318,10 @@ public class DeepFileSync {
         } catch (Throwable ignored) {
         }
         ContentValues v = new ContentValues();
-        v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        // 0.46.0: insert under a unique temp name, then rename to the real name after old copies are deleted —
+        // MediaStore no longer auto-renames the fresh copy to "Name (1).ext" when a same-name file already exists.
+        String tmpName = "deep-tmp-" + System.currentTimeMillis() + "-" + name;
+        v.put(MediaStore.Downloads.DISPLAY_NAME, tmpName);
         v.put(MediaStore.Downloads.MIME_TYPE, mime);
         v.put(MediaStore.Downloads.RELATIVE_PATH, rel);
         v.put(MediaStore.Downloads.IS_PENDING, 1);
@@ -286,6 +360,16 @@ public class DeepFileSync {
                 }
             }
         }
+        // rename the pending-off row to the real display name (MediaProvider moves the file on disk)
+        try {
+            ContentValues rename = new ContentValues();
+            rename.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            rename.put(MediaStore.Downloads.TITLE, name);
+            int changed = cr.update(item, rename, null, null);
+            Log.i(TAG, "media rename " + tmpName + " -> " + name + " changed=" + changed);
+        } catch (Throwable e) {
+            Log.w(TAG, "media rename failed: " + e.getMessage());
+        }
         return new String[]{item.toString(), "Download/" + PUBLIC_FOLDER + "/" + name};
     }
 
@@ -295,6 +379,7 @@ public class DeepFileSync {
         c.setConnectTimeout(6000);
         c.setReadTimeout(20000);
         c.setRequestProperty("X-Deep-Token", token);
+        c.setRequestProperty("X-Deep-Device", deviceId(ctx));
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new Exception("download HTTP " + code);
@@ -341,7 +426,7 @@ public class DeepFileSync {
                 out.put("failed", failed);
                 return out;
             }
-            JSONObject resp = fetchFiles(base, token.trim());
+            JSONObject resp = fetchFiles(ctx, base, token.trim());
             JSONArray files = resp.optJSONArray("files");
             List<JSONObject> items = new ArrayList<>();
             if (files != null) {
@@ -576,6 +661,26 @@ public class DeepFileSync {
                     .setContentText(names.toString())
                     .setStyle(new Notification.BigTextStyle().bigText(names + " — tap karke Files tab kholo"))
                     .setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(pi);
+            /*
+             * 0.46.0: make the notification actionable without opening the WebView first — “Preview latest” jumps straight into
+             * FilePreviewActivity for the newest saved file, “Files tab” opens Deep on the file list (review P5).
+             */
+            try {
+                JSONObject latest = saved.optJSONObject(0);
+                String lname = latest == null ? "" : safeName(latest.optString("name", ""));
+                String luri = latest == null ? "" : latest.optString("uri", "");
+                if (!lname.isEmpty() && !luri.isEmpty()) {
+                    Intent pv = new Intent(ctx, FilePreviewActivity.class);
+                    pv.putExtra("name", lname);
+                    pv.putExtra("uri", luri);
+                    pv.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    PendingIntent pvi = PendingIntent.getActivity(ctx, 9104, pv,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view, "Preview latest", pvi).build());
+                }
+                b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_agenda, "Files tab", pi).build());
+            } catch (Throwable ignored) {
+            }
             if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_DEFAULT);
             nm.notify(9102, b.build());
         } catch (Throwable e) {

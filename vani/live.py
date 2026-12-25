@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v26"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v27"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v26';
+const CACHE = 'deep-portal-v27';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -863,7 +863,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v26"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v27"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -951,10 +951,21 @@ def portal_snapshot(days: int = 14) -> dict:
     except Exception as e:
         out["reminders"], out["routines"], out["watchers"] = [], [], []
         out["watchers_error"] = str(e)[:120]
-    try:  # 0.45.0: mesh VPN (Tailscale/ZeroTier) detection for anywhere access without Cloudflare
+    try:  # 0.46.0: local-only activity stats for the product polish / weekly view (cached, no telemetry)
+        from . import activity_stats as _astats
+        out["activity"] = _astats.stats()
+    except Exception as e:
+        out["activity"] = {"error": str(e)[:100]}
+    try:  # 0.46.0: paired phone devices (revoke/restore) — tracked from the X-Deep-Device header
+        from . import devices as _devices
+        out["phone_devices"] = _devices.summary()
+    except Exception as e:
+        out["phone_devices"] = {"count": 0, "revoked": 0, "devices": [], "error": str(e)[:100]}
+    try:  # 0.45.0/0.46.0: mesh VPN (Tailscale/ZeroTier) detection + guided setup for anywhere access without Cloudflare
         from . import meshvpn as _mv
         _port = int((out.get("remote") or {}).get("phone", {}).get("port") or 47830)
-        out["mesh_vpn"] = {**_mv.detect(), "urls": _mv.urls(_port)}
+        _ms = _mv.status(_port)
+        out["mesh_vpn"] = {**_ms, "urls": _ms.get("urls") or []}
     except Exception as e:
         out["mesh_vpn"] = {"tailscale": {"installed": False, "ips": []}, "zerotier": {"installed": False, "ips": []},
                            "urls": [], "error": str(e)[:100]}
@@ -1422,6 +1433,12 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
    <label class="small">Template<br><select id="rsTemplate"><option value="report">Report</option><option value="brief">Executive brief</option><option value="memo">Memo</option><option value="assignment">Assignment</option></select></label>
    <label class="small" style="display:inline-flex;align-items:center;gap:5px"><input id="rsOnlyNew" type="checkbox"> Sirf naya content aane par bhejo (delta)</label>
   </div>
+  <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap;align-items:center">
+   <span class="muted small"><b>Tray app band / PC sleep?</b> Windows Task Scheduler har 15 min <code>vani --schedule-once</code> chalayega — same catch-up + claim lock.</span>
+   <button class="btn gray small" id="rsTaskInstall">Install Task Scheduler task</button>
+   <button class="btn gray small" id="rsTaskStatus">Task status</button>
+  </div>
+  <div class="muted tiny" id="rsTaskInfo" style="margin-top:3px"></div>
   <div id="rsMsg"></div>
   <div class="scroll" style="max-height:280px;margin-top:8px"><table><thead><tr><th>#</th><th>When</th><th>Topic / files</th><th>Last run</th><th>Actions</th></tr></thead><tbody id="rsRows"></tbody></table></div>
  </section>
@@ -1679,6 +1696,8 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
  </section>
  <div class="grid">
   <section><h2>Phone app &amp; QR pairing</h2><div id="phoneInfo" class="muted small"></div>
+   <div id="meshVpnBox" style="margin-top:8px;padding:8px 10px;border:1px solid #26364f;border-radius:8px;background:#0d1524"></div>
+   <div id="phoneDevicesBox" style="margin-top:8px"></div>
    <div id="phoneWarn" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:#3b1d0a;border:1px solid #b45309;color:#fed7aa;font-size:13px"></div>
    <div class="row" style="margin-top:8px"><a class="btn small" id="phoneLink" target="_blank" rel="noopener">Open Phone App</a><a class="btn small" id="phoneLinkPublic" target="_blank" rel="noopener" style="display:none">Open public link</a><button class="btn gray small" id="copyPhone">Copy LAN link</button><button class="btn gray small" id="copyPhonePublic" style="display:none">Copy public link</button><a class="btn gray small" id="phoneApk" href="/api/portal/phone-apk" style="display:none">Download Android APK</a><button class="btn gray small" id="phoneRotate">Reset pairing token</button><button class="btn gray small" id="phoneCheck">Check connection</button></div>
    <div id="phoneActionMsg" class="msg" style="margin-top:6px"></div>
@@ -2163,7 +2182,27 @@ function renderPhone(){
  const apkBtn=document.getElementById('phoneApk');if(apkBtn){apkBtn.style.display=ph.apk_available?'inline-flex':'none';if(ph.apk_version)apkBtn.textContent='Download Android APK (v'+ph.apk_version+')'}
  const bind=ph.lan_bound?'LAN (0.0.0.0)':'localhost only';
  document.getElementById('phoneInfo').innerHTML=`Phone app server: ${r.phone_running?'<span class="pill done">running</span>':'<span class="pill warn">not running</span>'} · Bind: <b>${esc(ph.host||'—')}:${esc(ph.port||'—')}</b> (${bind}) · LAN IP: <b>${esc(ph.lan_ip||'—')}</b> · Probe: ${ph.checked?(ph.reachable?'<span class="pill done">LAN reachable ✓</span>':'<span class="pill warn">failed</span>'):'<span class="pill">not checked</span>'} · Live dashboard LAN: ${r.lan_enabled?'<span class="pill done">on</span>':'<span class="pill">off (VANI_LIVE_LAN=true)</span>'}${pub?`<div style="word-break:break-all;margin-top:6px"><span class="pill done">Public HTTPS (anywhere)</span> <code>${esc(pub)}</code></div>`:''}${p?`<div style="word-break:break-all;margin-top:4px">LAN pairing link: <code>${esc(p)}</code></div>`:'<div class="muted small" style="margin-top:4px">Phone link abhi available nahi — Settings → Features → Phone Companion on karo aur Deep restart karo.</div>'}`;
-  try{const mv=DATA.mesh_vpn||{};const mu=(mv.urls||[])[0];if(mu){document.getElementById('phoneInfo').innerHTML+=`<div style="word-break:break-all;margin-top:4px"><span class="pill done">Mesh VPN (${esc(mu.provider)})</span> <code>${esc(mu.url)}</code> — phone same VPN me ho to Cloudflare ke bina bhi khulega.</div>`;}}catch(e){}
+  try{  // 0.46.0: Mesh VPN guided setup (Tailscale / ZeroTier) with real cutout status + steps, works even when none installed
+   const mv=DATA.mesh_vpn||{},mb=document.getElementById('meshVpnBox');
+   if(mb){const ts=mv.tailscale||{},zt=mv.zerotier||{},us=mv.urls||[],g=mv.guide||{};
+    let h='<b class="small">Mesh VPN — anywhere access without Cloudflare</b> ';
+    h+=ts.installed?`<span class="pill ${(ts.ips||[]).length?'done':'warn'}">Tailscale ${(ts.ips||[]).length?esc((ts.ips||[]).join(', ')):'installed — not connected'}</span> `:'<span class="pill">Tailscale not detected</span> ';
+    h+=zt.installed?`<span class="pill ${(zt.ips||[]).length?'done':'warn'}">ZeroTier ${(zt.ips||[]).length?esc((zt.ips||[]).join(', ')):'installed — no network'}</span> `:'<span class="pill">ZeroTier not detected</span> ';
+    if(us.length)h+='<div style="word-break:break-all;margin-top:4px">'+us.map(u=>`<span class="pill done">${esc(u.provider)}</span> <code>${esc(u.url)}</code>`).join(' · ')+'</div>';
+    if(g.vpn_only_tip)h+=`<div class="muted tiny" style="margin-top:4px">${esc(g.vpn_only_tip)}</div>`;
+    const steps=(g.steps||[]);if(steps.length)h+='<details style="margin-top:4px"><summary class="small" style="cursor:pointer">Setup steps (manual install / join)</summary><div class="muted small" style="margin-top:4px">'+steps.map(s=>esc(s)).join('<br>')+'</div>'+(g.links?`<div class="small" style="margin-top:4px"><a href="${esc(g.links.tailscale||'#')}" target="_blank" rel="noopener">Tailscale download</a> · <a href="${esc(g.links.zerotier||'#')}" target="_blank" rel="noopener">ZeroTier download</a></div>`:'')+'</details>';
+    mb.innerHTML=h;
+   }
+  }catch(e){}
+  try{  // 0.46.0: paired phone devices — list, revoke/restore per device (X-Deep-Device)
+   const pd=DATA.phone_devices||{},db=document.getElementById('phoneDevicesBox');
+   if(db){const rows=pd.devices||[];
+    let h=`<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap"><b class="small">Paired phones (${esc(pd.count||0)})</b>${pd.revoked?`<span class="pill warn">${esc(pd.revoked)} revoked</span>`:''}<span class="muted tiny">APK 0.35.0+ apna device id bhejta hai — Revoke karne par wahi phone 401 hota hai (token badalne ki zaroorat nahi).</span></div>`;
+    h+=rows.length?rows.map(d=>`<div class="row" style="margin-top:4px;gap:6px;align-items:center;flex-wrap:wrap"><span class="small"><b>${esc(d.name||d.id)}</b> <span class="muted tiny">${esc(d.last_ip||'')} · last seen ${d.last_seen?esc(new Date(Number(d.last_seen)*1000).toLocaleString()):'—'}</span></span><span class="pill ${d.revoked?'err':'done'}">${d.revoked?'revoked':'active'}</span><button class="btn ${d.revoked?'good':'red'} small" data-pd="${d.revoked?'restore':'revoke'}" data-pdid="${esc(d.id)}">${d.revoked?'Restore':'Revoke'}</button><button class="btn gray small" data-pd="remove" data-pdid="${esc(d.id)}">Remove</button></div>`).join(''):'<div class="muted tiny" style="margin-top:3px">Abhi koi phone register nahi hua — app kholne / file sync par yahan dikhega.</div>';
+    db.innerHTML=h;
+    db.querySelectorAll('[data-pd]').forEach(b=>b.onclick=async()=>{try{const j=await jfetch('/api/portal/phone-devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:b.dataset.pd,id:b.dataset.pdid})});if(j.devices){DATA.phone_devices=j.devices;renderPhone();}msg('phoneActionMsg',j.message||'Done',!!j.ok);}catch(e){msg('phoneActionMsg','Device action failed: '+(e.message||e),false)}});
+   }
+  }catch(e){};
  const warn=document.getElementById('phoneWarn');if(warn){const showWarn=ph.hint&&(!r.phone_running||!ph.lan_bound||(ph.checked&&!ph.reachable));warn.textContent=showWarn?ph.hint:'';warn.style.display=showWarn?'block':'none'}
  const qr=document.getElementById('qrBox');if(r.qr_available&&(p||pub)){const q=(target,title,sub)=>`<div style="text-align:center;max-width:212px"><img alt="${title} QR" src="/api/portal/qr.png?target=${target}&t=${Date.now()}" style="width:200px;height:200px;border-radius:12px;background:#fff;padding:6px"><div class="muted small" style="margin-top:4px;line-height:1.35"><b>${title}</b><br>${sub}</div></div>`;qr.style.display='flex';qr.style.gap='14px';qr.style.flexWrap='wrap';qr.innerHTML=(p?q('phone_lan','Same Wi-Fi (LAN)','Phone + PC same Wi-Fi — fastest'):'')+(pub?q('phone_public','From anywhere (HTTPS)','Public tunnel OK — mobile data bhi'):'')+(!pub&&tun.state==='running'?`<div class="muted small" style="max-width:220px;padding:10px;border:1px solid #b45309;border-radius:10px;background:#2a1a08;color:#fed7aa;align-self:center">Public tunnel reachable nahi hai — upar <b>Restart remote access</b> dabao ya LAN QR use karo.</div>`:'');}else{qr.style.display='block';qr.innerHTML='<div class="muted small">QR ke liye qrcode package aur running Phone Companion chahiye.</div>'}
  const pill=document.getElementById('raPill'),rinfo=document.getElementById('raInfo'),rstart=document.getElementById('raStart'),rstop=document.getElementById('raStop');
@@ -2330,6 +2369,17 @@ if(document.getElementById('rsAdd'))document.getElementById('rsAdd').onclick=asy
  const j=await rsAction('add',payload);
  if(j&&j.ok){document.getElementById('rsTopic').value=''}
 };
+function rsTaskAction(action){
+ jfetch('/api/portal/research-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}).then(j=>{
+  msg('rsMsg',j.message||'Task Scheduler done',!!j.ok);
+  const st=(j.task&&j.task.status)||{};
+  const info=document.getElementById('rsTaskInfo');
+  if(info)info.textContent=st.installed?('Task Scheduler ✓ installed — '+(st.command||'')+' (har '+(st.minutes||15)+' min)'):((j.message||'Task Scheduler: installed nahi hai.'));
+  if(document.getElementById('rsTaskInstall'))document.getElementById('rsTaskInstall').textContent=st.installed?'Re-install Task Scheduler':'Install Task Scheduler task';
+ }).catch(e=>msg('rsMsg','Task Scheduler fail: '+(e.message||e),false));
+}
+if(document.getElementById('rsTaskInstall'))document.getElementById('rsTaskInstall').onclick=()=>rsTaskAction('install_task');
+if(document.getElementById('rsTaskStatus'))document.getElementById('rsTaskStatus').onclick=()=>rsTaskAction('task_status');
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
@@ -2879,10 +2929,58 @@ class _Handler(BaseHTTPRequestHandler):
                     dashboard.record_event("research_schedule", "run now", f"#{sid}", status="ok", duration_ms=ms)
                     return self._send(200, {"ok": True, "started": True, "schedules": _rs.list_schedules(),
                                             "message": str(res.get("message") or "Schedule run started.")})
+                if action in ("task_status", "install_task", "remove_task"):
+                    from . import taskrunner as _tr
+                    if action == "install_task":
+                        _res = _tr.install()
+                    elif action == "remove_task":
+                        _res = _tr.remove()
+                    else:
+                        _res = {"ok": True}
+                    _st = _tr.status()
+                    dashboard.record_event("research_schedule", action, f"{_st.get('task')} installed={_st.get('installed')}",
+                                           status="ok" if _res.get("ok") else "failed", duration_ms=ms)
+                    _msg = _tr.summary() if action == "task_status" else (
+                        (f"Windows Task Scheduler task install ✓ (har {_tr.MINUTES} min — tray app band ho to bhi schedules chalenge)."
+                         if action == "install_task" and _res.get("ok") else
+                         (f"Task Scheduler task hata diya (remove ho gaya)." if action == "remove_task" and _res.get("ok") else
+                          str(_res.get("error") or "Task Scheduler action fail."))))
+                    return self._send(200 if _res.get("ok") else 400, {"ok": bool(_res.get("ok", True)),
+                                                                       "task": {**_res, "status": _st},
+                                                                       "schedules": _rs.list_schedules(), "message": _msg})
                 raise ValueError(f"Unknown research schedule action: {action}")
             except Exception as e:
                 dashboard.record_event("research_schedule", action, str(e)[:200], status="failed", duration_ms=ms)
                 return self._send(400, {"ok": False, "error": str(e)[:220], "schedules": _rs.list_schedules()})
+        if path == "/api/portal/phone-devices":
+            from . import devices as _dev
+            action = str(body.get("action") or "list").strip().lower()
+            ms = round((time.time() - t0) * 1000, 1)
+            try:
+                if action == "list":
+                    return self._send(200, {"ok": True, "devices": _dev.summary(), "message": "Paired devices."})
+                did = str(body.get("id") or "").strip()
+                if action == "revoke":
+                    rec = _dev.revoke(did)
+                    if not rec:
+                        raise ValueError("Device nahi mila.")
+                    msg = f"Device '{rec.get('name') or rec['id']}' revoke ho gaya — is phone ki requests ab 401 hongi."
+                elif action == "restore":
+                    rec = _dev.restore(did)
+                    if not rec:
+                        raise ValueError("Device nahi mila.")
+                    msg = f"Device '{rec.get('name') or rec['id']}' wapas allow ho gaya."
+                elif action == "remove":
+                    if not _dev.remove(did):
+                        raise ValueError("Device nahi mila.")
+                    rec = {"id": did}
+                    msg = "Device list se hata diya."
+                else:
+                    raise ValueError(f"Unknown phone-devices action: {action}")
+                dashboard.record_event("security", f"device {action}", f"{did[:40]}", status="ok", duration_ms=ms)
+                return self._send(200, {"ok": True, "device": rec, "devices": _dev.summary(), "message": msg})
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)[:200], "devices": _dev.summary()})
         if path == "/api/portal/item/delete":
             from . import watchers as _watchers
             try:

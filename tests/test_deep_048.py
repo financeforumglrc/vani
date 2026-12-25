@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""0.47.0 — six-phase power release: Phone reliability + cutout Dynamic Island, voice (Piper/PTT/onboarding),
+"""0.48.0 — six-phase power release: Phone reliability + cutout Dynamic Island, voice (Piper/PTT/onboarding),
 Brain (OpenAlex/PubMed/fact-check/delta titles/Task Scheduler/receipts/reminders), Security (app lock, devices, rate
 limit, mesh guide, encrypted files), Agent extras (Arena manual copilot, docops compress/images/OCR, patch loop),
-Polish (activity stats) — APK 0.36.0/22 (509,227 bytes), portal-v28."""
+Polish (activity stats) — APK 0.37.0/22 (509,227 bytes), portal-v29."""
 from __future__ import annotations
 
 import json
@@ -83,10 +83,10 @@ def test_apk_035_cutout_island_app_lock_sync_service_and_dex_markers():
                    'android:name=".DeepFileJob"', 'android:name=".DeepFilePreviewActivity"'.replace("Deep", "")):
         assert marker in manifest, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.36.0"' in build and 'VERSION_CODE = "23"' in build
+    assert 'VERSION_NAME = "0.37.0"' in build and 'VERSION_CODE = "24"' in build
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     apk = Path("assets/DeepPhone.apk")
-    assert meta["versionName"] == "0.36.0" and str(meta["versionCode"]) == "23"
+    assert meta["versionName"] == "0.37.0" and str(meta["versionCode"]) == "24"
     assert meta["size"] == apk.stat().st_size == 517419 and len(meta["sha256"]) == 64
     with zipfile.ZipFile(apk) as z:
         assert {"AndroidManifest.xml", "classes.dex", "resources.arsc", "META-INF/MANIFEST.MF"} <= set(z.namelist())
@@ -100,7 +100,7 @@ def test_phone_page_046_controls_markers():
     src = Path("vani/phone.py").read_text(encoding="utf-8")
     for marker in ("pfFgBtn", "pfDiag", "pfNotifBtn", "24×7 Sync", "refreshNativeDiag", "syncDiagnostics",
                    "setFgSync", "notification_allowed", "job_scheduled", "App lock", "lockPin", "lockSet", "lockClear",
-                   "renderLockUi", "appLockEnabled", "setAppLock", "clearAppLock", "APK 0.36.0+"):
+                   "renderLockUi", "appLockEnabled", "setAppLock", "clearAppLock", "APK 0.37.0+"):
         assert marker in src, marker
     html = phone._PAGE if isinstance(getattr(phone, "_PAGE", None), str) else ""
     if html:
@@ -628,7 +628,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
     try:
         st, raw = _http(base, "/api/portal")
         d = json.loads(raw)
-        assert st == 200 and d["version"] == "0.47.0" and d["portal"] == "portal-v28"
+        assert st == 200 and d["version"] == "0.48.0" and d["portal"] == "portal-v29"
         assert "phone_devices" in d and d["phone_devices"]["count"] == 1 and d["phone_devices"]["devices"][0]["name"] == "realme GT 7"
         assert "activity" in d and "flows" in d["activity"]
         assert "mesh_vpn" in d and d["mesh_vpn"]["guide"]["links"]["tailscale"].startswith("https://")
@@ -654,7 +654,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
                        "anywhere access without Cloudflare"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v28" in sw and "deep-portal-v26" not in sw
+        assert "deep-portal-v29" in sw and "deep-portal-v26" not in sw
     finally:
         live.stop()
 
@@ -662,18 +662,18 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
 def test_version_046_markers_env_and_docs():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.47.0" and providers.VERSION == "0.47.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.47.0"
-    assert '#define AppVersion "0.47.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.48.0" and providers.VERSION == "0.48.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.48.0"
+    assert '#define AppVersion "0.48.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     for marker in ("VANI_PTT_HOTKEY", "VANI_TTS", "VANI_PIPER_BIN", "VANI_PIPER_VOICE", "VANI_LOCAL_PASSPHRASE",
                    "VANI_RESEARCH_SCHEDULER", "VANI_QUIET_HOURS"):
         assert marker in env_ex, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v28", "deep-portal-v28", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
+    for marker in ("portal-v29", "deep-portal-v29", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
                    "install_task", "remove_task", "task_status"):
         assert marker in live_src, marker
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.47.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
+    for marker in ("0.48.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
                    "Task Scheduler", "App lock", "Arena", "encrypt file", "Deep stats"):
         assert marker.lower() in readme.lower(), marker

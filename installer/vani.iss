@@ -3,7 +3,7 @@
 ; and starts Deep with Windows. API keys are never bundled: they live in .env on the user's PC.
 
 #define AppName "Deep"
-#define AppVersion "0.47.0"
+#define AppVersion "0.48.0"
 
 [Setup]
 AppId={{7A1D3C55-2B7E-4B7F-9E0C-5A7A1E5C0D11}

@@ -250,7 +250,7 @@ def test_portal_phone_app_snapshot_actions_apk_and_html(iso, monkeypatch):
     try:
         st, raw, _ = _http(portal, "/api/portal")
         data = _json(raw)
-        assert st == 200 and data["portal"] == "portal-v28"
+        assert st == 200 and data["portal"] == "portal-v29"
         rem = data["remote"]
         assert rem["phone_running"] is True and rem["phone_url"] == phone.url(with_token=True, lan=True)
         assert rem["phone_url"].startswith(f"http://{phone._lan_ip()}:{info['port']}/?token={token0}")

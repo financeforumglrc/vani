@@ -205,7 +205,7 @@ public class OfflineActivity extends Activity {
 
         @JavascriptInterface
         public String run(String text) {
-            return OfflineTools.run(OfflineActivity.this, text == null ? "" : text).toString();
+            return OfflineAgent.run(OfflineActivity.this, text == null ? "" : text).toString();
         }
 
         @JavascriptInterface

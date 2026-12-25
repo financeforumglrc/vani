@@ -371,7 +371,7 @@ def test_portal_missions_snapshot_endpoints_quick_and_html(store, monkeypatch):
     live.start(port=0)
     port = live._STATE["port"]
     st, data, _ = _http(port, "/api/portal")
-    assert st == 200 and data["portal"] == "portal-v28"
+    assert st == 200 and data["portal"] == "portal-v29"
     assert len(data["features_detail"]) == 54 and {"missions", "creation_studio"} <= {f["id"] for f in data["features_detail"]}
     ms = data["missions"]
     assert ms["enabled"] is True and len(ms["templates"]) == 6 and ms["items"] == []

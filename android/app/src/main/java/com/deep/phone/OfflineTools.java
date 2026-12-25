@@ -15,6 +15,7 @@ import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
@@ -66,6 +67,43 @@ final class OfflineTools {
         if (s.isEmpty()) return res(false, "Kuch bolo ya likho.");
         Context app = ctx.getApplicationContext();
         try {
+            // ---- offline PDF / report creation (0.48.0) ----
+            Matcher pdfm = Pattern.compile("^(?:pdf\\s+banao|pdf\\s+create|make\\s+pdf|report\\s+banao|report\\s*:|pdf\\s*:)\\s*(.+)$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(s);
+            if (pdfm.find() && !pdfm.group(1).trim().isEmpty()) {
+                return OfflinePdf.create(app, pdfm.group(1).trim());
+            }
+            // ---- offline search in notes / reminders / saved file names ----
+            Matcher sm = Pattern.compile("^(?:search|dhundo|khojo|find)\\s*[:\\-]?\\s*(.+)$", Pattern.CASE_INSENSITIVE).matcher(s);
+            if (sm.find()) {
+                String q = sm.group(1).trim().toLowerCase(Locale.ROOT);
+                StringBuilder b = new StringBuilder();
+                int hits = 0;
+                JSONArray notes = OfflineStore.list(app, OfflineStore.K_NOTES);
+                for (int i = 0; i < notes.length(); i++) {
+                    JSONObject o = notes.optJSONObject(i);
+                    if (o != null && o.optString("text", "").toLowerCase(Locale.ROOT).contains(q)) {
+                        hits++; if (hits <= 5) b.append("\n• Note: ").append(o.optString("text"));
+                    }
+                }
+                JSONArray rems = OfflineStore.list(app, OfflineStore.K_REMS);
+                for (int i = 0; i < rems.length(); i++) {
+                    JSONObject o = rems.optJSONObject(i);
+                    if (o != null && o.optString("text", "").toLowerCase(Locale.ROOT).contains(q)) {
+                        hits++; if (hits <= 5) b.append("\n• Reminder: ").append(o.optString("text"));
+                    }
+                }
+                try {
+                    java.util.Iterator<String> keys = DeepFileSync.index(app).keys();
+                    while (keys.hasNext()) {
+                        String n = keys.next();
+                        if (n.toLowerCase(Locale.ROOT).contains(q)) {
+                            hits++; if (hits <= 5) b.append("\n• File: ").append(n);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                return hits > 0 ? res(true, "Offline search '" + q + "': " + hits + " match(es)" + b) : res(false, "Offline notes/reminders/files me '" + q + "' nahi mila.");
+            }
             // ---- time / date / battery ----
             if (low.matches(".*\\b(time kya|kya time|samay kya|what time|time batao)\\b.*")) {
                 return res(true, "Time: " + new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()));

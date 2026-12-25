@@ -833,7 +833,7 @@ body.fs-mode .screenhint{display:none!important}
   </div>
   <div class="panel" id="pane-files" data-pane="files">
    <section class="card"><h2>File transfer — phone ⇄ laptop</h2>
-    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.35.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, nayi copy ka naam <code>(1)</code> bina badle same rehta hai, newest file <b>auto-open</b>, background sync (JobScheduler + notification actions) ya optional <b>24×7 Sync</b> (foreground service), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> built-in. Max 8 MB per upload.</div>
+    <div class="muted small" style="margin-bottom:8px">Phone se file laptop ke <code>Downloads\DeepPhone</code> folder me jayegi; laptop ki files yahan se phone par download karo — <b>APK 0.37.0+</b> me nayi files phone ke <code>Download/DeepPhone</code> folder me <b>auto-save</b> hoti hain, nayi copy ka naam <code>(1)</code> bina badle same rehta hai, newest file <b>auto-open</b>, background sync (JobScheduler + notification actions) ya optional <b>24×7 Sync</b> (foreground service), aur <b>Preview</b> (PDF/Word/Excel/text) + <b>Share</b> built-in. Max 8 MB per upload.</div>
     <div id="phoneSaveBox" style="display:none;margin-bottom:8px;padding:8px 10px;border:1px solid #26344f;border-radius:10px;background:#0f1a2e">
      <div class="small"><b>&#128229; Phone auto-save:</b> <span id="pfSavePill" class="pill">ON</span> · <b>Auto-open newest:</b> <span id="pfOpenPill" class="pill">ON</span></div>
      <div class="muted tiny" id="pfWhere" style="margin-top:3px"></div>
@@ -889,6 +889,18 @@ body.fs-mode .screenhint{display:none!important}
    <section class="card"><h2>Guardrails</h2><div class="muted small">Banking / UPI / password-manager apps hard-blocked. Send, post, comment, delete, call, pay, buy, submit, install jaise actions par confirm poochha jata hai — aap "haan" bolo ya wahi command dobara bolo (2 baar) = send it. Payment/OTP/PIN hamesha aap khud karo. Screenshots sirf memory me — save nahi hote. Reels me "like karo", "save karo", "skip ads", "slow/fast" bhi bol sakte ho; "Settings kholo aur Network &amp; internet tap karo" jaise 2-3 step ke flows aur "YouTube par &lt;query&gt; search karo" / "&lt;site&gt;.com kholo" deep links bhi chalte hain. ⚡ Fast local mode (PC ke bina, phone par hi instant): open app, back/home/recents, scroll (N baar), tap text, type, "screen padho", "reels chalao 5 baar" (jaldi/fast bolo to aur fast), aur game combos — "tap 540 1200 20 times", "swipe 540 1700 540 500 180 10 times", "tap 540 1200; wait 300; swipe 500 1500 500 500 180". 🎮 Game loops (0.33): kisi bhi combo ko "loop 100 times: …" / "loop: … for 60 minutes" / "… 1 ghante tak karo" / "loop: … jab tak main na rokun" se ghanton chalate raho (bubble tap ya notification → Stop se rukta hai); "reels chalao 1 ghanta" bhi. Notification par tap karo → ⚡ quick features panel (Bolo, 🎯 Game tap picker, ▶ Last macro chalte raho, ⏱ Last macro 1 ghanta, Stop). Tap picker me game ke buttons par order me tap karke Done dabao — macro save hoke loop ke liye ready. Bubble ko drag karo to iPhone punch-hole jaisa dikhega; chhodne par side ya upar-center (Dynamic Island style) me dock ho jata hai. 📺 Phone live watch (0.34): PC se bolo "phone ki screen dekhta raho" (ya phone par "Screen PC ko bhejo" / notification quick panel) → PC dashboard ke Phone tab par phone ki screen live aati hai (~1 frame/sec, sirf memory me); "phone ki screen dekhna band karo" / panel Stop se band. Deep app 0.30.0+ chahiye. 🎮 Game auto-play (0.34.2): pehle 🎯 Game tap picker se game ke buttons record karo; phir bolo "game khelo" / "Clash Royale khelo 1 ghanta" / "auto play karo" → phone par hi fast loop (PC/LLM ke bina) jab tak stop na karo; "badbada mat" bolo to bilkul chup. PC brain ab step-by-step nahi bolta — sirf final line.</div></section>
   </div>
   <div class="panel" id="pane-more" data-pane="more">
+   <section class="card"><h2>AI Brain (PC multi-agent)</h2><div class="muted small" id="phBrainInfo">—</div>
+    <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap;align-items:flex-end">
+     <label class="small">Mode<br><select id="phBrMode"><option value="auto">Auto (complex → DeepSeek V4.1, rest → free)</option><option value="strong">Strong first</option><option value="free">Free keys only</option><option value="offline">Offline model only</option></select></label>
+     <label class="small">Complex<br><select id="phBrModel"><option value="deepseek-v4.1-flash">DeepSeek V4.1 Flash</option><option value="deepseek-v4-pro">V4 Pro</option></select></label>
+     <label class="small">Cap<br><input id="phBrCap" type="number" min="1" max="12" value="3" style="width:58px"></label>
+     <label class="small" style="display:inline-flex;align-items:center;gap:4px"><input id="phBrMulti" type="checkbox" checked> Multi-agent</label>
+     <label class="small" style="display:inline-flex;align-items:center;gap:4px"><input id="phBrVerify" type="checkbox" checked> Verifier</label>
+    </div>
+    <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="phBrUrl" placeholder="http://127.0.0.1:11434/v1" style="flex:1;min-width:160px" autocomplete="off"><input id="phBrOffModel" placeholder="qwen3:4b" style="width:110px" autocomplete="off"><button id="phBrSave" class="good small">Save</button><button id="phBrTest" class="gray small">Test offline</button></div>
+    <div class="row" style="margin-top:6px"><input id="phBrGoal" placeholder="Verified team goal… e.g. Compare UPI fraud trends 2026" style="flex:1;min-width:160px"><button id="phBrRun" class="good small">▶ Run team</button></div>
+    <div id="phBrMsg" class="muted tiny" style="margin-top:4px"></div><pre id="phBrOut" style="display:none;white-space:pre-wrap;background:#0b1220;border:1px solid #26364f;border-radius:8px;padding:8px;font-size:12px;max-height:220px;overflow:auto"></pre>
+   </section>
    <section class="card"><h2>Offline Mode (Standalone)</h2><div class="muted small">PC/network ke bina Deep Phone ka apna offline home: quick actions (apps/settings/torch/alarm/timer), notes, reminders, saved files Preview/Share, offline voice. PC Connected features wapas laane ke liye Offline home me “PC Mode” dabao.</div>
     <div class="row" style="margin-top:6px"><button id="offlineModeBtn" class="good small" style="display:none">Switch to Offline Mode</button></div>
     <div id="offlineMsg" class="muted tiny" style="margin-top:4px"></div>
@@ -896,7 +908,7 @@ body.fs-mode .screenhint{display:none!important}
    <section class="card"><h2>App lock</h2><div class="muted small" id="lockStatus">—</div>
     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="lockPin" type="password" inputmode="numeric" placeholder="4–8 digit PIN" style="max-width:150px" autocomplete="off"><button id="lockSet" class="good small">Set / Change PIN</button><button id="lockClear" class="gray small">Remove lock</button></div>
     <div id="lockMsg" class="muted tiny" style="margin-top:4px"></div>
-    <div class="muted tiny" style="margin-top:3px">Native lock (APK 0.35.0+): app kholne par PIN ya phone ke fingerprint / screen lock se unlock. Lock ON hone par WebView ka data bhi lock screen ke peeche chhupa rehta hai.</div>
+    <div class="muted tiny" style="margin-top:3px">Native lock (APK 0.37.0+): app kholne par PIN ya phone ke fingerprint / screen lock se unlock. Lock ON hone par WebView ka data bhi lock screen ke peeche chhupa rehta hai.</div>
    </section>
    <section class="card"><h2>Notifications</h2><div id="notes" class="muted">None yet.</div></section>
    <section class="card"><h2>Control</h2><div class="row"><button id="pause" class="gray">Pause</button><button id="report" class="gray">Session report</button></div><div id="reportbox" style="display:none;margin-top:8px"><pre id="reporttext"></pre></div></section>
@@ -1216,7 +1228,7 @@ if($('pfSyncNow'))$('pfSyncNow').onclick=()=>{pfLastSync=0;nativeSyncNow(true)};
 if($('pfToggleSave'))$('pfToggleSave').onclick=()=>{try{window.DeepApp.setFileAutoSave(!pfState.auto_save);}catch(e){}refreshNativeFileState();};
 if($('pfToggleOpen'))$('pfToggleOpen').onclick=()=>{try{window.DeepApp.setFileAutoOpen(!pfState.auto_open);}catch(e){}refreshNativeFileState();};
 if($('pfFgBtn'))$('pfFgBtn').onclick=()=>{
- if(!nativeFileCap()||!window.DeepApp.setFgSync){say('fileMsg','24×7 Sync ke liye native APK 0.35.0+ chahiye.',false);return}
+ if(!nativeFileCap()||!window.DeepApp.setFgSync){say('fileMsg','24×7 Sync ke liye native APK 0.37.0+ chahiye.',false);return}
  const want=!(pfDiag.fg_sync!==undefined?pfDiag.fg_sync:pfState.fg_sync);
  try{const r=window.DeepApp.setFgSync(want);try{pfDiag=JSON.parse(r||'{}')||{};}catch(_){} renderNativeFileCtl();say('fileMsg',want?'24×7 Sync ON — persistent notification ke saath ~40s me sync. Battery zyada lagegi.':'24×7 Sync OFF — JobScheduler + app-open sync wapas.',true);}catch(e){say('fileMsg','24×7 Sync fail: '+e,false)}
 };
@@ -1224,26 +1236,47 @@ if($('pfNotifBtn'))$('pfNotifBtn').onclick=()=>{try{window.DeepApp.requestNotifi
 function nativeLockCap(){return !!(window.DeepApp&&window.DeepApp.appLockEnabled&&window.DeepApp.setAppLock);}
 function renderLockUi(){
  const st=$('lockStatus');if(!st)return;
- if(!nativeLockCap()){st.textContent='App lock native APK 0.35.0+ me milega.';return;}
+ if(!nativeLockCap()){st.textContent='App lock native APK 0.37.0+ me milega.';return;}
  let on=false;try{on=!!window.DeepApp.appLockEnabled()}catch(e){}
  st.innerHTML=on?'<span class="pill done">App lock ON</span> PIN + device lock (fingerprint/screen lock) se app khulti hai.':'<span class="pill">App lock OFF</span> Set PIN dabao (4–8 digits).';
 }
 if($('lockSet'))$('lockSet').onclick=()=>{
- if(!nativeLockCap()){say('lockMsg','App lock ke liye native APK 0.35.0+ chahiye.',false);return}
+ if(!nativeLockCap()){say('lockMsg','App lock ke liye native APK 0.37.0+ chahiye.',false);return}
  const p=($('lockPin').value||'').trim();
  if(!/^[0-9]{4,8}$/.test(p)){say('lockMsg','4–8 digit PIN daalo.',false);return}
  try{const ok=window.DeepApp.setAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock ON — agla open PIN ya fingerprint/screen lock maangega.',true);}else say('lockMsg','PIN set nahi hua (4–8 digits).',false);renderLockUi();}catch(e){say('lockMsg','Lock fail: '+e,false)}
 };
 if($('lockClear'))$('lockClear').onclick=()=>{
- if(!nativeLockCap()){say('lockMsg','Native APK 0.35.0+ chahiye.',false);return}
+ if(!nativeLockCap()){say('lockMsg','Native APK 0.37.0+ chahiye.',false);return}
  const p=($('lockPin').value||'').trim();
  if(!p){say('lockMsg','Pehle current PIN daalo, phir Remove dabao.',false);return}
  try{const ok=window.DeepApp.clearAppLock(p);if(ok){$('lockPin').value='';say('lockMsg','App lock hata diya.',true);}else say('lockMsg','PIN galat hai — lock nahi hata.',false);renderLockUi();}catch(e){say('lockMsg','Remove fail: '+e,false)}
 };
 try{renderLockUi();}catch(e){}
+function phBrainRender(j){
+ const b=(j&&j.brain)||{},s=b.settings||{},info=$('phBrainInfo');
+ const set=(id,v)=>{const e=$(id);if(e&&document.activeElement!==e)e.value=v};
+ set('phBrMode',s.mode||'auto');set('phBrModel',s.complex_model||'deepseek-v4.1-flash');set('phBrCap',s.strong_max_calls??3);
+ set('phBrUrl',s.offline_url||'');set('phBrOffModel',s.offline_model||'');
+ if($('phBrMulti'))$('phBrMulti').checked=s.multi_agent!==false;if($('phBrVerify'))$('phBrVerify').checked=s.verifier!==false;
+ if(info)info.textContent='Strong: '+(b.strong_available?b.strong_model:'key nahi')+' · Free: '+((b.free_available||[]).join(', ')||'none')+' · Offline: '+(b.offline_model||'—')+' · '+(s.multi_agent!==false?'Multi-agent ON':'single');
+}
+async function phBrainAction(payload,label){
+ try{const j=await api('/api/brain',{method:'POST',body:JSON.stringify(payload)}); if(j&&j.brain)phBrainRender(j); return j}catch(e){say('phBrMsg','Brain '+(label||'action')+' fail: '+(e.message||e),false);return null}
+}
+if($('phBrSave')){
+ (async()=>{try{const j=await api('/api/brain');phBrainRender(j);}catch(e){if($('phBrainInfo'))$('phBrainInfo').textContent='PC brain load nahi hua — PC connected ho to refresh karo.'}})();
+ $('phBrSave').onclick=async()=>{const j=await phBrainAction({action:'save',mode:$('phBrMode').value,complex_model:$('phBrModel').value,strong_max_calls:Number($('phBrCap').value||3),max_subagents:2,multi_agent:$('phBrMulti').checked,verifier:$('phBrVerify').checked,offline_url:$('phBrUrl').value,offline_model:$('phBrOffModel').value},'save');if(j)say('phBrMsg',j.message||'Brain saved',!!j.ok)};
+ $('phBrTest').onclick=async()=>{const j=await phBrainAction({action:'test_offline'},'test');if(j)say('phBrMsg',j.message||'Offline test',!!(j.test&&j.test.ok))};
+ $('phBrRun').onclick=async()=>{const goal=($('phBrGoal').value||'').trim();if(!goal){say('phBrMsg','Goal likho.',false);return}const out=$('phBrOut');if(out){out.style.display='block';out.textContent='⏳ Verified team chal rahi hai… (Supervisor → Workers → Critic)'}say('phBrMsg','Team chal rahi hai…',true);
+  const j=await phBrainAction({action:'run',goal},'team');if(!j){if(out)out.textContent='Fail';return}const res=j.result||{};const v=res.verification||{};let txt='';
+  if(res.ok){txt=(res.final||'')+'\n\n— '+(res.subtasks||[]).length+' subtask(s) · strong calls: '+(res.strong_calls||0)+' · verifier: '+(v.checked?(v.verified?'verified ✓':'issues: '+(v.issues||[]).join('; ')):'off');if(res.plan)txt+='\nPlan: '+res.plan}else txt=(j.error||res.error||'Team task fail');
+  if(out){out.style.display='block';out.textContent=txt}say('phBrMsg',res.ok?('Team complete · '+(v.verified?'verified ✓':(v.checked?'critic issues':'verifier off'))):'Team fail',!!res.ok);
+ };
+}
 if($('offlineModeBtn')){
  if(window.DeepApp&&window.DeepApp.openOfflineMode){$('offlineModeBtn').style.display='inline-flex';$('offlineModeBtn').onclick=()=>{try{const ok=window.DeepApp.openOfflineMode();if(!ok)say('offlineMsg','Offline mode open nahi hua.',false);}catch(e){say('offlineMsg','Offline mode fail: '+e,false)}};}
- else{$('offlineMsg').textContent='Offline Mode ke liye native APK 0.36.0+ chahiye.';}
+ else{$('offlineMsg').textContent='Offline Mode ke liye native APK 0.37.0+ chahiye.';}
 }
 if($('fileUpload'))$('fileUpload').onclick=async()=>{
  const f=$('fileInput')&&$('fileInput').files[0];
@@ -1667,6 +1700,11 @@ class _Handler(BaseHTTPRequestHandler):
             ascii_name = re.sub(r"[^A-Za-z0-9._ ()-]+", "_", safe) or "file.bin"
             return self._send(200, data, "application/octet-stream",
                               headers={"Content-Disposition": f'attachment; filename="{ascii_name}"'})
+        if path == "/api/brain":
+            if not self._token_ok():
+                return self._send(401, {"ok": False, "error": "unauthorized"})
+            from . import brain as _brain
+            return self._send(200, {"ok": True, **_brain.snapshot()})
         if path == "/api/agent/status":
             if not self._token_ok():
                 return self._send(401, {"ok": False, "error": "unauthorized"})
@@ -1696,6 +1734,34 @@ class _Handler(BaseHTTPRequestHandler):
         _limit = (12_000_000 if path == "/api/files/upload" else
                   (4_000_000 if path == "/api/agent/step" else (1_500_000 if path == "/api/phone/screen" else 64_000)))
         data = self._json_in(_limit)
+        if path == "/api/brain":
+            from . import brain as _brain
+            action = str(data.get("action") or "status").strip().lower()
+            try:
+                if action == "save":
+                    fields = {}
+                    for k in ("mode", "complex_model", "strong_max_calls", "multi_agent", "verifier", "max_subagents",
+                              "offline_url", "offline_model"):
+                        if k in data and data.get(k) is not None:
+                            fields[k] = data.get(k)
+                    cfg = _brain.save(fields)
+                    return self._send(200, {"ok": True, "brain": _brain.snapshot(cfg), "message": "Brain settings saved."})
+                if action == "test_offline":
+                    res = _brain.ping_offline()
+                    return self._send(200, {"ok": True, "test": res, "brain": _brain.snapshot(),
+                                            "message": res.get("message") or res.get("error") or "Offline test."})
+                if action == "run":
+                    goal = str(data.get("goal") or "").strip()
+                    if not goal:
+                        raise ValueError("goal chahiye.")
+                    res = _brain.run_team(goal, context=str(data.get("context") or ""))
+                    return self._send(200, {"ok": bool(res.get("ok")), "result": res, "error": res.get("error", ""),
+                                            "brain": _brain.snapshot()})
+                if action == "status":
+                    return self._send(200, {"ok": True, "brain": _brain.snapshot()})
+                raise ValueError(f"Unknown brain action: {action}")
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)[:220], "brain": _brain.snapshot()})
         if path == "/api/agent/status":
             from . import android_agent as _aa
             return self._send(200, {"ok": True, **(_aa.update_status(data) or _aa.status())})

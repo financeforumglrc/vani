@@ -133,7 +133,18 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
-                if (req != null && req.isForMainFrame()) showOffline();
+                if (req != null && req.isForMainFrame()) {
+                    // 0.48.0: PC unreachable → auto-fallback to Deep Phone Offline Mode (standalone) when paired
+                    try {
+                        if (paired() && prefs.getBoolean("auto_offline", true)) {
+                            startActivity(new Intent(MainActivity.this, OfflineActivity.class));
+                            finish();
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    showOffline();
+                }
             }
         });
 
@@ -291,6 +302,7 @@ public class MainActivity extends Activity {
                 + "<div class='c'><h2>Deep PC connect nahi ho raha</h2>"
                 + "<p>PC par Deep chalu ho, phone aur PC same Wi-Fi par ho. Phir Retry dabao.</p>"
                 + "<button onclick=\"DeepApp.reload()\">Retry</button>"
+                + "<button class='g' onclick=\"DeepApp.openOfflineMode()\">Offline Mode</button>"
                 + "<button class='g' onclick=\"DeepApp.repair()\">Change link</button></div></body></html>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""0.47.0 — Multi-agent Brain Router (DeepSeek V4.1 complex / free keys / offline Ollama, settings + budget + critic)
-and Deep Phone Dual Mode (PC Connected + Standalone Offline home) — APK 0.36.0/23 (517,419 bytes), portal-v28."""
+"""0.48.0 — Multi-agent Brain Router (DeepSeek V4.1 complex / free keys / offline Ollama, settings + budget + critic)
+and Deep Phone Dual Mode (PC Connected + Standalone Offline home) — APK 0.37.0/23 (517,419 bytes), portal-v29."""
 from __future__ import annotations
 
 import json
@@ -286,7 +286,7 @@ def test_portal_047_brain_api_ui_and_team_task(monkeypatch, tmp_path, env_sandbo
     live.start(port=0); base = f"http://127.0.0.1:{live._STATE['port']}"
     try:
         d = json.loads(_http(base, "/api/portal")[1])
-        assert d["version"] == "0.47.0" and d["portal"] == "portal-v28"
+        assert d["version"] == "0.48.0" and d["portal"] == "portal-v29"
         b = d["brain"]; assert b["strong_available"] and b["strong_model"] == "deepseek-v4.1-flash"
         assert b["free_available"] == ["groq"] and b["settings"]["mode"] == "auto" and b["settings"]["multi_agent"] is True
         assert "oc-test-key" not in json.dumps(d) and "groq-test-key" not in json.dumps(d)
@@ -312,7 +312,7 @@ def test_portal_047_brain_api_ui_and_team_task(monkeypatch, tmp_path, env_sandbo
                        "function renderBrain()", "renderBrain()", "Run verified team task", "Multi-agent Brain Router"):
             assert marker in html, marker
         sw = _http(base, "/sw.js")[1]
-        assert "deep-portal-v28" in sw and "deep-portal-v27" not in sw
+        assert "deep-portal-v29" in sw and "deep-portal-v27" not in sw
         try:
             _http(base, "/api/portal/team-task", "POST", {"goal": ""})
             assert False
@@ -325,7 +325,7 @@ def test_portal_047_brain_api_ui_and_team_task(monkeypatch, tmp_path, env_sandbo
 def test_apk_036_offline_mode_sources_and_dex_markers():
     root = Path("android/app/src/main/java/com/deep/phone")
     act = (root / "OfflineActivity.java").read_text(encoding="utf-8")
-    for marker in ("OfflineHtml.PAGE", "OfflineTools.run", "DeepFileSync.index", "DeepFileSync.openShare",
+    for marker in ("OfflineHtml.PAGE", "OfflineAgent.run", "DeepFileSync.index", "DeepFileSync.openShare",
                    "FilePreviewActivity", "RecognizerIntent.EXTRA_PREFER_OFFLINE", "TextToSpeech", "listFiles",
                    "listNotes", "listReminders", "delNote", "delRem", "pcMode", "K_OFFLINE_MODE", "offline.deep.local"):
         assert marker in act, marker
@@ -353,10 +353,10 @@ def test_apk_036_offline_mode_sources_and_dex_markers():
     for marker in ("Offline Mode (Standalone)", "offlineModeBtn", "openOfflineMode", "Switch to Offline Mode"):
         assert marker in page, marker
     build = Path("android/build_apk.py").read_text(encoding="utf-8")
-    assert 'VERSION_NAME = "0.36.0"' in build and 'VERSION_CODE = "23"' in build
+    assert 'VERSION_NAME = "0.37.0"' in build and 'VERSION_CODE = "24"' in build
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     apk = Path("assets/DeepPhone.apk")
-    assert meta["versionName"] == "0.36.0" and str(meta["versionCode"]) == "23"
+    assert meta["versionName"] == "0.37.0" and str(meta["versionCode"]) == "24"
     assert meta["size"] == apk.stat().st_size == 517419 and len(meta["sha256"]) == 64
     with zipfile.ZipFile(apk) as z:
         assert {"AndroidManifest.xml", "classes.dex", "resources.arsc", "META-INF/MANIFEST.MF"} <= set(z.namelist())
@@ -369,13 +369,13 @@ def test_apk_036_offline_mode_sources_and_dex_markers():
 def test_version_047_env_and_docs():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.47.0" and providers.VERSION == "0.47.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.47.0"
-    assert '#define AppVersion "0.47.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.48.0" and providers.VERSION == "0.48.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.48.0"
+    assert '#define AppVersion "0.48.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     for marker in ("VANI_AI_ROUTER", "VANI_COMPLEX_MODEL", "VANI_STRONG_MAX_CALLS", "VANI_OLLAMA_URL", "VANI_OLLAMA_MODEL",
                    "VANI_MULTI_AGENT", "VANI_MAX_SUBAGENTS"):
         assert marker in env_ex, marker
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.47.0", "Multi-agent Brain Router", "Offline Mode", "DeepSeek V4.1", "VANI_AI_ROUTER"):
+    for marker in ("0.48.0", "Multi-agent Brain Router", "Offline Mode", "DeepSeek V4.1", "VANI_AI_ROUTER"):
         assert marker in readme, marker

@@ -153,6 +153,7 @@ class Listener(threading.Thread):
         super().__init__(daemon=True, name="vani-listener")
         self.on_text, self.engine, self.api_key, self.model = on_text, engine, api_key, model
         self.awake_fn = awake_fn  # 0.50.0 hybrid listening: awake -> cloud streaming text, asleep -> local wake word only
+        self.paused = False  # 0.51.0 critical-RAM guard: local wake check paused (model unloaded); cloud + hotkey still work
         self.whisper, self.muted, self.on_speech, self.end_silence = whisper, muted, on_speech, end_silence
         self.wake_whisper = wake_whisper  # Ambient Voice 2.0: dedicated faster local wake detector
         self.wake_end_silence = 0.45      # shorter pause after a wake-word sentence
@@ -320,6 +321,8 @@ class Listener(threading.Thread):
                         mode = "stream"
                         stream.speech_start()
                         stream.send_audio(_pcm16(np.concatenate(utter)))
+                    elif self.paused and self.wake_local and not self._awake():
+                        mode = "paused"  # 0.51.0 critical RAM: speech model unloaded -> no local wake check until reload
                     elif self.wake_local and not self._awake():
                         mode = "wake"  # asleep: Whisper on this PC checks for "Deep" when the sentence ends
                     elif self.engine == "gemini" and self.api_key:
@@ -350,6 +353,8 @@ class Listener(threading.Thread):
                 elif mode == "wake":
                     if speech_s >= 0.25:
                         threading.Thread(target=self._wake_check, args=(audio,), daemon=True).start()
+                elif mode == "paused":
+                    pass  # local speech model unloaded under memory pressure: ignore while asleep (cloud/hotkey still work)
                 elif speech_s < 0.25:  # a click or a bump, not speech
                     if session:
                         session.cancel()

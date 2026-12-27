@@ -167,6 +167,34 @@ class Bridge(QObject):
     restart_requested = Signal()    # 0.19.0: dashboard Restart Deep button; main thread restarts the app
 
 
+def _voice_model_plan(cfg, dual: bool = False) -> dict:
+    """0.51.0 single-model policy for local speech models.
+
+    Every CPU Whisper model loaded through ctranslate2 reserves ~0.7-1.1 GB of private memory (measured on this
+    laptop: tiny +~0.8 GB, base +~1.1 GB, on top of OpenBLAS/numpy). Deep used to keep TWO models (a small wake
+    detector + the speech model) -> ~2.4 GB commit while idle, which pushed 16 GB laptops into paging/compression
+    and made the whole system hang. Keep exactly ONE model; VANI_DUAL_MODEL=true restores the old two-model setup.
+
+    cloud  = a Gemini key can listen in the cloud (hybrid listen and/or live conversation).
+    shared = cloud + a dedicated small wake model configured -> that model does wake + local fallback; the bigger
+             VANI_WHISPER_MODEL is not loaded at all.
+    wake   = dedicated wake model to construct (None = wake uses the main speech model, or dual mode).
+    single = name of the one model that stays in RAM.
+    """
+    listen = str(getattr(cfg, "listen_engine", "local") or "local").lower()
+    gem = bool(getattr(cfg, "gemini_key", ""))
+    live = listen == "gemini" and gem
+    cloud = gem and (live or bool(getattr(cfg, "talk", False)))
+    speech = str(getattr(cfg, "whisper_model", "small") or "small")
+    wake = str(getattr(cfg, "wake_model", "tiny") or "").strip()
+    dedicated = bool(wake) and wake.lower() not in ("same", "off", "default", speech.lower())
+    if cloud and dedicated and not dual:
+        return {"cloud": True, "live": live, "shared": True, "wake": wake, "single": wake}
+    if cloud and dedicated and dual:
+        return {"cloud": True, "live": live, "shared": False, "wake": wake, "single": speech}
+    return {"cloud": cloud, "live": live, "shared": False, "wake": None, "single": speech}
+
+
 class Worker(threading.Thread):
     """Deep's event loop. The listener hears you on its own thread; each command you give becomes a task
     with its own agent on its own thread, working in its own Chrome tab, so several run at once. Something
@@ -1169,6 +1197,67 @@ class Worker(threading.Thread):
         self._start_task(command)
 
     # ---- 0.12.0 background services: phones, live dashboard, sync, updater, triggers, coding watcher ----
+    @staticmethod
+    def _memory_pressure_snapshot() -> dict:
+        """0.51.0: RAM pressure + Deep's own private/RSS bytes in MB (counts only, never content)."""
+        try:
+            import psutil
+            vm = psutil.virtual_memory()
+            mi = psutil.Process().memory_info()
+            return {"available_mb": vm.available // (1024 * 1024), "total_mb": vm.total // (1024 * 1024),
+                    "deep_private_mb": getattr(mi, "private", 0) // (1024 * 1024),
+                    "deep_rss_mb": mi.rss // (1024 * 1024)}
+        except Exception:
+            return {}
+
+    def _memory_guard(self) -> None:
+        """0.51.0: stay a good citizen on 16 GB laptops. Every 45 s check free RAM (counts only, never content):
+          * < 900 MB: log Deep's private/RSS bytes and, while idle, trim its working set;
+          * < 450 MB critical while idle: unload the local speech model (~0.8 GB) and pause the local wake word —
+            cloud transcription and the listen hotkey still work; reload automatically when RAM recovers (> 1150 MB)."""
+        import ctypes
+        time.sleep(12)
+        last_log = 0.0
+        last_unload = 0.0
+        while True:
+            try:
+                snap = self._memory_pressure_snapshot()
+                avail_mb = int(snap.get("available_mb") or 0)
+                now = time.time()
+                idle = not self.busy.is_set() and not (self.talk is not None and self.talk.is_open)
+                low = bool(snap) and avail_mb < 900
+                if low and now - last_log > 180:
+                    last_log = now
+                    print(f"[memory] low RAM: {avail_mb} MB free of {snap.get('total_mb')} MB · "
+                          f"Deep private {snap.get('deep_private_mb')} MB, RSS {snap.get('deep_rss_mb')} MB")
+                ears = getattr(self, "ears", None)
+                lis = getattr(self, "listener", None)
+                if bool(snap) and avail_mb < 450 and idle and ears is not None and hasattr(ears, "unload") \
+                        and ears.is_loaded() and now - last_unload > 300:
+                    last_unload = now
+                    ears.unload()
+                    if lis is not None:
+                        lis.paused = True
+                    print(f"[memory] critical RAM ({avail_mb} MB free): unloaded the local speech model (~0.8 GB) and paused "
+                          f"the wake word — cloud listening + Ctrl+Alt+Space still work; auto-reload when RAM recovers")
+                elif bool(snap) and avail_mb > 1150 and lis is not None and getattr(lis, "paused", False) and ears is not None:
+                    def _reload(_lis=lis, _ears=ears):
+                        try:
+                            _ears.load()
+                            _lis.paused = False
+                            print("[memory] RAM recovered: local wake word back")
+                        except Exception as e:
+                            print(f"[memory] speech model reload failed: {str(e)[:100]}")
+                    threading.Thread(target=_reload, daemon=True, name="deep-reload-ears").start()
+                if low and idle:
+                    try:
+                        ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            time.sleep(45)
+
     def start_services(self) -> None:
         if getattr(self, "_services_started", False):
             return
@@ -2054,6 +2143,7 @@ class Worker(threading.Thread):
         try:
             resolve_models(self.cfg)
             self.start_services()
+            threading.Thread(target=self._memory_guard, daemon=True, name="deep-memory-guard").start()
             if self.cfg.voice_engine == "gemini" and self.cfg.gemini_key:
                 self.mouth.gemini = GeminiVoice(self.cfg.gemini_key, self.cfg.gemini_tts_model,
                                                 self.cfg.gemini_voice, self.cfg.voice_style)
@@ -2062,14 +2152,30 @@ class Worker(threading.Thread):
             if not self.cfg.talk:  # the conversation speaks for itself: no pre-made replies (no calls at start)
                 threading.Thread(target=self.mouth.prepare, args=(self.ACKS,), daemon=True).start()
             live = self.cfg.listen_engine == "gemini" and bool(self.cfg.gemini_key)
+            _dual = str(os.environ.get("VANI_DUAL_MODEL", "")).strip().lower() in ("1", "true", "yes", "on")
+            plan = _voice_model_plan(self.cfg, dual=_dual)
+            cloud_listen = bool(plan["cloud"])
             wake_ears, wake_model = None, (getattr(self.cfg, "wake_model", "tiny") or "").strip()
-            if wake_model and wake_model.lower() not in ("same", "off", "default", (self.cfg.whisper_model or "").lower()):
+            if plan["wake"]:
                 try:
-                    wake_ears = Ears(wake_model, self.cfg.whisper_device, self.cfg.language,
+                    wake_ears = Ears(plan["wake"], self.cfg.whisper_device, self.cfg.language,
                                      mic_device=getattr(self.cfg, "mic_device", None) or None)
+                    if plan["shared"]:
+                        self.ears = wake_ears  # shared: the small wake model is also the local fallback transcriber
                 except Exception as e:
-                    print(f"[config] wake detector {wake_model} unavailable ({str(e)[:120]}); using {self.cfg.whisper_model}")
+                    print(f"[config] wake detector {plan['wake']} unavailable ({str(e)[:120]}); using {self.cfg.whisper_model}")
                     wake_ears = None
+            if plan["shared"] and wake_ears is not None:
+                print(f"[config] voice models: single '{plan['single']}' on {self.cfg.whisper_device or 'auto'} "
+                      f"(wake word asleep + local fallback; awake commands use cloud transcription) "
+                      f"— '{self.cfg.whisper_model}' not loaded (saves ~1 GB RAM)")
+            elif plan["wake"] and wake_ears is not None:
+                print(f"[config] voice models: dual (VANI_DUAL_MODEL=true) — wake '{plan['wake']}' + speech "
+                      f"'{self.cfg.whisper_model}' (high RAM)")
+            else:
+                _loaded = wake_ears.model_size if (plan["shared"] and wake_ears is not None) else self.cfg.whisper_model
+                print(f"[config] voice models: single '{_loaded}' on {self.cfg.whisper_device or 'auto'} "
+                      f"(wake word + commands{' / cloud fallback' if cloud_listen else ''}) — one model only")
             _boot_errors: dict = {}
 
             def _load_ear(ear, label):

@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.50.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.51.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -150,6 +150,24 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.51.0 — Lean memory: Deep no longer pushes the laptop into paging/compression (portal-v32)
+
+**What caused the whole-system hang/jitter (measured on the 16 GB ASUS laptop):** Deep's background process was committing **2,464 MB of private memory even while idle** — the largest single commit charge on the machine (more than Chrome, Node or OpenCode) — on a system with 15.0/15.6 GB RAM used and 0.5 GB free. Windows answered with `MemCompression` at 112% of a core, Defender scanning, `audiodg` spinning and paging stalls: everything jittered. The 2.4 GB was structural, not a leak:
+
+- **Two Whisper models in RAM (`tiny` wake + `base` commands):** ctranslate2 on CPU reserves ~0.7–1.1 GB of private commit per loaded model (isolated measurement: `tiny` +~0.8 GB, `base` +~1.1 GB, independent of compute type/thread count). Deep loaded both → ~1.9 GB.
+- **numpy's bundled OpenBLAS** reserved **371 MB** of private memory on import for its 12-thread buffers (17 MB with one thread).
+- The rest (PySide6, Playwright, OpenCV, Pillow, pypdfium…) ≈ 140–200 MB.
+
+**Fixes:**
+- **Single Whisper model policy (`app.py` `_voice_model_plan`)** — one model, never two:
+  - cloud listening (`gemini` / `hybrid` / live conversation): the small wake model (`tiny`) is shared as the local fallback transcriber; the bigger `VANI_WHISPER_MODEL` (base) is **not loaded at all** (saves ~1 GB) → boot log `voice models: single 'tiny' …`;
+  - fully local listening: the speech model (`base`) also does the wake check; no separate wake model is loaded (saves ~0.7 GB);
+  - escape hatch `VANI_DUAL_MODEL=true` restores the old two-model behaviour if a machine has RAM to spare.
+- **`OPENBLAS_NUM_THREADS=1` before numpy is imported** (`vani/__init__.py`) — numpy import drops from **371 MB → 17 MB** private (Deep does only light linear algebra; speech uses ctranslate2, not BLAS).
+- **Memory guard (`_memory_guard` + `_memory_pressure_snapshot`)** — every 45 s checks free RAM; when the machine is starving (< 900 MB available) it logs count-only telemetry (`[memory] low RAM: … MB free … Deep private … MB`) and, when Deep is idle, trims its own working set (`EmptyWorkingSet`) so other apps keep their pages. No content is ever logged. If free RAM drops below 450 MB while idle it goes further: **unloads the local speech model (~0.8 GB) and pauses the local wake word** while cloud transcription + the **Ctrl+Alt+Space** listen hotkey keep working, then reloads automatically when RAM recovers above 1150 MB (`ears.unload()` / `is_loaded()`, listener `paused` mode, log lines `[memory] critical RAM …` / `[memory] RAM recovered …`).
+- **Expected/measured footprint:** hybrid process (`tiny` shared) measured live at **~1.13 GB private** instead of 2.46 GB; fully local (`base` single) isolated at 1.18 GB for the model stack instead of ~2.7 GB. New `tests/test_deep_053.py` (5 tests: OpenBLAS subprocess measurement, `_voice_model_plan` matrix incl. dual, wiring + memory snapshot, `Ears.unload` + paused hybrid listener, docs/version). **APK unchanged 0.38.0/25.** **Verified (27 Dec 2026):** offline pytest **907 passed in 286.83 s (0:04:46)** (`tests/test_deep_053.py` 5 new tests; one pre-existing `PytestUnhandledThreadExceptionWarning` from `tests/test_deep_advanced.py::test_ownerlock_pin_face_voice_gate_and_portal` (a Mock text reaching `vocab.fix_names`) — all tests passed). UI smoke **PASS** · live portal E2E **101/101**. Live app **0.51.0 / portal-v32**, features 50/54, supervisor pid 712, portal ready 17.9 s, boot **7.21 s**; boot log `voice models: single 'tiny' on cpu (wake word asleep + local fallback; awake commands use cloud transcription) — 'base' not loaded (saves ~1 GB RAM)` and `listening: hybrid — local wake word (tiny on cpu) asleep + Gemini Live transcription (gemini-transcribe-live-1) awake`. **Memory measured live:** Deep child private **2,464 MB → ~1,127–1,137 MB (−1.33 GB, −54%)**; guard logs `[memory] low RAM: 506 MB free of 15967 MB · Deep private 1127 MB, RSS 89 MB` and trims RSS while idle; system available RAM rose from 0.27–0.55 GB to ~0.64–1.02 GB in samples (the laptop still runs OpenCode ~1.0 GB, Chrome, ChatGPT/Codex, Node, Edge). Isolated: numpy import 371 MB → **17 MB** private with `OPENBLAS_NUM_THREADS=1`; single `tiny` process 892 MB private; single `base` 1,179 MB; ctranslate2 Whisper constructor alone reserves ~716 MB for `tiny` regardless of compute type/threads. Critical-RAM unload/reload + paused listener are covered by tests (not triggered live: free RAM stayed above 450 MB).
+- **Honest limits:** ctranslate2's per-model CPU reservation (~0.7–1.1 GB) is a library behaviour we can only avoid by loading one model; the guard logs/trims but does not kill user tasks; other apps on the machine (Chrome, OpenCode, Node, Defender) keep their own memory; a fully local `base` model still commits ~1.2 GB.
 
 ## New in 0.50.0 — Fast Voice: laptop voice as quick as phone commands + style words never spoken (portal-v31)
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""0.50.0 — Fast Voice: TTS style instruction (style words never read aloud), TTS rate-limit cooldown,
+"""0.51.0 — Fast Voice: TTS style instruction (style words never read aloud), TTS rate-limit cooldown,
 hybrid listening (local wake word asleep + streaming Gemini transcription awake), wake-grace (no classifier
 round-trip), Windows-voice fallback on Gemini TTS failure, three listening modes in Settings."""
 from __future__ import annotations
@@ -42,7 +42,7 @@ def test_tts_prompt_wraps_raw_style_as_one_instruction():
     style = "soft, warm, playful and flirty Indian English accent, sweet and gentle, never robotic or abrupt"
     text = "Ho gaya Deepanshu, YouTube khul gaya."
     p = gemini.tts_prompt(style, text)
-    # 0.50.0 bug: the old prompt was f"{style}: {text}" -> Gemini TTS read "soft, warm, playful ..." aloud (~10 s)
+    # 0.51.0 bug: the old prompt was f"{style}: {text}" -> Gemini TTS read "soft, warm, playful ..." aloud (~10 s)
     assert p == f"Speak in a {style}: {text}"
     assert p.endswith(text) and p.count(text) == 1 and p.count(":") == 1
     assert not p.startswith("soft, warm")
@@ -267,11 +267,11 @@ def test_hybrid_wiring_in_app_and_listening_modes(monkeypatch):
 def test_version_050_docs_and_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.50.0" and providers.VERSION == "0.50.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.50.0"
-    assert '#define AppVersion "0.50.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.51.0" and providers.VERSION == "0.51.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.51.0"
+    assert '#define AppVersion "0.51.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v31" in live_src and "deep-portal-v31" in live_src
+    assert "portal-v32" in live_src and "deep-portal-v32" in live_src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.50.0", "Fast Voice", "hybrid", "tts_prompt", "style words", "rate-limit"):
+    for marker in ("0.51.0", "Fast Voice", "hybrid", "tts_prompt", "style words", "rate-limit"):
         assert marker.lower() in readme.lower(), marker

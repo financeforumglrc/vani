@@ -82,6 +82,21 @@ class Ears:
                 last_err = e
         raise RuntimeError(f"Could not load the speech model: {last_err}")
 
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def unload(self) -> None:
+        """0.51.0: free the local speech model (~0.7-1.1 GB private memory on CPU) when RAM is critically low.
+        The next transcribe()/load() loads it again."""
+        with self._lock:
+            self._model = None
+            self.device_used = ""
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
+
     def record(self, max_seconds: float = 15, silence_seconds: float = 1.2, start_timeout: float = 6) -> np.ndarray | None:
         """Record until the speaker pauses. Returns None if nobody spoke."""
         q: queue.Queue = queue.Queue()

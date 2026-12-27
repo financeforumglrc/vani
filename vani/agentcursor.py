@@ -109,6 +109,25 @@ def observe_mouse(pos, now: float | None = None) -> bool:
     return False
 
 
+def _last_input_tick():
+    # Timestamp only. No keys, characters or foreground window titles.
+    class LastInput(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("tick", ctypes.c_uint32)]
+    value = LastInput(ctypes.sizeof(LastInput), 0)
+    try:
+        return value.tick if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(value)) else None
+    except (AttributeError, OSError):
+        return None
+
+
+def observe_input(previous, current, now):
+    """Typing or clicking can take over an active vision action even without pointer movement."""
+    if previous is not None and current is not None and previous != current:
+        with _LOCK:
+            if now > _INTERNAL_UNTIL and 0 <= now - _STATE["ts"] <= RECENT_ACTION_S:
+                pause("user input")
+
+
 def reset_for_tests() -> None:
     global _INTERNAL_UNTIL, _LAST_MOUSE
     with _LOCK:
@@ -140,11 +159,19 @@ def create_overlay():
             self.setAttribute(Qt.WA_ShowWithoutActivating, True)
             self._shown = False
             self._label = ""
+            self._input_tick = None
             self.timer = QTimer(self)
             self.timer.timeout.connect(self._tick)
             self.timer.start(50)
 
         def _tick(self):
+            now = _now()
+            if 0 <= now - state()["ts"] <= RECENT_ACTION_S:
+                tick = _last_input_tick()
+                observe_input(self._input_tick, tick, now)
+                self._input_tick = tick
+            else:
+                self._input_tick = None
             pos = get_cursor_pos()
             if pos is not None:
                 observe_mouse(pos)

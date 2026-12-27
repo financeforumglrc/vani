@@ -9,6 +9,7 @@ on this PC transcribes instead.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import Future
 import json
 import queue
 import threading
@@ -167,6 +168,10 @@ class Listener(threading.Thread):
         self.on_level: Callable[[float], None] = lambda v: None  # voice level while talking, for the orb
         # Conversation mode: asleep, only Whisper on this PC listens (for "Deep"; nothing leaves the PC);
         # awake, speech is streamed straight into the live conversation (self.stream).
+        self.draft_token = lambda: None
+        self.on_draft = None
+        self.fast_sites = False  # opt in from the hybrid worker, only with a warm local model
+        self._probe_lock = threading.Lock()
         self.wake_local = False
         self.stream = None
         self.on_wake: Callable[[str, np.ndarray], None] = lambda text, audio: None
@@ -316,14 +321,16 @@ class Listener(threading.Thread):
                 if loud_run >= need_run:  # someone started talking
                     talking, silent_for, utter = True, 0.0, list(pre)
                     self.on_speech(True)
-                    stream = self.stream
+                    draft = self.draft_token()
+                    probe = None
+                    stream = self.stream if draft is None else None
                     if stream is not None:  # awake: straight into the conversation
                         mode = "stream"
                         stream.speech_start()
                         stream.send_audio(_pcm16(np.concatenate(utter)))
-                    elif self.paused and self.wake_local and not self._awake():
+                    elif draft is None and self.paused and self.wake_local and not self._awake():
                         mode = "paused"  # 0.51.0 critical RAM: speech model unloaded -> no local wake check until reload
-                    elif self.wake_local and not self._awake():
+                    elif draft is None and self.wake_local and not self._awake():
                         mode = "wake"  # asleep: Whisper on this PC checks for "Deep" when the sentence ends
                     elif self.engine == "gemini" and self.api_key:
                         mode = "live"  # 0.50.0 awake hybrid: stream the sentence to Gemini Live transcription now
@@ -339,6 +346,13 @@ class Listener(threading.Thread):
             if stream is not None:
                 stream.send_audio(_pcm16(block))
             silent_for = 0.0 if loud else silent_for + block_s
+            # Overlap the short local recognition pass with the normal silence
+            # window. Any resumed speech invalidates it. No partial action is sent.
+            if loud:
+                probe = None
+            elif (mode == "live" and draft is None and self.fast_sites and .24 <= silent_for < .24 + block_s
+                  and len(utter) * block_s <= 4.0 and len(utter) * block_s - silent_for - len(pre) * block_s >= .25):
+                probe = self._start_probe(np.concatenate(utter))
             too_long = len(utter) * block_s > 30
             # Asleep waiting for the wake name: act sooner after the sentence (Ambient Voice 2.0).
             end_needed = min(self.end_silence, self.wake_end_silence) if mode == "wake" else self.end_silence
@@ -361,7 +375,7 @@ class Listener(threading.Thread):
                 else:
                     if session:
                         session.finish()
-                    threading.Thread(target=self._finish, args=(session, audio), daemon=True).start()
+                    threading.Thread(target=self._finish, args=(session, audio, draft, probe), daemon=True).start()
                 session, utter, pre, loud_run, mode = None, [], [], 0, None
 
     def _wake_check(self, audio: np.ndarray) -> None:
@@ -393,15 +407,52 @@ class Listener(threading.Thread):
                 pass
             self.on_wake(text, audio)
 
-    def _finish(self, session: _LiveSession | None, audio: np.ndarray) -> None:
+    def _start_probe(self, audio):
+        if self.paused or self.whisper is None or not self.whisper.is_loaded() or not self._probe_lock.acquire(False):
+            return None
+        result = Future()
+
+        def recognize():
+            site = ""
+            try:
+                from .quick import instant_site
+                heard = self.whisper.transcribe(audio, site_probe=True)
+                if isinstance(heard, str) and instant_site(heard):
+                    site = heard
+            except Exception:
+                pass  # optional shortcut, the regular transcription still owns the turn
+            finally:
+                result.set_result(site)
+                self._probe_lock.release()
+
+        threading.Thread(target=recognize, daemon=True, name="deep-site-probe").start()
+        return result
+
+    def _finish(self, session: _LiveSession | None, audio: np.ndarray, draft=None, probe=None) -> None:
         t0 = time.time()
         text = ""
         if session:
-            session.done.wait(9)
-            text = session.text
+            # A single delivery point even when both recognizers finish together.
+            # Prefer a completed live transcript. Avoid a slow fallback on empty Live.
+            if (probe is None and draft is None and self.fast_sites and 1.0 <= len(audio) / RATE <= 4.5
+                    and not (session.done.is_set() and session.text.strip())):
+                probe = self._start_probe(audio)
+            deadline = time.monotonic() + 9
+            while not session.done.is_set() and time.monotonic() < deadline:
+                if probe and probe.done() and probe.result():
+                    break
+                session.done.wait(.025 if probe else max(0, deadline - time.monotonic()))
+            text = session.text.strip() if session.done.is_set() else ""
+            if not text and probe:
+                try:
+                    text = probe.result(timeout=.6)
+                except TimeoutError:
+                    pass
+                if text:
+                    print(f"[listen] local site {time.time() - t0:.2f}s")
             if session.error:
                 print(f"[listen] Gemini Live: {session.error}")
-            else:
+            elif not probe or session.done.is_set():
                 print(f"[listen] live {time.time() - t0:.2f}s: {text!r}")
         # Live came back empty for real speech (not a bump): Gemini transcribes the whole recording.
         # Whisper on this PC is only used when Gemini can't be reached, because on quiet or short
@@ -425,9 +476,15 @@ class Listener(threading.Thread):
                         text = ""
                 except Exception as e:
                     print(f"[listen] whisper failed: {e}")
-        if text.strip():
+        if isinstance(text, str) and text.strip():
             from .vocab import fix_names
-            self.on_text(fix_names(text.strip()))
+            heard = fix_names(text.strip())
+            if draft is not None:
+                # A late transcript from a closed window can never become a PC command.
+                if self.on_draft is not None:
+                    self.on_draft(heard, draft, audio)
+            else:
+                self.on_text(heard)
 
 
 import re  # noqa: E402

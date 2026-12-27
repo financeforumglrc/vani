@@ -349,6 +349,7 @@ class Conversation:
         self._ws = None
         self._handle = None                      # session resumption handle, to reconnect seamlessly
         self._alive = False
+        self.current_input = ""
         self.heard = ""                          # what the user said recently (for the guardrail)
         self.last_activity = time.time()
         self._lock = threading.Lock()
@@ -364,6 +365,7 @@ class Conversation:
             self.player = _Player()
         self._alive = True
         self.last_activity = time.time()
+        self.current_input = ""
         self.heard = ""
         self.session_id = f"voice-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         self._turn_t0 = None
@@ -589,6 +591,9 @@ class Conversation:
                 if heard.strip():
                     print(f"[talk] heard {heard.strip()[:120]!r}")
                 self.on_event("heard", heard)
+                self.current_input = turn_in.strip()
+                if (sc.get("inputTranscription") or {}).get("finished"):
+                    self.on_event("final_input", self.current_input)
             gated = not self._acted and addressed_elsewhere(turn_in)
             for part in (sc.get("modelTurn") or {}).get("parts", []):
                 data = (part.get("inlineData") or {}).get("data")
@@ -599,6 +604,8 @@ class Conversation:
             if sc.get("interrupted") and self.player:
                 self.player.clear()
             if sc.get("turnComplete"):
+                self.on_event("final_input", turn_in.strip())
+                self.current_input = ""
                 usage_rec, c_turn, reset_needed = usage, 0.0, False
                 if usage:
                     try:

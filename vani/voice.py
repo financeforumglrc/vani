@@ -153,11 +153,20 @@ class Ears:
         except ValueError:
             return 2
 
-    def transcribe(self, audio: np.ndarray) -> str:
-        self.load()
+    def transcribe(self, audio: np.ndarray, *, site_probe: bool = False) -> str:
+        if not site_probe:
+            self.load()
         with self._lock:
-            segments, _ = self._model.transcribe(audio, language=self.language, beam_size=self._beam_size(),
-                                                 vad_filter=True, hotwords=self._hotwords(),
+            if site_probe:
+                if self._model is None:
+                    return ""  # never reload under memory pressure
+                # Already voice-gated, short and speculative. A non-match goes
+                # back to the ordinary multilingual transcription unchanged.
+                options = dict(language=self.language or "en", beam_size=1, vad_filter=False,
+                               temperature=0.0, without_timestamps=True)
+            else:
+                options = dict(language=self.language, beam_size=self._beam_size(), vad_filter=True)
+            segments, _ = self._model.transcribe(audio, **options, hotwords=self._hotwords(),
                                                  condition_on_previous_text=False)
             return " ".join(s.text.strip() for s in segments).strip()
 
@@ -231,6 +240,10 @@ def _near_wake(word: str) -> bool:
 def split_wake(text: str) -> tuple[bool, str]:
     """Deep may be called at the start of any sentence: "Okay, here goes. Hey Deep, open YouTube."
     A mention in the middle of a sentence ("…I told Deep…") does not count."""
+    # Require the full greeting. Ordinary uses of "agent" must not wake Deep.
+    agent = re.match(r"^\s*(?:hey\s+agent|हे एजेंट|हे एजेन्ट)(?=$|[\s,.!?:।])", text, re.I)
+    if agent:
+        return True, text[agent.end():].strip(" ,.!?:;-।")
     called, command = _split_wake_start(text)
     if called:
         return called, command

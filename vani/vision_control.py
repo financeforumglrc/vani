@@ -127,7 +127,7 @@ def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
 
 def _paused_result() -> dict:
     return {"ok": False, "paused": True,
-            "message": "Paused — you moved the mouse, so Deep stopped. Say 'continue' or ask again to resume."}
+            "message": "Paused — you moved the mouse, clicked or typed, so Deep stopped. Say 'continue' or ask again to resume."}
 
 
 def click_point(x: int, y: int, *, button: str = "left", double: bool = False, dry_run: bool = False,

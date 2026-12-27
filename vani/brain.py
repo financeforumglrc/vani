@@ -237,6 +237,9 @@ def routes_for(task: str, role: str = "worker", cfg=None, used_strong: int = 0) 
 def _post_chat(route: dict, messages: list, max_tokens: int, timeout: float) -> str:
     import requests
     headers = {"Content-Type": "application/json", "User-Agent": "Deep-Assistant/0.47.0"}
+    if route.get("id") == "opencode":
+        from .agent import opencode_headers
+        headers.update(opencode_headers(route["base_url"]) or {})
     key = str(route.get("key") or "")
     if key:
         headers["Authorization"] = f"Bearer {key}"

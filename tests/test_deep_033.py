@@ -13,9 +13,9 @@ import vani
 
 
 def test_version_033_and_apk_029_metadata():
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
@@ -30,7 +30,7 @@ def test_version_033_and_apk_029_metadata():
                        b"Last macro 1 ghanta", b"Last macro chalte raho", b"Loop chal raha hai",
                        b"DeepAgentService", b"deep-agent", b"agent_last_macro"):
             assert needle in dex, needle
-    assert len(features.FEATURES) == 54  # no new feature flag in 0.52.0
+    assert len(features.FEATURES) == 54  # no new feature flag in 0.53.0
 
 
 def test_local_brain_loops_duration_and_game_verbs_source():

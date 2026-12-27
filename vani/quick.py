@@ -203,6 +203,22 @@ def _parse_transfer(s: str):
     return None
 
 
+def instant_site(text: str) -> str:
+    """Only one complete, named site. No arbitrary links, searches or partial clauses."""
+    s = " ".join(text.casefold().strip(" \t\n.,!?।").split())
+    s = re.sub(r"^(?:please |can you |could you )", "", s).removesuffix(" please")
+    if s == "openyoutube":  # Whisper occasionally joins the words
+        return "open youtube"
+    m = re.fullmatch(r"(?:open|visit|launch|go to|ओपन) (.+)", s)
+    if not m:
+        m = re.fullmatch(r"(.+?) (?:kholo|khol do|open karo|खोलो|खोल दो|ओपन करो)", s)
+    if not m:
+        return ""
+    name = {"यूट्यूब": "youtube", "यू ट्यूब": "youtube", "गूगल": "google",
+            "जीमेल": "gmail"}.get(m[1], m[1])
+    return "open " + name if name in SITES else ""
+
+
 def _site_urls(s: str):
     m = re.fullmatch(r"(?:open|visit|go to|launch) (.+?)(?: in chrome)?", s)
     if not m:

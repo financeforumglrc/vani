@@ -2,7 +2,7 @@
 """0.52.0 — six-phase power release: Phone reliability + cutout Dynamic Island, voice (Piper/PTT/onboarding),
 Brain (OpenAlex/PubMed/fact-check/delta titles/Task Scheduler/receipts/reminders), Security (app lock, devices, rate
 limit, mesh guide, encrypted files), Agent extras (Arena manual copilot, docops compress/images/OCR, patch loop),
-Polish (activity stats) — APK 0.38.0/22 (509,227 bytes), portal-v33."""
+Polish (activity stats) — APK 0.38.0/22 (509,227 bytes), portal-v34."""
 from __future__ import annotations
 
 import json
@@ -632,7 +632,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
     try:
         st, raw = _http(base, "/api/portal")
         d = json.loads(raw)
-        assert st == 200 and d["version"] == "0.52.0" and d["portal"] == "portal-v33"
+        assert st == 200 and d["version"] == "0.53.0" and d["portal"] == "portal-v34"
         assert "phone_devices" in d and d["phone_devices"]["count"] == 1 and d["phone_devices"]["devices"][0]["name"] == "realme GT 7"
         assert "activity" in d and "flows" in d["activity"]
         assert "mesh_vpn" in d and d["mesh_vpn"]["guide"]["links"]["tailscale"].startswith("https://")
@@ -658,7 +658,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
                        "anywhere access without Cloudflare"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v33" in sw and "deep-portal-v26" not in sw
+        assert "deep-portal-v34" in sw and "deep-portal-v26" not in sw
     finally:
         live.stop()
 
@@ -666,18 +666,18 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
 def test_version_046_markers_env_and_docs():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     for marker in ("VANI_PTT_HOTKEY", "VANI_TTS", "VANI_PIPER_BIN", "VANI_PIPER_VOICE", "VANI_LOCAL_PASSPHRASE",
                    "VANI_RESEARCH_SCHEDULER", "VANI_QUIET_HOURS"):
         assert marker in env_ex, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v33", "deep-portal-v33", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
+    for marker in ("portal-v34", "deep-portal-v34", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
                    "install_task", "remove_task", "task_status"):
         assert marker in live_src, marker
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.52.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
+    for marker in ("0.53.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
                    "Task Scheduler", "App lock", "Arena", "encrypt file", "Deep stats"):
         assert marker.lower() in readme.lower(), marker

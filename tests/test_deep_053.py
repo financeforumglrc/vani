@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """0.52.0 — Lean memory / system-friendly Deep: single Whisper model policy (no two ~0.8-1.1 GB models in RAM),
 ONE-THREAD OpenBLAS before numpy (saves ~350 MB private), memory guard (low-RAM log + idle working-set trim),
-VANI_DUAL_MODEL escape hatch; portal-v33."""
+VANI_DUAL_MODEL escape hatch; portal-v34."""
 from __future__ import annotations
 
 import subprocess
@@ -166,14 +166,14 @@ def test_ears_unload_and_paused_listener_ignores_asleep_speech(monkeypatch):
 def test_version_051_docs_and_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v33" in live_src and "deep-portal-v33" in live_src
+    assert "portal-v34" in live_src and "deep-portal-v34" in live_src
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     for marker in ("VANI_DUAL_MODEL", "single", "OPENBLAS_NUM_THREADS"):
         assert marker in env_ex, marker
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.52.0", "Lean memory", "single Whisper model", "OPENBLAS_NUM_THREADS", "VANI_DUAL_MODEL"):
+    for marker in ("0.53.0", "Lean memory", "single Whisper model", "OPENBLAS_NUM_THREADS", "VANI_DUAL_MODEL"):
         assert marker.lower() in readme.lower(), marker

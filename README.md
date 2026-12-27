@@ -1,9 +1,9 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.52.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.53.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
 
-**Wake names:** “Hey Deep”, “Deep ki Vani”, “Hey Vani”, and “Deepu” all work.
+**Wake names:** “Hey Deep”, “Hey Agent”, “Deep ki Vani”, “Hey Vani”, and “Deepu” all work.
 Internal paths, environment variables (`VANI_*`) and the Chrome extension ID keep the old `vani` name so saved
 settings, the installed extension and your data stay compatible.
 
@@ -13,7 +13,7 @@ settings, the installed extension and your data stay compatible.
 
 1. Download **`DeepSetup.exe`** from the [latest GitHub Release](https://github.com/financeforumglrc/vani/releases/latest)
    and run it. It is per-user (no admin), installs to `%LOCALAPPDATA%\Programs\Deep`, brings its own Python 3.12 +
-   packages, and adds Desktop, Start Menu and Windows Startup shortcuts (first setup needs internet, a few minutes).
+   packages, and adds Desktop and Start Menu shortcuts with optional Windows Startup (first setup needs internet, a few minutes).
 2. Add your own AI key(s). Open `%LOCALAPPDATA%\Programs\Deep\.env` in Notepad. The easiest setup is a
    `GEMINI_API_KEY` (Live voice, speech-to-text, TTS; free tier available at https://aistudio.google.com/apikey) plus
    at least one brain provider such as `OPENCODE_API_KEY`, `SENSENOVA_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`,
@@ -22,7 +22,7 @@ settings, the installed extension and your data stay compatible.
    and `.env.example`. Keys are never bundled or shared; they live only in your `.env` and go only to the provider
    you configured.
 3. Start **Deep** from Desktop / Start Menu. It runs in the system tray (`pythonw -m vani --supervise`, auto-restarts
-   if it crashes, starts with Windows). Hotkeys: **Ctrl+Alt+Space** talk · **Ctrl+Alt+X** stop work · **Ctrl+Alt+H**
+   if it crashes, optional start at sign-in). Hotkeys: **Ctrl+Alt+Space** talk · **Ctrl+Alt+X** stop work · **Ctrl+Alt+H**
    show/hide orb · **Ctrl+Alt+D** open dashboard · **Ctrl+Alt+T** type a command · **Ctrl+Alt+9** quit completely.
 4. Open the dashboard at `http://127.0.0.1:47840/` (auto-login on this PC; from another device use the token in
    `%LOCALAPPDATA%\Vani\dashboard_token.txt`).
@@ -150,6 +150,17 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.53.0 — Long tasks and faster site commands (portal-v34)
+
+**If the phone works and PC voice does not**, check the tray for **Show Deep**. Remote-only mode keeps phone commands working and ignores PC mic input. On the dashboard go to **Phone & sync → Show Deep UI**. Windows startup is now an optional installer task. The live test checks the shortcut without creating it.
+
+- Say **“Hey Deep, I want to do a long task”**, use **Long task…** in the tray or type **long task: [brief]** with Ctrl+Alt+T. The dashboard Command center and paired phone can request the window on this PC.
+- Speak or type your brief. Edit each step in the flowchart. A local draft appears immediately. **Refine with Deep** explicitly sends the brief to the configured zero-cost model for a text-only rewrite. **Rebuild locally** replaces manual step edits.
+- Choose **Deep**, **Codex** or **Antigravity**. Press **Enter**, click **Proceed** or say **“Okay proceed now”** in the active window. Shift+Enter inserts a line. The coordinator scopes the work, two specialists work in parallel, the builder produces the result and the reviewer checks it. Select a team member for their output.
+- By default the team returns text. Enable **Allow Deep PC tools at step 4** to use the existing PC agent with a verified Deep model and normal approvals. Stop from the window or press Esc twice to stop all tasks. Reopen Long task to inspect a running job. Reviewed plans never auto-restart as ordinary commands.
+- Account routes use installed Windows CLIs. Sign in with ChatGPT in Codex CLI and with your Google account in Antigravity CLI. Quota and eligibility depend on the account. Plan text and step results go to your selected provider. See the [implementation and limits](docs/DEEP_LONG_TASKS.md).
+- Complete named site requests such as **Open YouTube** and **YouTube kholo** now take the phone command queue immediately after recognition. Short hybrid utterances can use the warm local model when streaming transcription lags. Other sentences retain the normal pause. Android APK unchanged at 0.38.0/25.
 
 ## New in 0.52.0 — Self-improving memory: old tasks stop haunting new commands, mistakes become lessons, frequent asks get remembered (portal-v33)
 

@@ -12,9 +12,9 @@ import vani
 
 
 def test_version_0341_and_apk_0301_metadata():
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"

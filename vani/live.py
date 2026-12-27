@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v33"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v34"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v33';
+const CACHE = 'deep-portal-v34';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -866,7 +866,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v33"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v34"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1393,7 +1393,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
 
 <div class="tab" id="tab-command">
  <section><h2>Command center — send a task to Deep right now</h2>
-  <div class="row"><input id="cmdText" placeholder="Type a command for Deep, e.g. 'search my notes for GST' or 'fill this google form'" style="flex:1;min-width:280px"><button class="btn" id="cmdSend">Send to Deep</button></div>
+  <div class="row"><input id="cmdText" placeholder="Type a command for Deep, e.g. 'search my notes for GST' or 'fill this google form'" style="flex:1;min-width:280px"><button class="btn" id="cmdSend">Send to Deep</button><button class="btn gray" id="cmdPlan">Plan long task on PC</button></div>
   <div class="row" style="margin-top:8px">
    <button class="btn gray" id="cmdPause">Pause Deep</button>
    <button class="btn red" id="cmdStop">Stop all tasks</button>
@@ -2503,6 +2503,12 @@ document.getElementById('addPath').onclick=()=>addSource('path',document.getElem
 document.getElementById('addPdf').onclick=async()=>{const f=document.getElementById('pdfFile').files[0];if(!f){msg('srcMsg','Choose a PDF file first.',false);return}if(f.size>30*1024*1024){msg('srcMsg','PDF is larger than 30 MB.',false);return}msg('srcMsg','Uploading and indexing '+f.name+' …',true);try{const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(new Error('could not read file'));r.readAsDataURL(f)});const j=await jfetch('/api/portal/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filename:f.name,data:b64})});msg('srcMsg','Indexed PDF: '+(j.title||f.name)+' ('+(j.pages||j.docs||0)+' page(s)'+(j.ocr_pages?', OCR on '+j.ocr_pages+' page(s)':'')+(j.encrypted?', encrypted':'')+')',true);document.getElementById('pdfFile').value='';await refresh()}catch(e){msg('srcMsg',e.message,false)}};
 document.getElementById('brainSearch').onclick=async()=>{const q=document.getElementById('brainQ').value.trim();if(!q){return}const box=document.getElementById('brainResults');box.innerHTML='<div class="muted small">searching…</div>';try{const j=await jfetch('/api/portal/search?q='+encodeURIComponent(q));box.innerHTML=(j.results||[]).length?j.results.map((r,i)=>`<div class="msg"><b>${esc(r.title||'')}</b> ${r.page?`<span class="pill">page ${r.page}</span>`:''} <span class="muted small">(${esc(r.kind||'')}${r.source?' · '+esc(r.source):''})</span><div class="small" style="margin-top:3px">${esc(r.snippet||'')}</div><div class="row" style="margin-top:5px"><span class="muted small" style="word-break:break-all;flex:1">${esc(r.path||'')}</span><button class="btn gray small" data-preview="${esc(r.path||'')}" data-pvbox="pv-${i}">Preview text</button></div><div id="pv-${i}"></div></div>`).join(''):'<div class="msg">Nothing matched in your local brain.</div>';document.querySelectorAll('[data-preview]').forEach(b=>b.onclick=async()=>{const el=document.getElementById(b.dataset.pvbox);if(!el)return;if(el.dataset.loaded){el.innerHTML='';el.dataset.loaded='';b.textContent='Preview text';return}el.innerHTML='<div class="muted small">loading page text…</div>';try{const d=await jfetch('/api/portal/doc?path='+encodeURIComponent(b.dataset.preview));el.dataset.loaded='1';b.textContent='Hide text';el.innerHTML=`<div class="muted small" style="margin-top:5px">${esc(d.title||'')}${d.page?' · page '+d.page:''} · ${d.chars} chars${d.truncated?' (first '+String((d.text||'').length)+' shown)':''}</div><pre style="max-height:260px;margin-top:4px">${esc(d.text||'')}</pre>`}catch(e){el.innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}})}catch(e){box.innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}};
 document.getElementById('brainQ').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('brainSearch').click()});
+document.getElementById('cmdPlan').onclick=async()=>{
+ const el=document.getElementById('cmdText'), brief=el.value.trim();
+ try{await jfetch('/api/portal/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'long task: '+brief})});
+ msg('cmdMsg','Review the plan on your PC. Only the PC window can approve it.',true)}
+ catch(e){msg('cmdMsg',e.message,false)}
+};
 async function sendPortalCommand(){const el=document.getElementById('cmdText'),text=el.value.trim();if(!text){msg('cmdMsg','Type a command first.',false);return}try{await jfetch('/api/portal/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});el.value='';msg('cmdMsg','Queued in Deep: '+text,true);await refresh()}catch(e){msg('cmdMsg',e.message,false)}}
 document.getElementById('cmdSend').onclick=sendPortalCommand;
 document.getElementById('cmdText').addEventListener('keydown',e=>{if(e.key==='Enter')sendPortalCommand()});

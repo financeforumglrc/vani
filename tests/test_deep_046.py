@@ -422,7 +422,7 @@ def test_schedule_portal_api_snapshot_and_today_card(monkeypatch, tmp_path, env_
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.52.0" and data["portal"] == "portal-v33"
+        assert st == 200 and data["version"] == "0.53.0" and data["portal"] == "portal-v34"
         assert data["research_schedules"] == [] and data["research_scheduler"]["catchup_minutes"] == 120
         st, raw = _http(base, "/api/portal/research-schedule", "POST",
                         {"action": "add", "topic": "climate finance 2026", "time": "08:00", "days": [0, 1, 2, 3, 4],
@@ -464,7 +464,7 @@ def test_schedule_portal_api_snapshot_and_today_card(monkeypatch, tmp_path, env_
                        "rsAction('add'", "rsAction('remove'", "2 ghante"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v33" in sw and "deep-portal-v24" not in sw
+        assert "deep-portal-v34" in sw and "deep-portal-v24" not in sw
     finally:
         live.stop()
 
@@ -539,16 +539,16 @@ def test_phone_page_auto_save_markers_and_notify_files_metadata(monkeypatch):
 def test_version_044_env_and_readme_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_RESEARCH_SCHEDULER=true" in env_ex and "VANI_AUTO_RESEARCH_RUN=true" in env_ex
     app_src = Path("vani/app.py").read_text(encoding="utf-8")
     for marker in ("ResearchScheduler", "VANI_RESEARCH_SCHEDULER", 'name="deep-research-scheduler"' if False else "ResearchScheduler(worker=self)"):
         assert marker in app_src, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ('portal-v33', 'deep-portal-v33', '"/api/portal/research-schedule"', 'id="rsCard"',
+    for marker in ('portal-v34', 'deep-portal-v34', '"/api/portal/research-schedule"', 'id="rsCard"',
                    "renderResearchSchedules()", "research_schedules", "next_run_label"):
         assert marker in live_src, marker
     df_src = Path("vani/deskflow.py").read_text(encoding="utf-8")

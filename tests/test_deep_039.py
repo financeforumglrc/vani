@@ -60,9 +60,9 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0350_and_apk_0310_metadata():
-    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
-    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
+    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"
@@ -75,7 +75,7 @@ def test_version_0350_and_apk_0310_metadata():
                        b"return_to_caller", b"/api/phone/tts", b"AudioTrack", b"Deep sun raha hai",
                        b"Theek hai. "):
             if needle == b"Theek hai. ":
-                assert needle not in dex  # 0.52.0: no spoken "Theek hai. <goal>" start acknowledgement
+                assert needle not in dex  # 0.53.0: no spoken "Theek hai. <goal>" start acknowledgement
             else:
                 assert needle in dex, needle
     assert (b"RECORD_AUDIO" in man) or ("RECORD_AUDIO".encode("utf-16le") in man)

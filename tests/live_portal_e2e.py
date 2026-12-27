@@ -36,8 +36,10 @@ def main() -> int:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{BASE}/?e2e={int(time.time())}", wait_until="networkidle")
-        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.52')", timeout=15000)
-        check("portal loaded as Deep v0.52.0", True)
+        page.wait_for_function("() => document.getElementById('sub').textContent.includes('Deep v0.53')", timeout=15000)
+        check("portal loaded as Deep v0.53.0", True)
+        initial_remote = page.evaluate("() => !!DATA.remote_only")
+        check("Command center has a PC long-task draft button", page.locator("#cmdPlan").count() == 1)
 
         # PWA: manifest + service worker + icons from inside the page
         pwa = page.evaluate("""async () => {
@@ -46,7 +48,7 @@ def main() -> int:
           let swActive = false;
           try { swActive = await Promise.race([navigator.serviceWorker.ready.then(r => !!r.active),
                                                new Promise(res => setTimeout(() => res(false), 5000))]); } catch (e) {}
-          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v33'),
+          return {name: man.short_name, display: man.display, icons: man.icons.length, swOk: sw.includes('deep-portal-v34'),
                   swActive, manifestLink: !!document.querySelector('link[rel="manifest"]'),
                   theme: document.querySelector('meta[name="theme-color"]')?.content || ''};
         }""")
@@ -192,10 +194,10 @@ def main() -> int:
         page.locator("#rsRows tr", has_text="E2E monthly hinglish").locator("button", has_text="Delete").click()
         page.wait_for_function("() => !(DATA.research_schedules || []).some(s => s.topic === 'E2E monthly hinglish')", timeout=15000)
         check("Monthly schedule removed from Today tab", True)
-        check("0.52.0 Today tab exposes Task Scheduler controls for schedules without the tray app",
+        check("0.53.0 Today tab exposes Task Scheduler controls for schedules without the tray app",
               page.evaluate("() => !!document.getElementById('rsTaskInstall') && !!document.getElementById('rsTaskStatus') && !!document.getElementById('rsTaskInfo')"))
         b47 = page.evaluate("() => ({card: !!document.getElementById('brainCard'), opts: [...((document.getElementById('brMode')||{}).options||[])].map(o=>o.value), snap: !!(DATA.brain && DATA.brain.settings), strong: DATA.brain ? DATA.brain.strong_available : null})")
-        check("0.52.0 Today tab has Multi-agent Brain Router card (auto/strong/free/offline + snapshot)", b47["card"] and b47["opts"] == ["auto", "strong", "free", "offline"] and b47["snap"] and isinstance(b47["strong"], bool), str(b47)[:300])
+        check("0.53.0 Today tab has Multi-agent Brain Router card (auto/strong/free/offline + snapshot)", b47["card"] and b47["opts"] == ["auto", "strong", "free", "offline"] and b47["snap"] and isinstance(b47["strong"], bool), str(b47)[:300])
         ev0 = page.evaluate("() => ({card: !!document.getElementById('evolveCard'), pill: (document.getElementById('evPill')||{}).textContent||'', snap: !!(DATA.evolve && typeof DATA.evolve.lessons === 'number'), btns: !!document.getElementById('evFreq') && !!document.getElementById('evLessons') && !!document.getElementById('evForgetTasks')})")
         page.locator("#evFreq").click()
         page.wait_for_function("() => { const o = document.getElementById('evOut'); return o && o.style.display === 'block' && /[Ff]requent|record nahi|koi command/i.test(o.textContent || ''); }", timeout=15000)
@@ -203,7 +205,7 @@ def main() -> int:
         page.locator("#evLessons").click()
         page.wait_for_function("() => { const o = document.getElementById('evOut'); return o && /[Ll]esson|mistake/i.test(o.textContent || ''); }", timeout=15000)
         ev2 = page.locator("#evOut").inner_text()
-        check("0.52.0 Today tab has Memory & self-learning card (frequent/lessons views + live snapshot + forget buttons)",
+        check("0.53.0 Today tab has Memory & self-learning card (frequent/lessons views + live snapshot + forget buttons)",
               ev0["card"] and ev0["snap"] and ev0["btns"] and len(ev0["pill"]) > 3 and ("frequent" in ev1.lower()) and ("lesson" in ev2.lower() or "mistake" in ev2.lower()),
               str(ev0)[:200] + " | " + ev1[:90].replace("\n", " / "))
         page.locator("#rsRows tr", has_text="E2E research topic").locator("button", has_text="Delete").click()
@@ -488,19 +490,22 @@ def main() -> int:
           return {pd: typeof pd.count === 'number', act: !!(DATA.activity && 'flows' in DATA.activity),
                   guideSteps: (g.steps||[]).length, links: g.links||{}, meshTxt: (document.getElementById('meshVpnBox')||{}).innerText||'',
                   devTxt: (document.getElementById('phoneDevicesBox')||{}).innerText||''} }""")
-        check("0.52.0 Phone tab shows Mesh VPN guided setup + paired phones + activity snapshot",
+        check("0.53.0 Phone tab shows Mesh VPN guided setup + paired phones + activity snapshot",
               m46["pd"] and m46["act"] and m46["guideSteps"] >= 5 and m46["links"].get("tailscale", "").startswith("https://")
               and "Tailscale" in m46["meshTxt"] and "Setup steps" in m46["meshTxt"] and "Paired phones" in m46["devTxt"], str(m46)[:420])
-        # 0.52.0: always-on background agent card (unchanged 0.28 feature) + auto-start shortcut repair
-        ao_before = page.evaluate("() => ({box: (document.getElementById('alwaysOnBox')||{}).innerText || '', ao: DATA.always_on || {}})")
-        page.evaluate("() => alwaysOnAction('install')")
-        page.wait_for_function("() => (DATA.always_on||{}).autostart === true && (DATA.always_on||{}).matches_current === true && (document.getElementById('alwaysOnBox')||{}).innerText.includes('auto-start ON')", timeout=15000)
-        ao_after = page.evaluate("() => ({txt: document.getElementById('alwaysOnBox').innerText, ao: DATA.always_on, msg: (document.getElementById('aoMsg')||{}).innerText || ''})")
-        check("Always-on background agent card: Windows Startup shortcut status + one-click repair points at current Deep (no OpenCode needed)",
-              "Always-on background agent" in ao_before["box"] + ao_after["txt"]
-              and ao_after["ao"].get("autostart") is True and ao_after["ao"].get("matches_current") is True
-              and ao_after["ao"].get("shortcut", "").lower().endswith("deep.lnk") and "startup" in ao_after["ao"].get("shortcut", "").lower()
-              and "OpenCode" in ao_after["txt"] and "Auto-start" in ao_after["msg"], str(ao_after)[:420])
+        # Read the real startup state. Shortcut creation/repair is exercised only in an isolated directory.
+        ao_before = page.evaluate("() => DATA.always_on || {}")
+        ao_after = page.evaluate("""async () => {
+          const j=await jfetch('/api/portal/always-on',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({action:'status'})});
+          const box=document.getElementById('alwaysOnBox');
+          return {txt:box.innerText, ao:j.always_on, repair:!!box.querySelector('button[onclick*="install"]')};
+        }""")
+        state = "OFF" if not ao_before["autostart"] else ("ON" if ao_before["matches_current"] else "purana")
+        check("Always-on card shows the current Windows startup state without changing the shortcut",
+              "Always-on background agent" in ao_after["txt"] and "auto-start " + state in ao_after["txt"]
+              and ao_after["repair"] and ao_after["ao"]["autostart"] is ao_before["autostart"]
+              and ao_after["ao"]["shortcut"].lower().endswith("deep.lnk"))
         page.click("#phoneCheck")
         page.wait_for_function("() => { const m=document.getElementById('phoneActionMsg').innerText.toLowerCase(); return m.includes('reachable') || m.includes('probe') || m.includes('bind'); }", timeout=15000)
         check("Phone connection check reports LAN reachability", "reachable" in page.inner_text("#phoneActionMsg").lower(), page.inner_text("#phoneActionMsg")[:120])
@@ -568,7 +573,7 @@ def main() -> int:
         check("Command sent from phone app reaches Deep queue", "Queued" in phone_page.inner_text("#cmdmsg") and phone_page.input_value("#cmd") == "")
         phone_page.click("#bottomNav [data-tab='more']")
         phone_page.wait_for_function("() => document.getElementById('pane-more').classList.contains('active')", timeout=10000)
-        phone_page.eval_on_selector("#changeLink", "el => el.click()")  # 0.52.0: DOM click avoids layout-shift instability from live notification notes in the More pane
+        phone_page.eval_on_selector("#changeLink", "el => el.click()")  # 0.53.0: DOM click avoids layout-shift instability from live notification notes in the More pane
         phone_page.wait_for_function("() => getComputedStyle(document.getElementById('pairSec')).display !== 'none'", timeout=10000)
         phone_page.fill("#pairInput", ph["url"])
         phone_page.click("#pairBtn")
@@ -586,7 +591,7 @@ def main() -> int:
               pf_ui["box"] and pf_ui["sync"] and pf_ui["toggle"] and pf_ui["fn"] and pf_ui["hiddenForBrowser"]
               and "Phone auto-save" in phone_page.content() and "window.DeepApp.syncFiles" in phone_page.content(), str(pf_ui))
         pf046 = phone_page.evaluate("() => ({fg: !!document.getElementById('pfFgBtn'), diag: !!document.getElementById('pfDiag'), notif: !!document.getElementById('pfNotifBtn'), lock: !!document.getElementById('lockPin') && !!document.getElementById('lockSet') && !!document.getElementById('lockClear')})")
-        check("0.52.0 phone page exposes 24x7 Sync + sync health + App lock PIN controls",
+        check("0.53.0 phone page exposes 24x7 Sync + sync health + App lock PIN controls",
               pf046["fg"] and pf046["diag"] and pf046["notif"] and pf046["lock"], str(pf046)[:300])
         e2e_file = Path(os.environ.get("TEMP", ".")) / "deep-phone-e2e.txt"
         e2e_file.write_text("hello from phone e2e\n", encoding="utf-8")
@@ -650,7 +655,8 @@ def main() -> int:
         # 0.24.0 remote-only mode: hide Deep UI on the PC, phone keeps control + commands; Show Deep restores
         try:
             try:
-                page.click("#roEnter", timeout=10000)
+                if not initial_remote:
+                    page.click("#roEnter", timeout=10000)
             except Exception:
                 # The click itself triggers remote-only mode, which hides #roEnter on the next refresh; if
                 # Playwright's post-click checks race with that re-render, verify the state below instead.
@@ -664,18 +670,18 @@ def main() -> int:
             phone_page.click("#send")
             phone_page.wait_for_function("() => document.getElementById('cmdmsg').innerText.includes('Queued')", timeout=10000)
             check("Remote-only mode: Deep UI hidden on PC but phone screen/control API + commands stay alive",
-                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.52.0"
+                  ro_phone["remote_only"] is True and ro_phone["ping"] is True and ro_phone["version"] == "0.53.0"
                   and "Queued" in phone_page.inner_text("#cmdmsg"), str(ro_phone))
         finally:
-            if page.evaluate("() => DATA.remote_only === true"):
+            if not initial_remote and page.evaluate("() => DATA.remote_only === true"):
                 try:
                     page.click("#roExit", timeout=10000)
                 except Exception:
                     pass  # the click hides #roExit; the state check below is authoritative
                 page.wait_for_function("() => DATA.remote_only === false", timeout=20000)
-        page.wait_for_function("() => DATA.remote_only === false", timeout=10000)
+        page.wait_for_function("initial => DATA.remote_only === initial", arg=initial_remote, timeout=10000)
         ro_after = phone_page.evaluate("""async () => { const s = await (await fetch('/api/state', {headers: {'X-Deep-Token': localStorage.getItem('deepToken')||''}})).json(); return !!s.remote_only; }""")
-        check("Show Deep UI exits remote-only mode (app visible again)", ro_after is False)
+        check("PC and phone preserve the initial remote-only setting", ro_after is initial_remote)
 
         # 0.26.0 Android agent core: Agent tab in the phone app + live rule brain + status → dashboard card
         phone_page.click("#bottomNav [data-tab='agent']")

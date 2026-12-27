@@ -1,9 +1,9 @@
 ; Deep installer (Inno Setup). Build:  ISCC.exe installer\vani.iss  ->  dist\DeepSetup.exe
 ; Installs per user (no admin), sets up Python + packages with uv, adds desktop / Start menu shortcuts
-; and starts Deep with Windows. API keys are never bundled: they live in .env on the user's PC.
+; and offers optional start at sign-in. API keys are never bundled: they live in .env on the user's PC.
 
 #define AppName "Deep"
-#define AppVersion "0.52.0"
+#define AppVersion "0.53.0"
 
 [Setup]
 AppId={{7A1D3C55-2B7E-4B7F-9E0C-5A7A1E5C0D11}
@@ -35,14 +35,19 @@ Source: "..\assets\DeepPhone.json"; DestDir: "{app}\assets"; Flags: ignoreversio
 Source: "..\chrome-extension\*"; DestDir: "{app}\chrome-extension"; Flags: ignoreversion recursesubdirs
 Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\DEEP_LONG_TASKS.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\deep-long-task.png"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\installer_uv.exe"; DestDir: "{app}\tools"; DestName: "uv.exe"; Flags: ignoreversion
 Source: "setup.cmd"; DestDir: "{app}\tools"; Flags: ignoreversion
 
+[Tasks]
+Name: "startup"; Description: "Start Deep when I sign in to Windows"; Flags: unchecked
+
 [Icons]
 Name: "{userdesktop}\Deep"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m vani --supervise"; WorkingDir: "{app}"; IconFilename: "{app}\assets\vani.ico"
 Name: "{userprograms}\Deep"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m vani --supervise"; WorkingDir: "{app}"; IconFilename: "{app}\assets\vani.ico"
-Name: "{userstartup}\Deep"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m vani --supervise"; WorkingDir: "{app}"; IconFilename: "{app}\assets\vani.ico"
+Name: "{userstartup}\Deep"; Tasks: startup; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m vani --supervise"; WorkingDir: "{app}"; IconFilename: "{app}\assets\vani.ico"
 
 [Run]
 ; Python 3.12 + packages (first install downloads them; a few minutes). Log: {app}\setup.log

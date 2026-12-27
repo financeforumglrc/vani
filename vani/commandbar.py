@@ -13,6 +13,9 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPushButton,
 
 class CommandBar(QWidget):
     submitted = Signal(str)
+    voice_requested = Signal()
+    plan_requested = Signal(str)
+    stop_requested = Signal()
 
     def __init__(self, width: int = 660):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -38,8 +41,35 @@ class CommandBar(QWidget):
             "padding: 0 16px; font: 600 13px 'Segoe UI'; } QPushButton:hover { background: #3B82F6; }")
         self.send_btn.clicked.connect(self.submit)
         lay.addWidget(self.edit, 1)
+        self.voice_btn = self.control("Voice", "Listen for a command", self.listen)
+        self.plan_btn = self.control("Long task", "Review an editable plan on this PC", self.plan)
         lay.addWidget(self.send_btn)
+        self.stop_btn = self.control("Stop", "Stop all running tasks", self.stop, "#ffa4ad")
         self.hide()
+
+    def control(self, text, tip, callback, color="#c8d5ee"):
+        button = QPushButton(text, self)
+        button.setToolTip(tip)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet("QPushButton {border:0; background:#1b283d; border-radius:10px; padding:8px 11px; "
+                             f"color:{color}; font:600 13px 'Segoe UI';" + "} QPushButton:hover{background:#31425b}")
+        button.clicked.connect(callback)
+        self.layout().addWidget(button)
+        return button
+
+    def listen(self):
+        self.hide_bar()
+        self.voice_requested.emit()
+
+    def plan(self):
+        text = self.edit.text().strip()
+        self.edit.clear()
+        self.hide_bar()
+        self.plan_requested.emit(text)
+
+    def stop(self):
+        self.hide_bar()
+        self.stop_requested.emit()
 
     def open_bar(self, prefill: str = "") -> None:
         scr = QApplication.primaryScreen()

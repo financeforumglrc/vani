@@ -45,7 +45,8 @@ def main() -> int:
     checks.append(("settings providers", {"opencode", "gemini", "openai"} <= set(ids)))
     checks.append(("settings models", models == ["deepseek-v4.1-flash", "deepseek-v4-pro"]))
     checks.append(("settings voices", dlg.voice.count() == len(VOICES)))
-    checks.append(("settings listen options", dlg.listen.count() == 2))
+    checks.append(("settings listen options", dlg.listen.count() == 3
+                   and [dlg.listen.itemData(i) for i in range(3)] == ["gemini", "hybrid", "local"]))
     checks.append(("settings wake detector options", [dlg.wake_model.itemData(i) for i in range(dlg.wake_model.count())]
                    == ["tiny", "base", "same"]))
     need = {"sensenova", "opencode", "cerebras", "groq", "nvidia", "openrouter", "together", "mistral", "xai", "gemini", "openai"}

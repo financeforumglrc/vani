@@ -215,8 +215,13 @@ class SettingsDialog(QDialog):
         f = QFormLayout(ls)
         self.listen = QComboBox()
         self.listen.addItem("Gemini Live – fastest, any language (Hindi, English, Bhojpuri…)", "gemini")
-        self.listen.addItem("Whisper on this PC – offline, English", "local")
-        self.listen.setCurrentIndex(1 if _env("VANI_LISTEN") in ("local", "whisper") or not _env("GEMINI_API_KEY") else 0)
+        self.listen.addItem("Gemini fast (hybrid) – local wake word + streaming Gemini transcription, replies by the agent", "hybrid")
+        self.listen.addItem("Whisper on this PC – offline, slower on CPU", "local")
+        # 0.50.0: three modes: gemini = live conversation, hybrid = streaming cloud transcription + agent replies,
+        # local = fully local Whisper. VANI_TALK=false + VANI_LISTEN=gemini is the hybrid combination.
+        _cur_listen = "local" if (_env("VANI_LISTEN") in ("local", "whisper") or not _env("GEMINI_API_KEY")) else (
+            "gemini" if str(_env("VANI_TALK", "true")).strip().lower() in ("1", "true", "yes", "on") else "hybrid")
+        self.listen.setCurrentIndex(max(0, self.listen.findData(_cur_listen)))
         self.wake_model = QComboBox()
         self.wake_model.addItem("Tiny – fastest local wake detector (recommended)", "tiny")
         self.wake_model.addItem("Base – a little more accurate", "base")
@@ -516,11 +521,12 @@ class SettingsDialog(QDialog):
             _trust.pause("settings")
         else:
             _trust.resume()
-        save_setting("VANI_LISTEN", self.listen.currentData())
+        _listen = self.listen.currentData()
+        save_setting("VANI_LISTEN", "local" if _listen == "local" else "gemini")
         save_setting("VANI_MIC_DEVICE", self.mic_device.currentData() or "")
         save_setting("VANI_MIC_SENSITIVITY", self.mic_sensitivity.currentData() or "high")
         save_setting("VANI_WAKE_MODEL", self.wake_model.currentData())
-        save_setting("VANI_TALK", "true" if self.listen.currentData()=="gemini" else "false")
+        save_setting("VANI_TALK", "true" if _listen == "gemini" else "false")
         ci = self.custom_instructions.toPlainText().strip().replace("\r\n", "\n").replace("\n", "\\n")
         save_setting("VANI_CUSTOM_INSTRUCTIONS", ci)
         save_setting("VANI_REPLY_LANGUAGE", self.reply_language.currentData() or "auto")

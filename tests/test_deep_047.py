@@ -1,4 +1,4 @@
-"""0.49.0 — Autopilot Everywhere: deeper research (Wikipedia full extracts + arXiv + Crossref + credibility tiers,
+"""0.50.0 — Autopilot Everywhere: deeper research (Wikipedia full extracts + arXiv + Crossref + credibility tiers,
 Hinglish/brief/memo/assignment templates, one-pager PDF + Excel charts), smart schedules (delta-only, once/monthly,
 quiet hours, retry/backoff, history, progress), Phone APK 0.38.0/21 (JobScheduler background sync + notification,
 in-app preview, Share/forward), local PDF/receipt/meeting/mesh-VPN extras."""
@@ -410,7 +410,7 @@ def test_schedule_portal_api_new_fields_and_ui_markers(monkeypatch, tmp_path, en
     try:
         st, raw = _http(base, "/api/portal")
         d = json.loads(raw)
-        assert "mesh_vpn" in d and d["portal"] == "portal-v30" and d["version"] == "0.49.0"
+        assert "mesh_vpn" in d and d["portal"] == "portal-v31" and d["version"] == "0.50.0"
         st, raw = _http(base, "/api/portal/research-schedule", "POST",
                         {"action": "add", "topic": "climate finance 2026", "time": "08:00", "month_day": 5,
                          "formats": ["docx", "pdf"], "only_new": True, "language": "hinglish", "template": "brief"})
@@ -429,7 +429,7 @@ def test_schedule_portal_api_new_fields_and_ui_markers(monkeypatch, tmp_path, en
                        "renderResearchSchedules()", "history", "running", "VANI_QUIET_HOURS"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v30" in sw and "deep-portal-v25" not in sw
+        assert "deep-portal-v31" in sw and "deep-portal-v25" not in sw
     finally:
         live.stop()
 
@@ -592,13 +592,13 @@ def test_apk_034_background_preview_share_sources_and_dex_markers():
 def test_version_045_markers_env_and_docs():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.49.0" and providers.VERSION == "0.49.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.49.0"
-    assert '#define AppVersion "0.49.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.50.0" and providers.VERSION == "0.50.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.50.0"
+    assert '#define AppVersion "0.50.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_RESEARCH_SCHEDULER=true" in env_ex and "VANI_QUIET_HOURS" in env_ex
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v30", "deep-portal-v30", "mesh_vpn", "research_schedules", 'id="rsCard"', 'id="rsOnlyNew"',
+    for marker in ("portal-v31", "deep-portal-v31", "mesh_vpn", "research_schedules", 'id="rsCard"', 'id="rsOnlyNew"',
                    "history", "onepager"):
         assert marker in live_src, marker
     app_src = Path("vani/app.py").read_text(encoding="utf-8")

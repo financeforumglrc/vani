@@ -148,9 +148,11 @@ class Listener(threading.Thread):
     def __init__(self, on_text: Callable[[str], None], engine: str, api_key: str, model: str,
                  whisper=None, muted: Callable[[], bool] = lambda: False,
                  on_speech: Callable[[bool], None] = lambda talking: None, end_silence: float = 0.7,
-                 wake_whisper=None, device: str | None = None, sensitivity: str = "normal"):
+                 wake_whisper=None, device: str | None = None, sensitivity: str = "normal",
+                 awake_fn: Callable[[], bool] | None = None):
         super().__init__(daemon=True, name="vani-listener")
         self.on_text, self.engine, self.api_key, self.model = on_text, engine, api_key, model
+        self.awake_fn = awake_fn  # 0.50.0 hybrid listening: awake -> cloud streaming text, asleep -> local wake word only
         self.whisper, self.muted, self.on_speech, self.end_silence = whisper, muted, on_speech, end_silence
         self.wake_whisper = wake_whisper  # Ambient Voice 2.0: dedicated faster local wake detector
         self.wake_end_silence = 0.45      # shorter pause after a wake-word sentence
@@ -250,6 +252,15 @@ class Listener(threading.Thread):
                     time.sleep(0.15)
         _set_mic("closed", next_retry_at=0.0)
 
+    def _awake(self) -> bool:
+        """0.50.0 hybrid listening: are we in the awake window (commands go straight to cloud streaming text)?"""
+        if self.awake_fn is None:
+            return False  # classic mode: wake_local means "use the local wake word until a conversation stream is open"
+        try:
+            return bool(self.awake_fn())
+        except Exception:
+            return True
+
     def _loop(self) -> None:
         block_s = BLOCK / RATE
         floor = max(0.0012, min(0.004, self.sens_min * 0.4))  # background noise level, learnt as we go
@@ -258,6 +269,7 @@ class Listener(threading.Thread):
         utter: list[np.ndarray] = []
         session: _LiveSession | None = None
         stream = None  # the conversation this sentence is streamed into
+        mode = None  # "stream" (conversation) | "wake" (local wake word only) | "live" (cloud streaming text) | "local"
         last_alive = time.time()
         while True:
             try:
@@ -283,7 +295,7 @@ class Listener(threading.Thread):
                     session.cancel()
                 if talking and stream is not None:
                     stream.speech_end()
-                talking, session, stream, utter, pre, loud_run = False, None, None, [], [], 0
+                talking, session, stream, utter, pre, loud_run, mode = False, None, None, [], [], 0, None
                 continue
             rms = float(np.sqrt(np.mean(block ** 2)))
             threshold = max(floor * self.sens_mult, self.sens_min)
@@ -305,13 +317,17 @@ class Listener(threading.Thread):
                     self.on_speech(True)
                     stream = self.stream
                     if stream is not None:  # awake: straight into the conversation
+                        mode = "stream"
                         stream.speech_start()
                         stream.send_audio(_pcm16(np.concatenate(utter)))
-                    elif self.wake_local:
-                        pass  # asleep: Whisper on this PC checks for "Deep" when the sentence ends
+                    elif self.wake_local and not self._awake():
+                        mode = "wake"  # asleep: Whisper on this PC checks for "Deep" when the sentence ends
                     elif self.engine == "gemini" and self.api_key:
+                        mode = "live"  # 0.50.0 awake hybrid: stream the sentence to Gemini Live transcription now
                         session = _LiveSession(self.api_key, self.model)
                         session.send(_pcm16(np.concatenate(utter)))
+                    else:
+                        mode = "local"
                 continue
             utter.append(block)
             self.on_level(min(1.0, rms / (threshold * 4)))
@@ -322,16 +338,16 @@ class Listener(threading.Thread):
             silent_for = 0.0 if loud else silent_for + block_s
             too_long = len(utter) * block_s > 30
             # Asleep waiting for the wake name: act sooner after the sentence (Ambient Voice 2.0).
-            end_needed = min(self.end_silence, self.wake_end_silence) if (self.wake_local and stream is None) else self.end_silence
+            end_needed = min(self.end_silence, self.wake_end_silence) if mode == "wake" else self.end_silence
             if silent_for >= end_needed or too_long:
                 talking = False
                 self.on_speech(False)
                 audio = np.concatenate(utter)
                 speech_s = len(utter) * block_s - silent_for - len(pre) * block_s
-                if stream is not None:
+                if mode == "stream" and stream is not None:
                     stream.speech_end()
                     stream = None
-                elif self.wake_local:
+                elif mode == "wake":
                     if speech_s >= 0.25:
                         threading.Thread(target=self._wake_check, args=(audio,), daemon=True).start()
                 elif speech_s < 0.25:  # a click or a bump, not speech
@@ -341,7 +357,7 @@ class Listener(threading.Thread):
                     if session:
                         session.finish()
                     threading.Thread(target=self._finish, args=(session, audio), daemon=True).start()
-                session, utter, pre, loud_run = None, [], [], 0
+                session, utter, pre, loud_run, mode = None, [], [], 0, None
 
     def _wake_check(self, audio: np.ndarray) -> None:
         """Asleep: Whisper on this PC listens for "Deep". Nothing is sent anywhere, nothing is logged

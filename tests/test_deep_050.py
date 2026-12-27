@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""0.49.0 — Deep Phone Edge Offline Agent + Phone-native AI Brain settings/team UI + auto offline fallback;
-APK 0.38.0/25 (517,419 bytes), portal-v30."""
+"""0.50.0 — Deep Phone Edge Offline Agent + Phone-native AI Brain settings/team UI + auto offline fallback;
+APK 0.38.0/25 (517,419 bytes), portal-v31."""
 from __future__ import annotations
 
 import json
@@ -121,11 +121,11 @@ def test_apk_037_offline_agent_pdf_phone_brain_card_and_auto_fallback():
 def test_version_048_docs_and_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.49.0" and providers.VERSION == "0.49.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.49.0"
-    assert '#define AppVersion "0.49.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.50.0" and providers.VERSION == "0.50.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.50.0"
+    assert '#define AppVersion "0.50.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v30" in live_src and "deep-portal-v30" in live_src
+    assert "portal-v31" in live_src and "deep-portal-v31" in live_src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.49.0", "Phone-native AI Brain", "Auto offline fallback", "Offline Agent", "offline PDF"):
+    for marker in ("0.50.0", "Phone-native AI Brain", "Auto offline fallback", "Offline Agent", "offline PDF"):
         assert marker.lower() in readme.lower(), marker

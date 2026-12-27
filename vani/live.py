@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v30"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v31"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v30';
+const CACHE = 'deep-portal-v31';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -356,7 +356,8 @@ def _settings_snapshot() -> dict:
         "hotkey_labels": {"listen": "Listen now", "stop": "Stop current work", "type": "Type to Deep",
                           "orb": "Show / hide orb", "quit": "Quit Deep", "dashboard": "Open dashboard",
                           "appshot": "Share this window (Appshot)"},
-        "listen": "local" if (env("VANI_LISTEN") or "gemini").lower() in ("local", "whisper") else "gemini",
+        "listen": ("local" if (env("VANI_LISTEN") or "gemini").lower() in ("local", "whisper")
+                   else ("gemini" if (env("VANI_TALK") or "true").lower() in ("1", "true", "yes", "on") else "hybrid")),
         "mic_device": env("VANI_MIC_DEVICE") or "",
         "mic_devices": _mic_devices(),
         "mic_sensitivity": (env("VANI_MIC_SENSITIVITY") or "high").strip().lower() or "high",
@@ -398,8 +399,9 @@ def _settings_snapshot() -> dict:
             "wake_models": [{"value": "tiny", "label": "Tiny — fastest (recommended)"},
                             {"value": "base", "label": "Base — a little more accurate"},
                             {"value": "same", "label": "Same as speech model"}],
-            "listen": [{"value": "gemini", "label": "Gemini Live — fastest, any language"},
-                       {"value": "local", "label": "Whisper on this PC — offline, English"}],
+            "listen": [{"value": "gemini", "label": "Gemini Live — fastest, live voice conversation (any language)"},
+                       {"value": "hybrid", "label": "Gemini fast (hybrid) — local wake word + streaming Gemini transcription, agent replies"},
+                       {"value": "local", "label": "Whisper on this PC — fully offline (slower on CPU)"}],
         },
     }
 
@@ -494,9 +496,10 @@ def apply_settings(body: dict) -> dict:
                 stage(_HOTKEY_ENVS[key][0], spec)
     if "listen" in body:
         val = str(body.get("listen") or "").strip().lower()
-        if val not in ("gemini", "local"):
-            raise ValueError("listen must be gemini or local")
-        stage("VANI_LISTEN", val)
+        if val not in ("gemini", "hybrid", "local"):
+            raise ValueError("listen must be gemini, hybrid or local")
+        stage("VANI_LISTEN", "local" if val == "local" else "gemini")
+        # gemini = live voice conversation (VANI_TALK=true); hybrid & local keep agent replies (VANI_TALK=false)
         stage("VANI_TALK", "true" if val == "gemini" else "false")
     if "mic_device" in body:
         stage("VANI_MIC_DEVICE", str(body.get("mic_device") or "").strip()[:200])
@@ -863,7 +866,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v30"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v31"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()

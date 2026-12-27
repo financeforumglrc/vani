@@ -3,12 +3,41 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 
 import numpy as np
 import requests
 
 API = "https://generativelanguage.googleapis.com/v1beta"
 TTS_RATE = 24000  # Gemini TTS returns 16-bit mono PCM at 24 kHz
+
+# 0.50.0: TTS prompt + quota memory.
+# Gemini TTS reads a bare style descriptor aloud ("soft, warm, playful ..."), which made every reply start
+# with the voice-style words. The style is now always one spoken instruction that ends with a colon and
+# the exact line ("Speak in a soft, warm ... accent: <text>") — the model speaks only the text after it.
+_TTS_VERB = re.compile(r"^(?:speak|say|read|talk|narrate|whisper|deliver|recite|sound|use|voice|act|respond)\b", re.I)
+_TTS_RATE_LIMITED: dict[str, float] = {}  # model -> epoch until which we skip it after a 429
+_TTS_COOLDOWN_S = 300.0
+
+
+def tts_prompt(style: str, text: str) -> str:
+    """One imperative instruction + ':' + text for Gemini TTS (never a bare descriptor list)."""
+    s = " ".join(str(style or "").split()).strip(" :;,-.")
+    s = re.sub(r"^(?:voice|tone|style|accent)\s*[:=-]\s*", "", s, flags=re.I)
+    if not s or s.lower() in ("normal", "default", "none"):
+        return text
+    low = s.lower()
+    if _TTS_VERB.match(s):
+        head = s
+    elif low.startswith(("in ", "with ", "using ", "as ")):
+        head = "Speak " + s
+    else:
+        head = "Speak in a " + s
+    return f"{head}: {text}"
+
+
+def _tts_lite(model: str) -> str:
+    return model.replace("-flash-tts", "-flash-lite-tts") if "flash-tts" in model else model
 
 # Gemini's prebuilt voices: name -> (female/male, character)
 VOICES = {
@@ -68,26 +97,42 @@ class GeminiVoice:
         self.api_key, self.model, self.voice, self.style = api_key, model, voice, style
 
     def synth(self, text: str) -> np.ndarray:
-        # Style is plain words, e.g. "Speak warmly, with a friendly Indian English accent".
-        prompt = f"{self.style.rstrip(': ')}: {text}" if self.style else text
+        # 0.50.0: style is always an imperative instruction ending with ':' (bare descriptors were read aloud),
+        # and a model that just returned 429 is skipped for a few minutes instead of paying a failed round-trip
+        # on every reply (the primary TTS model is rate-limited on free keys; Lite answers immediately).
         body = {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [{"parts": [{"text": tts_prompt(self.style, text)}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.voice}}},
             },
         }
-        r = requests.post(f"{API}/models/{self.model}:generateContent", json=body,
-                          headers={"x-goog-api-key": self.api_key}, timeout=30)
-        if r.status_code == 429 and "lite" not in self.model:  # rate-limited: the Lite voice has its own quota
-            lite = self.model.replace("-flash-tts", "-flash-lite-tts")
-            if lite != self.model:
-                print(f"[voice] {self.model} is rate-limited; using {lite}")
-                r = requests.post(f"{API}/models/{lite}:generateContent", json=body,
-                                  headers={"x-goog-api-key": self.api_key}, timeout=30)
-        r.raise_for_status()
-        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
-        return pcm_from(base64.b64decode(part["data"]))
+        lite = _tts_lite(self.model)
+        now = time.time()
+        order = [self.model]
+        if lite != self.model:
+            if _TTS_RATE_LIMITED.get(self.model, 0.0) > now:
+                order = [lite]  # known rate-limited right now: go straight to Lite (no wasted call)
+            else:
+                order = [self.model, lite]
+        last = None
+        for i, model in enumerate(order):
+            r = requests.post(f"{API}/models/{model}:generateContent", json=body,
+                              headers={"x-goog-api-key": self.api_key}, timeout=30)
+            if r.status_code == 429 and i + 1 < len(order):
+                if _TTS_RATE_LIMITED.get(model, 0.0) <= now:
+                    print(f"[voice] {model} is rate-limited; using {order[i + 1]}")
+                _TTS_RATE_LIMITED[model] = now + _TTS_COOLDOWN_S
+                last = r
+                continue
+            if r.status_code != 429:
+                _TTS_RATE_LIMITED.pop(model, None)  # it works again: try it first next time
+            r.raise_for_status()
+            part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+            return pcm_from(base64.b64decode(part["data"]))
+        if last is not None:
+            last.raise_for_status()
+        raise RuntimeError("Gemini voice: no TTS model available")
 
 
 def pcm_from(raw: bytes) -> np.ndarray:

@@ -190,6 +190,7 @@ class Worker(threading.Thread):
         self._answer: bool | None = None
         self._asking = False
         self.follow_until = 0.0  # until then, speech is a command without saying "Hey Deep"
+        self._expect_until = 0.0  # 0.50.0: right after waking, the next sentence is Deep's without a classifier call
         self._last_answer = ""
         # A command is collected until you pause, so "Hey Deep, can you open … GitHub … and the
         # project" with short pauses becomes one command instead of three.
@@ -339,6 +340,25 @@ class Worker(threading.Thread):
             self.talk.tell(text)
         elif opening:
             self.talk.tell("[The user just called you by name. Say only: Yes?]")
+
+    def _on_local_wake(self, text: str, audio=None) -> None:
+        """0.50.0 hybrid listening (no live conversation): local Whisper only heard "Deep" while asleep.
+        Wake for a while and act on whatever followed the wake word in the same sentence."""
+        print(f"[wake] {text!r}")
+        called, words = split_wake(text)
+        if not called:
+            return
+        words = (words or "").strip()
+        if words and SLEEP.fullmatch(words.strip(" .!")):
+            self.sleep()
+            return
+        self.wake()
+        self._expect_until = time.time() + max(float(getattr(self.cfg, "followup", 10) or 10), 10.0)
+        if words:
+            self.on_heard(text)  # "Deep, open YouTube" in one breath: act at once
+        elif not self.busy.is_set():
+            self.bridge.state.emit("listening")
+            self.bridge.status.emit("listening", "Listening…")
 
     @staticmethod
     def _budget_fix(why: str) -> str:
@@ -902,6 +922,7 @@ class Worker(threading.Thread):
             return
         self.mouth.stop()
         self.follow_until = time.time() + max(self.cfg.followup, 8)
+        self._expect_until = self.follow_until  # the very next sentence is for Deep: skip the "for deep?" AI call
         if not self.busy.is_set():
             self.bridge.state.emit("listening")
             self.bridge.status.emit("listening", "Listening…")
@@ -1783,13 +1804,15 @@ class Worker(threading.Thread):
             if SLEEP.search(text):
                 self.sleep()
                 return
-            if not self._for_vani(text):
+            # 0.50.0: right after waking / a command, the next sentence is Deep's — no extra "for deep?" AI round-trip
+            if time.time() >= getattr(self, "_expect_until", 0.0) and not self._for_vani(text):
                 return  # talk in the room or on a call, not an instruction
         if SLEEP.fullmatch(command.strip(" .!") if called else ""):
             self.sleep()
             return
         command = command if called else text.strip(" ,.!?")
         print(f"[heard] {text!r}")
+        self._expect_until = time.time() + max(float(getattr(self.cfg, "followup", 10) or 10), 5.0)
         self.wake()  # every command keeps her awake longer
         if command:
             self._recent = (getattr(self, "_recent", []) + [command[:120]])[-5:]
@@ -2145,7 +2168,17 @@ class Worker(threading.Thread):
                       + f" | end silence {self.listener.wake_end_silence:.2f}s")
             elif live:
                 from .listener import CloudEars
-                self.listener.cloud = CloudEars(self.cfg.gemini_key, self.cfg.model)
+                # 0.50.0 hybrid listening (no live conversation): asleep = local wake word only (nothing leaves the
+                # PC); awake = the sentence streams to Gemini Live transcription, so the text is ready about half a
+                # second after you stop talking instead of local Whisper's 2-4 s CPU pass. Local Whisper stays the
+                # fallback if the cloud call fails.
+                self.listener.cloud = CloudEars(self.cfg.gemini_key, self.cfg.translate_model)
+                self.listener.wake_local = True
+                self.listener.awake_fn = lambda: (time.time() < self.follow_until) or bool(self.busy.is_set())
+                self.listener.on_wake = self._on_local_wake
+                print(f"[config] listening: hybrid — local wake word ({(wake_ears or self.ears).model_size} on "
+                      f"{(wake_ears or self.ears).device_used or 'cpu'}) asleep + Gemini Live transcription "
+                      f"({self.cfg.listen_model}) awake")
             # Windows alerts and popups (message boxes, errors, notifications): noted, and told to Deep when awake
             from . import system
             system.WATCHER.on_alert = self._on_alert

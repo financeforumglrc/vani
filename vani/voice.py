@@ -413,7 +413,20 @@ class Mouth:
                     if self.engine == "piper":
                         continue  # explicit Piper engine: report the setup error instead of silently switching voice
                 if (self.engine == "gemini" or (force and self.engine == "off" and self.gemini)) and self.gemini:
-                    self._speak_gemini(text)
+                    if self._speak_gemini(text):
+                        continue
+                    # 0.50.0: Gemini TTS failed (quota 429 / network): don't leave the reply silent —
+                    # speak it with the built-in Windows voice instead (disable with VANI_TTS_FALLBACK=off).
+                    if self.engine == "gemini" and str(os.environ.get("VANI_TTS_FALLBACK", "sapi")).strip().lower() not in ("0", "off", "none", "false", "no"):
+                        try:
+                            print("[voice] Gemini voice unavailable — using the Windows local voice for this reply")
+                            voice.Speak(text, 1)  # 1 = asynchronous, so we can interrupt
+                            while not voice.WaitUntilDone(100):
+                                if self._stop.is_set():
+                                    voice.Speak("", 3)  # purge
+                                    break
+                        except Exception as e:
+                            print(f"[voice] Windows voice fallback failed: {str(e)[:120]}")
                     continue
                 if self.engine == "gemini" and not self.gemini:
                     continue

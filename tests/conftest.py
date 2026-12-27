@@ -43,6 +43,7 @@ def _isolate_runtime_state(monkeypatch, tmp_path):
                                ("tunnel", "BIN", "cloudflared.exe"), ("tunnel", "TOKEN_FILE", "cloudflared_token.txt"), ("tunnel", "HOSTNAME_FILE", "cloudflared_hostname.txt"),
                                ("computer_history", "DB", "computer_history.db"), ("mcp_client", "CONFIG", "mcp_servers.json"),
                                ("phone", "TOKEN_FILE", "phone_token.txt"),
+                               ("evolve", "FILE", "evolve.json"),
                                ("phone", "FILES_DIR", "PhoneFiles")):
         try:
             import importlib

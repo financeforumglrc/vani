@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""0.51.0 — six-phase power release: Phone reliability + cutout Dynamic Island, voice (Piper/PTT/onboarding),
+"""0.52.0 — six-phase power release: Phone reliability + cutout Dynamic Island, voice (Piper/PTT/onboarding),
 Brain (OpenAlex/PubMed/fact-check/delta titles/Task Scheduler/receipts/reminders), Security (app lock, devices, rate
 limit, mesh guide, encrypted files), Agent extras (Arena manual copilot, docops compress/images/OCR, patch loop),
-Polish (activity stats) — APK 0.38.0/22 (509,227 bytes), portal-v32."""
+Polish (activity stats) — APK 0.38.0/22 (509,227 bytes), portal-v33."""
 from __future__ import annotations
 
 import json
@@ -61,7 +61,7 @@ def test_apk_035_cutout_island_app_lock_sync_service_and_dex_markers():
         assert marker in ov, marker
     assert 'if ("island".equals(dock))' in ov and "applyIsland(appCtx)" in ov
     assert "wasIsland" in ov and "dragFromIsland(getContext()" in ov
-    # 0.51.0 realme GT 7 fix: asymmetric island wings (wide left glyph wing + compact right status wing) so the pill
+    # 0.52.0 realme GT 7 fix: asymmetric island wings (wide left glyph wing + compact right status wing) so the pill
     # ends before the realme status-bar icons; cutout stays at the real cutout centre, not view centre
     assert "int rightWing = cut != null ? Math.round(d * 16f) : leftWing;" in ov
     assert "float leftW = islandLeftW > 0 ? islandLeftW : (w - cutW) / 2f;" in ov
@@ -632,7 +632,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
     try:
         st, raw = _http(base, "/api/portal")
         d = json.loads(raw)
-        assert st == 200 and d["version"] == "0.51.0" and d["portal"] == "portal-v32"
+        assert st == 200 and d["version"] == "0.52.0" and d["portal"] == "portal-v33"
         assert "phone_devices" in d and d["phone_devices"]["count"] == 1 and d["phone_devices"]["devices"][0]["name"] == "realme GT 7"
         assert "activity" in d and "flows" in d["activity"]
         assert "mesh_vpn" in d and d["mesh_vpn"]["guide"]["links"]["tailscale"].startswith("https://")
@@ -658,7 +658,7 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
                        "anywhere access without Cloudflare"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v32" in sw and "deep-portal-v26" not in sw
+        assert "deep-portal-v33" in sw and "deep-portal-v26" not in sw
     finally:
         live.stop()
 
@@ -666,18 +666,18 @@ def test_portal_046_devices_task_mesh_ui_and_api(monkeypatch, tmp_path, env_sand
 def test_version_046_markers_env_and_docs():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.51.0" and providers.VERSION == "0.51.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.51.0"
-    assert '#define AppVersion "0.51.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.52.0" and providers.VERSION == "0.52.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.52.0"
+    assert '#define AppVersion "0.52.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     for marker in ("VANI_PTT_HOTKEY", "VANI_TTS", "VANI_PIPER_BIN", "VANI_PIPER_VOICE", "VANI_LOCAL_PASSPHRASE",
                    "VANI_RESEARCH_SCHEDULER", "VANI_QUIET_HOURS"):
         assert marker in env_ex, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v32", "deep-portal-v32", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
+    for marker in ("portal-v33", "deep-portal-v33", "phone_devices", "meshVpnBox", "phoneDevicesBox", "activity_stats",
                    "install_task", "remove_task", "task_status"):
         assert marker in live_src, marker
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.51.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
+    for marker in ("0.52.0", "Realme GT 7", "cutout", "24×7", "push-to-talk", "Piper", "OpenAlex", "Fact-Check",
                    "Task Scheduler", "App lock", "Arena", "encrypt file", "Deep stats"):
         assert marker.lower() in readme.lower(), marker

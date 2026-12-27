@@ -30,7 +30,7 @@ from .vault import data_dir
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v32"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v33"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +167,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v32';
+const CACHE = 'deep-portal-v33';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -866,7 +866,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v32"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v33"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -929,6 +929,11 @@ def portal_snapshot(days: int = 14) -> dict:
         out["providers"] = router.snapshot()
     except Exception:
         out["providers"] = []
+    try:  # 0.52.0 self-improving memory snapshot (mistake lessons, frequent commands, old task docs count)
+        from . import evolve as _evolve
+        out["evolve"] = _evolve.snapshot()
+    except Exception as e:
+        out["evolve"] = {"lessons": 0, "frequent": 0, "task_docs": 0, "error": str(e)[:120]}
     # ---- 0.17.0: quota/router, privacy, today (reminders/routines/jobs), PWA ----
     try:
         from . import privacy as _privacy
@@ -1285,7 +1290,13 @@ def ingest_task(command: str, answer: str, status: str = "done", duration_s: flo
         import hashlib
         h = hashlib.sha1((command + "\n" + answer).encode("utf-8", "replace")).hexdigest()[:16]
         key = f"task-{time.strftime('%Y%m%d')}-{h}"
-        return second_brain.ingest_text(f"Task: {(command or '')[:80]}", body, kind="task", source="live-dashboard", key=key)
+        ok = second_brain.ingest_text(f"Task: {(command or '')[:80]}", body, kind="task", source="live-dashboard", key=key)
+        try:  # 0.52.0: bounded task memory — only the newest 120 task docs are kept once the list passes 150
+            if second_brain.count_kind("task") > 150:
+                second_brain.purge_kind("task", keep_newest=120)
+        except Exception:
+            pass
+        return ok
     except Exception as e:
         print(f"[live] ingest task: {e}")
         return False
@@ -1470,6 +1481,17 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
   <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap"><input id="brGoal" placeholder="Goal e.g. Compare UPI fraud trends 2026 and draft an action plan" style="flex:1;min-width:240px"><button class="btn small" id="brRun">▶ Run verified team task</button></div>
   <div class="muted small" id="brMsg"></div>
   <pre id="brOut" style="display:none;white-space:pre-wrap;background:#0b1220;border:1px solid #26364f;border-radius:8px;padding:8px;max-height:240px;overflow:auto;font-size:12px"></pre>
+ </section>
+ <section id="evolveCard"><h2>🧬 Memory &amp; self-learning <span class="pill" id="evPill">—</span></h2>
+  <div class="muted small" id="evInfo">Self-improving memory: frequent commands + verified answers, lessons from mistakes (never repeated for similar tasks), old task docs hidden from fresh commands unless you ask "last time".</div>
+  <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap">
+   <button class="btn gray small" id="evFreq">Frequently asked</button>
+   <button class="btn gray small" id="evLessons">Mistakes / lessons</button>
+   <button class="btn small" id="evForgetTasks">Forget old task memory</button>
+   <button class="btn gray small" id="evForgetLessons">Clear lessons</button>
+   <button class="btn gray small" id="evClean">Clean old entries</button>
+  </div>
+  <pre id="evOut" style="display:none;white-space:pre-wrap;background:#0b1220;border:1px solid #26364f;border-radius:8px;padding:8px;max-height:200px;overflow:auto;font-size:12px"></pre>
  </section>
  <section><h2>Job applications & follow-ups</h2>
   <div class="row" style="margin-bottom:8px"><input id="jobCompany" placeholder="Company" style="width:170px"><input id="jobRole" placeholder="Role" style="width:190px"><input id="jobUrl" placeholder="Job URL (optional)" style="flex:1;min-width:180px"><select id="jobStatus"><option value="applied">applied</option><option value="saved">saved</option><option value="interview">interview</option><option value="offer">offer</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option></select><button class="btn" id="jobAdd">Track application</button></div>
@@ -2434,12 +2456,29 @@ if(document.getElementById('brRun'))document.getElementById('brRun').onclick=asy
   if(out){out.style.display='block';out.textContent=txt}
  }catch(e){msg('brMsg','Team task fail: '+(e.message||e),false)}
 };
+function renderEvolve(j){
+ const e=document.getElementById('evPill'); if(!e)return;
+ const d=j||((DATA&&DATA.evolve)||{});
+ e.textContent=((d.lessons??0)+' lessons · '+(d.frequent??0)+' frequent · '+(d.task_docs??0)+' task docs');
+}
+async function evolveAction(action){
+ try{const j=await jfetch('/api/portal/evolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});
+  const out=document.getElementById('evOut'); if(out){out.style.display='block';out.textContent=j.message||''}
+  if(j.evolve){DATA.evolve=j.evolve;renderEvolve(j.evolve)}
+  return j;
+ }catch(e){const out=document.getElementById('evOut'); if(out){out.style.display='block';out.textContent='Memory action fail: '+(e.message||e)} return null}
+}
+if(document.getElementById('evFreq'))document.getElementById('evFreq').onclick=()=>evolveAction('frequent');
+if(document.getElementById('evLessons'))document.getElementById('evLessons').onclick=()=>evolveAction('lessons');
+if(document.getElementById('evForgetTasks'))document.getElementById('evForgetTasks').onclick=()=>evolveAction('forget_tasks');
+if(document.getElementById('evForgetLessons'))document.getElementById('evForgetLessons').onclick=()=>evolveAction('forget_lessons');
+if(document.getElementById('evClean'))document.getElementById('evClean').onclick=()=>evolveAction('clean');
 function renderAll(){
  if(!DATA)return;const d=DATA;
  document.getElementById('sub').textContent=`Deep v${d.version} · personal agent of ${(d.owner||{}).name||'Deepanshu Sharma'} · ${d.time}`+(d.trust&&d.trust.paused?' · PAUSED':'');
  document.getElementById('autologin').textContent='Auto-login: '+((d.owner||{}).name||'Deepanshu Sharma');
  document.getElementById('upd').textContent='updated '+new Date().toLocaleTimeString();
- renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderResearchSchedules();renderBrain();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
+ renderCards();renderResume();renderDeskflow();renderOverview();renderAz();renderCommand();renderToday();renderResearchSchedules();renderBrain();renderEvolve();renderMissions();renderExtras();fillTypeFilter();renderTasks();renderVoice();renderAudit();renderMemory();renderSources();renderForms();renderWorkflows();renderProviders();renderPrivacy();renderFeatures();renderSettings();renderPhone();renderAgent();renderHistory();renderConnectors();
 }
 function renderConnectors(){const b=document.getElementById('connBox');if(!b)return;const m=DATA.mcp_client||{},cs=DATA.connectors||[];const srv=m.servers||[];b.innerHTML=`<div class=\"muted small\">MCP client: ${m.enabled?'<span class=\"pill done\">on</span>':'<span class=\"pill warn\">off</span>'} · external servers: ${srv.length?srv.map(x=>'<code>'+esc(x)+'</code>').join(' '):'koi nahi — <code>Vani/mcp_servers.json</code> me add karo'}</div>`+`<div class=\"muted small\" style=\"margin-top:4px\">Connectors: ${cs.length?cs.map(c=>'<span class=\"pill '+(c.configured?'done':'')+'\">'+esc(c.label||c.id)+'</span>').join(' '):'—'}</div>`+`<div class=\"muted tiny\" style=\"margin-top:4px\">Env keys: SLACK_BOT_TOKEN · NOTION_TOKEN · GITHUB_TOKEN · VANI_TELEGRAM_TOKEN · MCP tools: deep_connector_list / deep_connector_call / deep_mcp_servers</div>`;}
 function renderHistory(){const b=document.getElementById('histBox');if(!b)return;const h=DATA.computer_history||{};const apps=(h.apps||[]).map(a=>`<span class="pill">${esc(a.app)} · ${esc(a.count)}</span>`).join(' ');const items=(h.items||[]).slice(0,10).map(it=>{let tm='';try{tm=new Date(it.ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(e){}return `<div class="task">${esc(tm)} · <b>${esc(it.app||'—')}</b>${it.title?' — '+esc(it.title):''}</div>`}).join('');b.innerHTML=(h.total?`<div style="margin-bottom:6px">${apps}</div>${items}`:'Abhi koi Computer History nahi — collector background me foreground windows record karta hai (private/incognito/password windows skip hote hain).')+`<div class="muted tiny" style="margin-top:6px">Local SQLite only · collector: ${h.collector?'on':'off'} · MCP tool: <code>deep_computer_history</code></div>`;}
@@ -3040,6 +3079,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "goal chahiye."})
             res = _brain.run_team(goal, context=str(body.get("context") or ""))
             return self._send(200 if res.get("ok") else 502, res)
+        if path == "/api/portal/evolve":  # 0.52.0 self-improving memory actions (frequent / lessons / forget / clean)
+            from . import evolve as _evolve
+            action = str(body.get("action") or "report").strip().lower()
+            res = _evolve.run_action(action, body.get("arg"))
+            ms = round((time.time() - t0) * 1000, 1)
+            try:
+                dashboard.record_event("evolve", action, str(res.get("message") or "")[:160],
+                                       status="ok" if res.get("ok") else "failed", duration_ms=ms)
+            except Exception:
+                pass
+            return self._send(200 if res.get("ok") else 400, res)
         if path == "/api/portal/phone-devices":
             from . import devices as _dev
             action = str(body.get("action") or "list").strip().lower()
@@ -3627,6 +3677,12 @@ class _Handler(BaseHTTPRequestHandler):
             if not jpg:
                 return self._send(204, b"", "image/jpeg", extra=hdr)
             return self._send(200, jpg, "image/jpeg", extra=hdr)
+        if u.path == "/api/portal/evolve":  # 0.52.0 self-improving memory snapshot
+            try:
+                from . import evolve as _evolve
+                return self._send(200, {"ok": True, **_evolve.snapshot()}, extra=self._cookie())
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"})
         if u.path == "/api/portal/briefing":
             try:
                 from . import briefing

@@ -626,6 +626,43 @@ def _parse_dashboard(t: str):
     return None
 
 
+# ---------------- 0.52.0 self-improving memory (evolve) ----------------
+def _parse_evolve(t: str):
+    """Frequent commands, mistake lessons, memory hygiene commands."""
+    if re.fullmatch(r"(?:show|list|what are|what's)?\s*(?:my |the )?(?:frequently asked(?: things| questions| commands)?|"
+                    r"frequent(?:ly)? (?:asked )?(?:commands|requests|things)|most asked(?: things| commands| questions)?|"
+                    r"top commands|what do i ask(?: often| most| the most)?|frequently asked|frequent commands|frequent)",
+                    t, re.I):
+        return "evolve", ("frequent", None)
+    if re.fullmatch(r"(?:what )?(?:mistakes|lessons)(?: (?:have|did|do) (?:you|deep) (?:learned|learnt|learn|made|make))?|"
+                    r"(?:show|list) (?:me )?(?:your )?(?:lessons|mistakes)(?: learned)?|"
+                    r"what (?:have|did) you (?:learned|learnt) from (?:your |my )?(?:mistakes|errors|failures)|"
+                    r"(?:galtiyan|galtiyon) (?:se )?kya seekha|kya seekha (?:galtiyon se|mistakes se)", t, re.I):
+        return "evolve", ("lessons", None)
+    if re.fullmatch(r"(?:memory|learning|self.?improvement|evolution|evolve) (?:report|status|summary)|"
+                    r"what have you learned from my tasks|what have you learned so far|"
+                    r"tumne (?:mujhse|mere tasks se) kya seekha|memory learning report", t, re.I):
+        return "evolve", ("report", None)
+    if re.fullmatch(r"(?:forget|clear|delete|remove|purge|clean) (?:my |the |all )?(?:old |purane |purani )?(?:task|tasks) "
+                    r"(?:history|memory|memories|docs|records)|"
+                    r"(?:forget|clear|delete|remove|purge) (?:old |all )?(?:task|tasks) ?(?:memory|memories|history)|"
+                    r"(?:forget|clear|delete|remove) (?:my |the |all )?old (?:task )?(?:memories|memory|history)|"
+                    r"purane (?:tasks?|kaam) (?:bhool|bhula|bhool jao|bhool do|delete|clear|hata do)|"
+                    r"purani task memory (?:bhool jao|delete karo|clear karo|hata do)", t, re.I):
+        return "evolve", ("forget_tasks", None)
+    if re.fullmatch(r"(?:forget|clear|delete|remove|reset) (?:my |the |all )?(?:mistake )?(?:lessons|mistakes)(?: memory)?|"
+                    r"(?:lessons|mistakes) (?:clear|reset|bhool jao|delete) (?:karo|kar do)?", t, re.I):
+        return "evolve", ("forget_lessons", None)
+    if re.fullmatch(r"(?:forget|clear|delete|remove|reset) (?:my |the |all )?(?:frequent|frequently asked)(?: (?:commands|things|requests|questions))?|"
+                    r"frequent (?:commands|things)? (?:clear|reset|delete|forget) (?:karo|kar do)?", t, re.I):
+        return "evolve", ("forget_frequent", None)
+    if re.fullmatch(r"(?:clean|prune|tidy) (?:up )?(?:old )?(?:memory|memories|learnings?|lessons|frequent|evolve)|memory clean(?:up)?|evolve clean", t, re.I):
+        return "evolve", ("clean", None)
+    if re.fullmatch(r"(?:forget|clear|reset) (?:all )?(?:your )?(?:learned|learning|self.?improvement|lessons and frequent)(?: memory| stuff)?|evolve reset|self.?improvement reset", t, re.I):
+        return "evolve", ("forget_all", None)
+    return None
+
+
 # ---------------- personal memory vault ----------------
 def _parse_vault(t: str):
     m = re.fullmatch(r"(?:remember|note|save)(?: down)?(?: that)? (.+?) (?:is|are|was|=|:) (.+)", t, re.I)
@@ -837,6 +874,9 @@ def parse(text):
     dash_plan = _parse_dashboard(t)
     if dash_plan:
         return dash_plan
+    evolve_plan = _parse_evolve(t)
+    if evolve_plan:
+        return evolve_plan
     vault_plan = _parse_vault(t)
     if vault_plan:
         return vault_plan
@@ -1378,6 +1418,10 @@ def run(plan, agent):
         return selection.run(data, agent)
     if kind == "vault":
         return _run_vault(data, agent)
+    if kind == "evolve":
+        from . import evolve as _evolve
+        res = _evolve.run_action(data[0], data[1] if len(data) > 1 else None)
+        return res.get("message") or ("Done." if res.get("ok") else f"Memory action failed: {res.get('error', '')}")
     if kind == "files":
         from . import undo as undo_mod
         action, a, b = data

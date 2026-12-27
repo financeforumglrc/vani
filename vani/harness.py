@@ -72,7 +72,14 @@ def recall(s: Job) -> Job:
     hint, hits = "", 0
     try:
         from . import vector_memory
-        jobs, from_cache = vector_memory.search_jobs(s["command"])
+        # 0.52.0: old jobs are recalled only on a strong match; a loose match needs an explicit past reference
+        # ("last time", "pichhle"…) — otherwise every big job dragged old task summaries into the prompt.
+        try:
+            from . import evolve as _evolve
+            past = _evolve.asks_past(s.get("command", ""))
+        except Exception:
+            past = False
+        jobs, from_cache = vector_memory.search_jobs(s["command"], min_score=(0.45 if past else 0.72))
         if jobs:
             hits = len(jobs)
             hint = "[cached: similar earlier jobs and how they ended] " + " | ".join(
@@ -104,7 +111,14 @@ def act_with(agent):
         agent._harness_acted = True
         try:
             answer = agent.run(s["command"], hint=s.get("hint", ""))
-            return {"answer": answer, "error": "", "tries": tries,
+            tools, failed = [], []
+            try:  # 0.52.0: what worked / what failed goes to the self-improving memory (lessons + frequent)
+                tools = [str(t.get("name")) for t in (getattr(agent, "tools_used", []) or [])
+                         if isinstance(t, dict) and t.get("name")][:12]
+                failed = [str(f)[:140] for f in (getattr(agent, "_failed", []) or [])][:6]
+            except Exception:
+                pass
+            return {"answer": answer, "error": "", "tries": tries, "failed": failed, "tools": tools,
                     "cached_tokens": getattr(agent, "cached_tokens", 0)}
         except Exception as e:  # the loop itself crashed (network, a bug): worth one more go
             print(f"[harness] act crashed (try {tries}): {type(e).__name__}: {e}")
@@ -151,6 +165,12 @@ def remember(s: Job) -> Job:
             vector_memory.add_job(s["command"], s.get("answer", ""))
         except Exception as e:
             print(f"[harness] pinecone: {e}")
+    try:  # 0.52.0: every finished job feeds the local self-improving memory (frequent counts, verified answers, lessons)
+        from . import evolve as _evolve
+        _evolve.record_job(s["command"], s.get("answer", ""), s.get("outcome", ""),
+                           failed=s.get("failed") or [], tools=s.get("tools") or [], site=s.get("site") or "")
+    except Exception as e:
+        print(f"[harness] evolve: {e}")
     _span(metadata=rec)
     print(f"[harness] job {s['id']}: {rec['outcome']} in {secs}s, ${cost}, cache hits {rec['cache_hits']}, "
           f"cached tokens {rec['cached_tokens']}")
@@ -215,11 +235,12 @@ def is_big(command: str) -> bool:
     return len(first.split()) > 14 or bool(_BIG.search(first))
 
 
-def _remember_quick(command: str, answer: str, started: float, spent_before: float) -> None:
-    """A quick command still lands in Firestore, in the background, so it never slows the answer."""
+def _remember_quick(command: str, answer: str, started: float, spent_before: float, failed=None, tools=None,
+                    site: str = "") -> None:
+    """A quick command still lands in Firestore + the local self-improving memory, in the background."""
     import threading
     s: Job = {"id": uuid.uuid4().hex[:8], "command": command, "answer": answer, "started": started,
-              "spent_before": spent_before}
+              "spent_before": spent_before, "failed": list(failed or []), "tools": list(tools or []), "site": site or ""}
     s.update(verify(s))
     threading.Thread(target=remember, args=(s,), daemon=True, name="remember-quick").start()
 
@@ -230,7 +251,10 @@ def run(agent, command: str) -> str:
         started, before = time.time(), _spent()
         answer = agent.run(command)  # the agent loop still checks the budget before every AI call
         try:
-            _remember_quick(command, answer, started, before)
+            _failed = [str(f)[:140] for f in (getattr(agent, "_failed", []) or [])][:6]
+            _tools = [str(t.get("name")) for t in (getattr(agent, "tools_used", []) or [])
+                      if isinstance(t, dict) and t.get("name")][:12]
+            _remember_quick(command, answer, started, before, _failed, _tools)
         except Exception as e:
             print(f"[harness] quick remember: {e}")
         return answer

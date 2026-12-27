@@ -888,18 +888,27 @@ def _tokens(query: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9\u0900-\u097f]{2,}", (query or "").lower()) if w not in _STOP][:12]
 
 
-def search(query: str, limit: int = 6) -> list[dict]:
+def search(query: str, limit: int = 6, exclude_kinds: tuple = ()) -> list[dict]:
+    """0.52.0: `exclude_kinds` keeps live-ingested 'task' docs out of automatic retrieval (old-task bleed);
+    explicit brain searches (search_brain tool / dashboard) still see everything."""
     toks = _tokens(query)
     if not toks:
         return []
     match = " OR ".join('"' + t.replace('"', '""') + '"' for t in toks)
     con = _connect()
     try:
-        rows = con.execute(
-            "SELECT d.path, d.title, d.kind, d.source, d.mtime, d.text, "
-            "snippet(docs_fts, 2, '[', ']', '...', 18) AS snip, bm25(docs_fts, 0.0, 5.0, 1.0) AS score "
-            "FROM docs_fts JOIN docs d ON d.path = docs_fts.path "
-            "WHERE docs_fts MATCH ? ORDER BY score LIMIT ?", (match, max(1, min(limit * 3, 30)))).fetchall()
+        sql = ("SELECT d.path, d.title, d.kind, d.source, d.mtime, d.text, "
+               "snippet(docs_fts, 2, '[', ']', '...', 18) AS snip, bm25(docs_fts, 0.0, 5.0, 1.0) AS score "
+               "FROM docs_fts JOIN docs d ON d.path = docs_fts.path "
+               "WHERE docs_fts MATCH ?")
+        params: list = [match]
+        excl = [str(k) for k in (exclude_kinds or ()) if str(k)]
+        if excl:
+            sql += " AND d.kind NOT IN (" + ",".join("?" * len(excl)) + ")"
+            params += excl
+        sql += " ORDER BY score LIMIT ?"
+        params.append(max(1, min(limit * 3, 30)))
+        rows = con.execute(sql, tuple(params)).fetchall()
     except sqlite3.OperationalError:
         return []
     finally:
@@ -922,6 +931,42 @@ def search(query: str, limit: int = 6) -> list[dict]:
     return out[:limit]
 
 
+def count_kind(kind: str) -> int:
+    """How many indexed docs have this kind (e.g. 'task' = live-ingested finished tasks)."""
+    con = _connect()
+    try:
+        return int(con.execute("SELECT COUNT(*) FROM docs WHERE kind=?", (str(kind or ""),)).fetchone()[0] or 0)
+    except sqlite3.Error:
+        return 0
+    finally:
+        con.close()
+
+
+def purge_kind(kind: str, keep_newest: int | None = None) -> int:
+    """Delete docs of one kind (and their FTS rows). keep_newest=N keeps the N newest (by mtime) and drops older."""
+    con = _connect()
+    try:
+        rows = con.execute("SELECT path FROM docs WHERE kind=? ORDER BY COALESCE(mtime, 0) DESC, indexed_at DESC",
+                           (str(kind or ""),)).fetchall()
+        paths = [r[0] for r in rows]
+        if keep_newest is not None:
+            paths = paths[max(0, int(keep_newest)):]
+        if not paths:
+            return 0
+        for i in range(0, len(paths), 50):
+            chunk = paths[i:i + 50]
+            q = ",".join("?" * len(chunk))
+            con.execute(f"DELETE FROM docs_fts WHERE path IN ({q})", chunk)
+            con.execute(f"DELETE FROM docs WHERE path IN ({q})", chunk)
+        con.commit()
+        return len(paths)
+    except sqlite3.Error as e:
+        print(f"[brain] purge_kind: {e}")
+        return 0
+    finally:
+        con.close()
+
+
 def format_results(query: str, results: list[dict]) -> str:
     if not results:
         return (f"I couldn't find anything about '{query}' in your second brain. "
@@ -939,9 +984,18 @@ def format_results(query: str, results: list[dict]) -> str:
 
 
 def search_context(query: str, limit: int = 3, max_chars: int = 900) -> str:
-    """Compact local retrieval block for agents: indexed PDFs/sources/memories first, no web or model search."""
+    """Compact local retrieval block for agents: indexed PDFs/sources/memories first, no web or model search.
+    0.52.0: live-ingested 'task' docs are hidden from automatic hints unless the query asks about the past
+    ('last time', 'pichhle'…) — old tasks stay searchable but no longer bleed into fresh commands."""
     try:
-        results = search(query, limit=limit)
+        exclude: tuple = ("task",)
+        try:
+            from . import evolve as _evolve
+            if _evolve.asks_past(query):
+                exclude = ()
+        except Exception:
+            pass
+        results = search(query, limit=limit, exclude_kinds=exclude)
     except Exception:
         return ""
     if not results:

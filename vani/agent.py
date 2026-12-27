@@ -731,6 +731,13 @@ class Agent:
                              "no web search needed]\n" + _brain)
         except Exception as e:
             print(f"[brain] context: {e}")
+        try:  # 0.52.0 self-improving memory: lessons from past mistakes + frequently asked requests (local, bounded)
+            from . import evolve as _evolve
+            _learned = _evolve.learned_hint(command)
+            if _learned:
+                hint += "\n" + _learned
+        except Exception as e:
+            print(f"[evolve] hint: {e}")
         try:  # cloud privacy control: hide blocked personal categories before the hint reaches the AI model
             from . import privacy as _privacy
             hint = _privacy.redact(hint)
@@ -772,7 +779,14 @@ class Agent:
             self.resume_state = None
         else:
             base_step = 0
-            messages = [{"role": "system", "content": system}, *self.history[-4:],
+            # 0.52.0: old tasks must not bleed into a fresh task. Earlier command/answer pairs go to the model only
+            # for follow-ups (30 min) or a very recent pair (5 min) — see evolve.history_messages.
+            try:
+                from . import evolve as _evolve
+                _hist = _evolve.history_messages(self.history, command)
+            except Exception:
+                _hist = []
+            messages = [{"role": "system", "content": system}, *_hist,
                         {"role": "user", "content": command + hint}]
         self._messages = messages  # load_desktop_tools upgrades the system prompt in place
         self.tools_used, self.steps_run, self.last_error = [], 0, ""
@@ -943,7 +957,15 @@ class Agent:
         _final_status = ("timeout" if timed_out else
                          ("stopped" if (self.stop_event.is_set() or str(answer).strip() == "Stopped.") else "done"))
         _checkpoint(step, _final_status, answer)
-        self.history += [{"role": "user", "content": command}, {"role": "assistant", "content": answer}]
+        # 0.52.0: timestamped, bounded shared history (12 recent pairs). The next task only sees the last pair
+        # when it is a follow-up or very recent (evolve.history_messages) — old tasks are never replayed blindly.
+        _now = time.time()
+        self.history += [{"role": "user", "content": command, "ts": _now},
+                         {"role": "assistant", "content": answer, "ts": time.time()}]
+        try:
+            del self.history[:-24]
+        except Exception:
+            pass
         return answer
 
     def _learn_last_js(self, answer: str) -> None:

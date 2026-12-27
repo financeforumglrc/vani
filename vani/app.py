@@ -1276,6 +1276,14 @@ class Worker(threading.Thread):
                 print(f"[migrations] applied: {', '.join(applied)}")
         except Exception as e:
             print(f"[migrations] {e}")
+        try:  # 0.52.0 self-improving memory: prune stale entries + backfill frequent/lessons from past tasks once
+            from . import evolve as _evolve
+            _added = _evolve.startup()
+            _snap = _evolve.snapshot()
+            print(f"[evolve] memory ready: {_evolve.stats_line()} · frequent {len(_snap.get('top_frequent') or [])} top · "
+                  f"task docs {_snap.get('task_docs', 0)}" + (f" (backfilled {_added} past tasks)" if _added else ""))
+        except Exception as e:
+            print(f"[evolve] startup: {type(e).__name__}: {str(e)[:100]}")
         try:
             if features.on("phone_companion"):
                 from . import phone
@@ -2059,7 +2067,7 @@ class Worker(threading.Thread):
             self._reply(local[1])
             return
         if local and local[0] in ("sites", "search", "launch", "answer", "transfer", "game", "selection",
-                                  "watch", "workflow", "study", "vault", "brain", "dashboard", "files",
+                                  "watch", "workflow", "study", "vault", "evolve", "brain", "dashboard", "files",
                                   "plugins", "plugin", "dictate", "window", "deepsettings", "mictest",
                                   "draw", "play", "session", "budget"):
             # local jobs are already routed exactly: start them in parallel without a router call

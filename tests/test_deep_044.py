@@ -421,7 +421,7 @@ def test_deskflow_portal_api_and_card(monkeypatch, tmp_path, env_sandbox):
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["portal"] == "portal-v35" and data["deskflow"]["enabled"] is True
+        assert st == 200 and data["portal"] == "portal-v36" and data["deskflow"]["enabled"] is True
         for k in ("active", "flows", "uploads", "budget"):
             assert k in data["deskflow"]
         # draft preview through API never runs anything until focused Run approval
@@ -580,8 +580,8 @@ def test_fast_voice_config_base_multilingual_auto_language(env_sandbox, monkeypa
 def test_version_040_release_feature_and_integration_markers(env_sandbox, monkeypatch):
     import vani
     from vani import config, providers
-    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
-    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.55.0" and providers.VERSION == "0.55.0"
+    assert '#define AppVersion "0.55.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25" and meta["size"] == 517419
     assert "desktop_upgrade" in features.BY_ID and features.BY_ID["desktop_upgrade"].env == "VANI_DESKTOP_UPGRADE"
@@ -594,7 +594,7 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
                    "quiet: bool = False"):
         assert marker in app_src, marker
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v35", "deep-portal-v35", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
+    for marker in ("portal-v36", "deep-portal-v36", "def _deskflow_snapshot", 'path == "/api/portal/deskflow"',
                    'id="dfCard"', 'id="dfTranscript"', 'id="dfRun"', "renderDeskflow()", "Allow once"):
         assert marker in live_src, marker
     env = dict(os.environ)
@@ -603,6 +603,6 @@ def test_version_040_release_feature_and_integration_markers(env_sandbox, monkey
     env["PYTHON_DOTENV_DISABLED"] = "1"
     monkeypatch.delenv("VANI_LANGUAGE", raising=False)
     cfg = config.load_config()
-    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.54.0 fast path
+    assert cfg.whisper_model == "small" and cfg.language is None  # multilingual auto-detect default in 0.55.0 fast path
     assert config.load_config is not None
     assert ".env.example" and "VANI_DESKTOP_UPGRADE=true" in Path(".env.example").read_text(encoding="utf-8")

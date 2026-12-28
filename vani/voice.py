@@ -347,7 +347,7 @@ class Mouth:
                     return
             if self.engine == "natural" and self.profile == profile:
                 try:
-                    warm_model()
+                    warm_model(profile)
                 except Exception as exc:
                     self.on_error(f"Voice pack unavailable ({type(exc).__name__}). Check the first download.")
             return
@@ -472,7 +472,7 @@ class Mouth:
                 if self.engine == "natural" or (force and self.engine == "off" and self.greeting_engine == "natural"):
                     from .natural_voice import play
                     try:
-                        play(self.profile, text, self._stop, self.speaking, self._cache)
+                        play(self.profile, text, self._stop, self.speaking, self._cache, getattr(done, "timing", None))
                     except Exception as exc:
                         self.on_error(f"Natural voice unavailable ({type(exc).__name__}). Check the voice pack or output device.")
                     continue
@@ -507,12 +507,13 @@ class Mouth:
                     self.quiet_since = time.time()
                 done.set()
 
-    def say(self, text: str, block: bool = False, force: bool = False) -> None:
+    def say(self, text: str, block: bool = False, force: bool = False, *, timing=None) -> None:
         """Queue text. force=True speaks even when the normal reply voice is off (startup greeting)."""
         t = speech_text(text)
         if not t:
             return
         done = threading.Event()
+        done.timing = timing
         self._q.put((t, done, bool(force)))
         if block:
             done.wait()

@@ -48,9 +48,9 @@ def iso(env_sandbox, monkeypatch):
 
 
 def test_version_0343_and_apk_0303_metadata():
-    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.54.0"
-    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.55.0" and providers.VERSION == "0.55.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.55.0"
+    assert '#define AppVersion "0.55.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     apk = Path("assets/DeepPhone.apk")
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and meta["versionCode"] == "25"

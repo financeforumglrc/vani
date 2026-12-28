@@ -24,14 +24,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import features, natural_voice
+from . import features, natural_voice, fast_voice
 from .vault import data_dir
 
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
 
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v35"}
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v36"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -168,7 +168,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v35';
+const CACHE = 'deep-portal-v36';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -230,12 +230,13 @@ _HOTKEY_ENVS: dict[str, tuple[str, str]] = {
 }
 _SETTINGS_BOOLS: dict[str, str] = {
     "orb_visible": "VANI_ORB_VISIBLE", "startup_greeting": "VANI_STARTUP_GREETING",
+    "fast_voice": "VANI_FAST_VOICE",
     "greeting_speak": "VANI_GREETING_SPEAK", "live_screen": "VANI_LIVE_SCREEN", "speak": "VANI_SPEAK",
     "double_esc": "VANI_DOUBLE_ESC",
 }
 _RESTART_ENVS: set[str] = {
     "VANI_PROVIDER", "VANI_BASE_URL", "VANI_FALLBACK", "VANI_FALLBACK_ORDER", "VANI_LISTEN", "VANI_TALK",
-    "VANI_VOICE", "VANI_NATURAL_VOICE", "VANI_VOICE_STYLE",
+    "VANI_FAST_VOICE", "VANI_VOICE", "VANI_NATURAL_VOICE", "VANI_VOICE_STYLE",
     "VANI_MIC_DEVICE", "VANI_MIC_SENSITIVITY", "VANI_WAKE_MODEL", "GEMINI_VOICE", "VANI_ACTION_SPEED",
     "VANI_WHISPER_MODEL", "VANI_UI_LANG",
 } | {v[0] for v in _HOTKEY_ENVS.values()}
@@ -381,6 +382,7 @@ def _settings_snapshot() -> dict:
         "smart_model": env("VANI_SMART_MODEL") or "",
         "daily_budget": _env_num("VANI_DAILY_BUDGET", 0.0),
         "hourly_budget": _env_num("VANI_HOURLY_BUDGET", 0.0),
+        "fast_voice": fast_voice.enabled(),
         "voice_engine": (env("VANI_VOICE") or "gemini").lower(),
         "voice_profile": (env("VANI_NATURAL_VOICE") or natural_voice.DEFAULT).lower(),
         "voice_engines": [{"value": k, "label": v} for k, v in natural_voice.ENGINES.items()],
@@ -881,7 +883,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v35"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v36"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1208,6 +1210,7 @@ def portal_snapshot(days: int = 14) -> dict:
     try:
         from . import listener as _listener
         out["mic"] = _listener.mic_status()
+        out["quick_voice_timing"] = fast_voice.timing()
     except Exception:
         out["mic"] = {"state": "unknown"}
     try:  # 0.21.0 safety review mode + recent metadata-only journal rows
@@ -1535,6 +1538,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
 
 <div class="tab" id="tab-voice">
  <section><h2>Live voice — transcripts, latency, cost & audit</h2>
+  <div id="quickVoiceTiming" class="muted small" style="margin-bottom:12px"></div>
   <div id="voiceStats" class="cards" style="margin-bottom:10px"></div>
   <div class="row" style="margin-bottom:8px"><select id="voiceSession"><option value="">All sessions</option></select><button class="btn gray small" id="voiceRefresh">Refresh</button><span class="muted small">Saved locally in deep.db; each assistant turn is also added to the Audit log (kind: voice).</span></div>
   <div class="row" style="margin:8px 0;padding:8px;border:1px solid #22314f;border-radius:12px"><span class="pill" id="vpState">Voice print: checking…</span><button class="btn gray small" id="vpEnroll">Enroll my voice (4s)</button><button class="btn red small" id="vpClear">Clear</button><span class="muted small">Owner voice print on hone par wake sirf aapki awaaz par hota hai (local only).</span></div>
@@ -1727,7 +1731,7 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
    <label class="muted small">Reply voice engine<select id="stVoiceEngine" style="width:100%"></select></label>
    <label class="muted small">Natural voice<select id="stVoiceProfile" style="width:100%"></select></label>
    <div class="row" style="align-self:end"><button type="button" class="btn gray" id="stVoicePreview">Preview</button><button type="button" class="btn" id="stVoiceUse">Use voice</button></div>
-   <div style="grid-column:1/-1"><div class="muted small">Natural voices run on this PC. First use downloads a 121 MB pack. Choose Hybrid or Local for spoken replies. Gemini Live uses its own voice.</div><div id="voiceMsg" role="status"></div><audio hidden controls id="voicePlayer" style="width:100%;max-width:420px"></audio></div>
+   <div style="grid-column:1/-1"><label class="small"><input type="checkbox" id="stFastVoice"> Fast local speech · lighter voices and early answers (save and restart)</label><div class="muted small">Fast uses language-specific voices (~170 MB for one gender with English questions). Standard uses the 121 MB Kokoro pack. Choose Hybrid or Local for spoken replies. Gemini Live uses its own voice.</div><div id="voiceMsg" role="status"></div><audio hidden controls id="voicePlayer" style="width:100%;max-width:420px"></audio></div>
    <label class="muted small">Gemini voice<select id="stVoice" style="width:100%"></select></label>
    <label class="muted small">Gemini tone / accent<input id="stVoiceStyle" placeholder="e.g. warm friendly Indian English"></label>
    <label class="muted small">Follow-up silence (s)<input id="stFollowup" type="number" min="0" max="60" step="0.5"></label>
@@ -1975,6 +1979,10 @@ function renderCommand(){
 }
 function renderVoice(){
  const vs=DATA.voice_stats||{}, turns=DATA.voice_turns||[];
+ const qt=DATA.quick_voice_timing||{};
+ document.getElementById('quickVoiceTiming').textContent=qt.first_audio_ms!=null?
+  'Last local question · '+fmtMs(qt.first_audio_ms)+' estimated speech end to first audio · '+fmtMs(qt.recognition_ms)+' to recognize · '+fmtMs(qt.device_ms)+' output buffer · '+new Date(qt.at*1000).toLocaleTimeString():
+  'Fast local speech · Ask “Hey Deep, what time is it?” to measure the first reply audio.';
  document.getElementById('voiceStats').innerHTML=[['Voice turns',vs.turns||0,'stored locally'],['Sessions',vs.sessions||0,'recent history'],['Avg reply latency',fmtMs(vs.avg_latency_ms||0),'speech end → reply complete'],['Voice cost','$'+Number(vs.cost_usd||0).toFixed(4),'Gemini Live accounting']].map(([k,v,s])=>`<div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="muted small">${esc(s)}</div></div>`).join('');
  const sel=document.getElementById('voiceSession');
  sel.innerHTML='<option value="">All sessions</option>'+(vs.recent_sessions||[]).map(s=>`<option value="${esc(s.session_id)}">${esc(s.start||'')} · ${s.turns} turns</option>`).join('');
@@ -2189,6 +2197,7 @@ function renderSettings(){
  stOptions('stListen',opts.listen,s.listen);stOptions('stMicSens',opts.mic_sensitivity,s.mic_sensitivity);stOptions('stWake',opts.wake_models,s.wake_model);stOptions('stReplyLang',opts.reply_languages,s.reply_language);stOptions('stUiLang',opts.ui_languages,s.ui_lang);stOptions('stSpeed',opts.action_speeds,s.action_speed);
  const mic=document.getElementById('stMic');mic.innerHTML='<option value="">System default microphone</option>'+(s.mic_devices||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');if((s.mic_device||'')&&![...mic.options].some(o=>o.value===s.mic_device))mic.insertAdjacentHTML('beforeend',`<option value="${esc(s.mic_device)}">${esc(s.mic_device)} (saved)</option>`);mic.value=s.mic_device||'';
  if(!voiceEditing){
+  stCheck('stFastVoice',!!s.fast_voice);
   stOptions('stVoiceEngine',s.voice_engines,s.voice_engine);
   stOptions('stVoiceProfile',s.voice_profiles,s.voice_profile);
  }
@@ -2611,6 +2620,7 @@ function stopPreview(){
  player.removeAttribute('src');msg('voiceMsg','',true);
 }
 voiceEngine.onchange=()=>{voiceEditing=true};
+document.getElementById('stFastVoice').onchange=()=>{voiceEditing=true};
 voiceProfile.onchange=()=>{voiceEditing=true;stopPreview();voiceEngine.value='natural'};
 previewButton.onclick=async()=>{
  stopPreview();const id=voicePreviewId;previewButton.disabled=true;
@@ -2637,7 +2647,7 @@ document.getElementById('stSave').onclick=async()=>{
  const keys={},models={};document.querySelectorAll('[data-st-key]').forEach(el=>{if(el.value.trim())keys[el.dataset.stKey]=el.value.trim()});
  document.querySelectorAll('[data-st-model]').forEach(el=>{models[el.dataset.stModel]=el.value.trim()});
  const hotkeys={};['listen','stop','type','orb','quit','dashboard','appshot'].forEach(k=>{const el=document.getElementById('stHk-'+k);if(el&&el.value.trim())hotkeys[k]=el.value.trim()});
- const body={provider:document.getElementById('stProvider').value,models,keys,ultra:document.getElementById('stUltra').value,strong_model:document.getElementById('stStrongModel').value.trim(),smart_model:document.getElementById('stSmartModel').value.trim(),base_url:document.getElementById('stBaseUrl').value.trim(),fallback:document.getElementById('stFallback').checked,fallback_order:document.getElementById('stFallbackOrder').value.trim(),hotkeys,listen:document.getElementById('stListen').value,mic_device:document.getElementById('stMic').value,mic_sensitivity:document.getElementById('stMicSens').value,wake_model:document.getElementById('stWake').value,followup:Number(document.getElementById('stFollowup').value||10),reply_language:document.getElementById('stReplyLang').value,ui_lang:document.getElementById('stUiLang').value,custom_instructions:document.getElementById('stCustom').value,orb_visible:document.getElementById('stOrbVisible').checked,startup_greeting:document.getElementById('stStartupGreeting').checked,greeting_speak:document.getElementById('stGreetingSpeak').checked,live_screen:document.getElementById('stLiveScreen').checked,speak:document.getElementById('stSpeak').checked,double_esc:document.getElementById('stDoubleEsc').checked,action_speed:document.getElementById('stSpeed').value,daily_budget:Number(document.getElementById('stDailyBudget').value||0),hourly_budget:Number(document.getElementById('stHourlyBudget').value||0),voice_engine:voiceEngine.value,voice_profile:voiceProfile.value,voice:document.getElementById('stVoice').value,voice_style:document.getElementById('stVoiceStyle').value.trim(),whisper_model:document.getElementById('stWhisperModel').value.trim(),whisper_beam:Number(document.getElementById('stWhisperBeam').value||2),chrome_profile:document.getElementById('stChromeProfile').value.trim()};
+ const body={provider:document.getElementById('stProvider').value,models,keys,ultra:document.getElementById('stUltra').value,strong_model:document.getElementById('stStrongModel').value.trim(),smart_model:document.getElementById('stSmartModel').value.trim(),base_url:document.getElementById('stBaseUrl').value.trim(),fallback:document.getElementById('stFallback').checked,fallback_order:document.getElementById('stFallbackOrder').value.trim(),hotkeys,listen:document.getElementById('stListen').value,mic_device:document.getElementById('stMic').value,mic_sensitivity:document.getElementById('stMicSens').value,wake_model:document.getElementById('stWake').value,followup:Number(document.getElementById('stFollowup').value||10),reply_language:document.getElementById('stReplyLang').value,ui_lang:document.getElementById('stUiLang').value,custom_instructions:document.getElementById('stCustom').value,orb_visible:document.getElementById('stOrbVisible').checked,startup_greeting:document.getElementById('stStartupGreeting').checked,greeting_speak:document.getElementById('stGreetingSpeak').checked,live_screen:document.getElementById('stLiveScreen').checked,speak:document.getElementById('stSpeak').checked,double_esc:document.getElementById('stDoubleEsc').checked,action_speed:document.getElementById('stSpeed').value,daily_budget:Number(document.getElementById('stDailyBudget').value||0),hourly_budget:Number(document.getElementById('stHourlyBudget').value||0),fast_voice:document.getElementById('stFastVoice').checked,voice_engine:voiceEngine.value,voice_profile:voiceProfile.value,voice:document.getElementById('stVoice').value,voice_style:document.getElementById('stVoiceStyle').value.trim(),whisper_model:document.getElementById('stWhisperModel').value.trim(),whisper_beam:Number(document.getElementById('stWhisperBeam').value||2),chrome_profile:document.getElementById('stChromeProfile').value.trim()};
  try{const j=await jfetch('/api/portal/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});voiceEditing=false;const restart=j.restart_required?' Restart Deep dabao (hotkeys/AI/voice/budget apply karne ke liye).':'';msg('settingsMsg',(j.saved||[]).length?('Saved: '+j.saved.join(', ')+'.'+restart):'Koi change nahi tha.',true);document.querySelectorAll('[data-st-key]').forEach(el=>el.value='');await refresh()}catch(e){msg('settingsMsg',e.message,false)}
 };
 document.getElementById('stRestart').onclick=async()=>{if(!confirm('Restart Deep now? Dashboard 3-6 seconds ke liye disconnect hoga.'))return;try{const j=await jfetch('/api/portal/restart',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});msg('settingsMsg',j.message||'Restart shuru…',true);setTimeout(()=>{let n=0;const t=setInterval(async()=>{n++;try{const r=await fetch('/api/health');if(r.ok){clearInterval(t);location.reload()}else if(n>40)clearInterval(t)}catch(e){if(n>40)clearInterval(t)}},1000)},2500)}catch(e){msg('settingsMsg',e.message,false)}};

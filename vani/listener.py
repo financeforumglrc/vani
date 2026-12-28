@@ -170,6 +170,10 @@ class Listener(threading.Thread):
         # awake, speech is streamed straight into the live conversation (self.stream).
         self.draft_token = lambda: None
         self.on_draft = None
+        self.predictor = None
+        self.on_question = None
+        self.allow_question = lambda: True
+        self.last_voiced = 0.
         self.fast_sites = False  # opt in from the hybrid worker, only with a warm local model
         self._probe_lock = threading.Lock()
         self.last_silence = 0.
@@ -182,11 +186,15 @@ class Listener(threading.Thread):
         self._closed = False
 
     def _cb(self, indata, frames, t, status) -> None:
-        self._q.put(indata[:, 0].copy())
+        # PortAudio's ADC clock includes time spent waiting in the Windows input buffer.
+        age = max(0., min(.5, t.currentTime - t.inputBufferAdcTime - frames / RATE))
+        self._q.put((indata[:, 0].copy(), time.perf_counter() - age))
 
     def stop(self) -> None:
         """Ask the listener thread to finish cleanly (closes the microphone stream before interpreter exit)."""
         self._closed = True
+        if self.predictor is not None:
+            self.predictor.closed = True
         try:
             self._q.put_nowait(None)
         except Exception:
@@ -279,6 +287,8 @@ class Listener(threading.Thread):
         stream = None  # the conversation this sentence is streamed into
         mode = None  # "stream" (conversation) | "wake" (local wake word only) | "live" (cloud streaming text) | "local"
         last_alive = time.time()
+        fast = None
+        sealed = False
         while True:
             try:
                 block = self._q.get(timeout=3 if getattr(self, "_watchdog", False) else None)
@@ -288,6 +298,10 @@ class Listener(threading.Thread):
                 raise RuntimeError("the microphone stopped sending audio")
             if block is None:  # asked to stop (tests)
                 return
+            if isinstance(block, tuple):
+                block, block_end = block
+            else:
+                block_end = time.perf_counter()
             if time.time() - last_alive > 600:
                 last_alive = time.time()
                 print(f"[listen] alive {time.strftime('%H:%M:%S')}")
@@ -299,6 +313,12 @@ class Listener(threading.Thread):
                     print(f"[listen] meeting sink: {e}")
                 continue
             if self.muted():  # Deep is speaking: don't transcribe her own voice
+                if fast is not None:
+                    fast.reset()
+                    fast = None
+                if talking:
+                    self.last_silence = 0.
+                    self.on_speech(False)
                 if talking and session:
                     session.cancel()
                 if talking and stream is not None:
@@ -314,6 +334,8 @@ class Listener(threading.Thread):
                 except Exception:
                     pass
             loud = rms > threshold
+            if loud:
+                self.last_voiced = block_end
             if not talking:
                 floor = floor * 0.97 + min(rms, 0.05) * 0.03 if not loud else floor
                 floor = min(0.03, floor)
@@ -340,6 +362,12 @@ class Listener(threading.Thread):
                         session.send(_pcm16(np.concatenate(utter)))
                     else:
                         mode = "local"
+                    fast = None
+                    if (self.predictor is not None and self.predictor.ready and not self.paused
+                            and draft is None and mode in ("wake", "live", "local") and self.allow_question()):
+                        fast = self.predictor
+                        fast.begin(np.concatenate(utter), mode == "wake")
+                        sealed = False
                 continue
             utter.append(block)
             self.on_level(min(1.0, rms / (threshold * 4)))
@@ -348,23 +376,49 @@ class Listener(threading.Thread):
             if stream is not None:
                 stream.send_audio(_pcm16(block))
             silent_for = 0.0 if loud else silent_for + block_s
+            if fast is not None:
+                if len(utter) * block_s > 6:
+                    fast.reset()
+                    fast = None
+                elif sealed and loud:
+                    # Throw away the prediction. The continuation must be heard too.
+                    fast.begin(np.concatenate(utter), mode == "wake")
+                    sealed = False
+                elif not sealed:
+                    sealed = silent_for >= .12
+                    fast.feed(block, sealed)
             # Overlap the short local recognition pass with the normal silence
             # window. Any resumed speech invalidates it. No partial action is sent.
             if loud:
                 probe = None
             elif (mode == "live" and draft is None and self.fast_sites and .24 <= silent_for < .24 + block_s
+                  and (fast is None or not fast.match)
                   and len(utter) * block_s <= 4.0 and len(utter) * block_s - silent_for - len(pre) * block_s >= .25):
                 probe = self._start_probe(np.concatenate(utter))
             too_long = len(utter) * block_s > 30
             # Asleep waiting for the wake name: act sooner after the sentence (Ambient Voice 2.0).
             end_needed = min(self.end_silence, self.wake_end_silence) if mode == "wake" else self.end_silence
+            match = fast.match if fast is not None else None
+            if match and fast.turn == match[0] and self.allow_question():
+                end_needed = min(end_needed, .36)
+            else:
+                match = None
             if silent_for >= end_needed or too_long:
+                if fast is not None:
+                    fast.reset()
+                    fast = None
                 talking = False
                 self.last_silence = min(silent_for, end_needed)
                 self.on_speech(False)
                 audio = np.concatenate(utter)
                 speech_s = len(utter) * block_s - silent_for - len(pre) * block_s
-                if mode == "stream" and stream is not None:
+                if match and self.on_question and speech_s >= .35:
+                    if session:
+                        session.cancel()
+                    threading.Thread(target=self.on_question,
+                                     args=(match[1], mode == "wake", audio, self.last_voiced),
+                                     name="deep-answer", daemon=True).start()
+                elif mode == "stream" and stream is not None:
                     stream.speech_end()
                     stream = None
                 elif mode == "wake":

@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.54.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.55.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -150,6 +150,14 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.55.0 — Faster local speech (portal-v36)
+
+Choose Natural and enable **Fast local speech** in Settings. Use Hybrid or Local listening, enable Speak replies, then save and restart. Standard mode keeps the existing Kokoro profiles. Fast mode uses lighter [Piper voices](https://huggingface.co/rhasspy/piper-voices) through ONNX Runtime. The six choices adjust pace and pitch on two English and two Hindi speakers. Timbre changes with language. First use downloads verified voice packs (~64 MB each) and the [small Vosk English model](https://alphacephei.com/vosk/models) (~41 MB). The installed voice packs work locally. Cloud transcription and AI providers still follow your listening and provider settings.
+
+Try “Hey Deep, what time is it?”, “Hey Deep, what day is it?” or “Hey Deep, what is seventeen times nine?”. A local English recognizer works while you speak. It can start preparing audio for these read-only answers during the final pause. Continuing to speak invalidates the prediction. The shortcut cannot run tools or approve a plan. Windows output uses shared WASAPI when the same default endpoint is available.
+
+**Dashboard → Voice** shows the most recent local question's estimated delay from the last voiced microphone block to the first speech samples, including estimated output buffering. It excludes generic acknowledgements. It is not an acoustic measurement. The one-second target depends on the hardware and load. General conversation, Hindi recognition, AI answers and tasks requiring tools can take longer. Full Gemini Live uses its own voice.
 
 ## New in 0.54.0 — Six natural voices on Windows (portal-v35)
 

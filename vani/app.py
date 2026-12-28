@@ -21,7 +21,7 @@ from .artoverlay import ArtOverlay
 from .commandbar import CommandBar
 from .config import Config, load_config, make_browser, resolve_models, save_setting
 from .gamewindow import GameWindow
-from . import natural_voice
+from . import natural_voice, fast_voice
 from .gemini import VOICES, GeminiVoice, needs_english, to_english
 from .hotkeys import HotKeyThread
 from .overlay import StatusPill
@@ -403,6 +403,54 @@ class Worker(threading.Thread):
             self.talk.tell(text)
         elif opening:
             self.talk.tell("[The user just called you by name. Say only: Yes?]")
+
+    def _prepare_answer(self, text):
+        if self.remote_only or not self.speak or self.mouth.engine != "natural":
+            return
+        try:
+            natural_voice.render(self.mouth.profile, text)
+        except Exception:
+            pass  # Normal playback reports a missing pack.
+
+    def _question(self, text, asleep, audio, end):
+        """A prediction is only allowed to answer a closed, read-only local question."""
+        if self.remote_only or self.plan_token or self._asking or self.mouth.is_talking():
+            return
+        called, command = split_wake(text)
+        if asleep:
+            if not called:
+                return
+            from . import voiceprint
+            ok, _ = voiceprint.handle_wake(audio)
+            if not ok:
+                return
+        elif audio is not None and not called and self.listener.wake_local and time.time() >= self.follow_until:
+            return
+        command = command if called else text
+        answer = fast_voice.answer(command)
+        if not answer:
+            return
+        if self._draft or self.busy.is_set() or gamehub.HUB.is_active():
+            return
+        from . import voicegames
+        if voicegames.active() or not self.speak or self.mouth.engine != "natural":
+            return
+        if self._talking or self.remote_only or self.listener.last_voiced != end:
+            return
+        self.wake()
+        self._expect_until = time.time() + max(self.cfg.followup, 5)
+        self.bridge.heard.emit(command)
+        self._last_answer = answer
+        self.mouth.say(answer, timing=(end, time.perf_counter()))
+        self.bridge.answer.emit(answer)
+        self.bridge.done.emit()
+        try:
+            from . import dashboard, live
+            elapsed = time.perf_counter() - end
+            dashboard.record_task(command, elapsed, answer, status="done", source="local")
+            live.ingest_task(command, answer, "done", elapsed)
+        except Exception:
+            pass
 
     def _on_local_wake(self, text: str, audio=None) -> None:
         """0.50.0 hybrid listening (no live conversation): local Whisper only heard "Deep" while asleep.
@@ -2113,6 +2161,9 @@ class Worker(threading.Thread):
                 now = time.time()
                 # a sentence that clearly isn't finished ("can you open", "search for") gets more time
                 wait = self.PAUSE_S + (0.9 if UNFINISHED.search(self._draft.strip()) else 0.0)
+                if (fast_voice.enabled() and wait == self.PAUSE_S and
+                        re.match(r"^(?:what|when|where|why|how|who|which|tell me|कितन|क्या|कौन)", self._draft, re.I)):
+                    wait = .48
                 pending = getattr(getattr(self, "listener", None), "transcribing", None)
                 paused = not self._talking and not pending and now - self._last_sound >= wait
                 if paused or now - self._draft_started > 30:
@@ -2154,6 +2205,15 @@ class Worker(threading.Thread):
                     except Exception:
                         pass
                 return
+        if (fast_voice.enabled() and not self.busy.is_set() and getattr(self, "speak", False)
+                and getattr(getattr(self, "mouth", None), "engine", "") == "natural"
+                and getattr(self, "listener", None) is not None and not self.remote_only):
+            answer = fast_voice.answer(command)
+            if answer and not self._alias(command):
+                from . import voicegames
+                if not voicegames.active():
+                    self._question(command, False, None, self.listener.last_voiced)
+                    return
         profile = natural_voice.requested_profile(command)
         if profile:
             self.set_natural_voice(profile)
@@ -2361,6 +2421,14 @@ class Worker(threading.Thread):
                                      on_speech=self._on_speech, wake_whisper=wake_ears,
                                      device=getattr(self.cfg, "mic_device", None) or None,
                                      sensitivity=getattr(self.cfg, "mic_sensitivity", "normal") or "normal")
+            if fast_voice.enabled() and self.cfg.voice_engine == "natural" and not self.cfg.talk:
+                from . import voicegames
+                self.listener.allow_question = lambda: bool(
+                    not self.remote_only and not self.busy.is_set() and not self._asking and not self._draft
+                    and self.speak and self.mouth.engine == "natural" and not self.plan_token
+                    and not gamehub.HUB.is_active() and not voicegames.active())
+                self.listener.on_question = self._question
+                self.listener.predictor = fast_voice.Predictor(self._prepare_answer)
             self.listener.draft_token = lambda: self.plan_token
             self.listener.on_draft = self._draft_voice
             self.listener.on_level = self.bridge.level.emit
@@ -2789,6 +2857,10 @@ class Worker(threading.Thread):
                   agent: Agent | None = None, status: str | None = None, quiet: bool = False) -> None:
         """A job ended: the conversation says so in a sentence (or the answer is shown / spoken)."""
         elapsed = time.time() - started
+        spoken = (not quiet and getattr(self, "speak", False) and getattr(getattr(self, "cfg", None), "voice_engine", "") == "natural"
+                  and not (self.talk is not None and self.talk.is_open) and fast_voice.enabled())
+        if spoken:
+            self.mouth.say(answer)  # Overlap generation with local logging and phone notifications.
         try:  # 0.38.0: the task thread finalizes the crash-proof journal with this answer
             self._task_results[tid] = str(answer or "")[:4000]
         except Exception:
@@ -2826,7 +2898,7 @@ class Worker(threading.Thread):
         except Exception:
             pass
         activity.note(f"Job {tid} done ({elapsed:.0f} s): {answer}")
-        if quiet:
+        if quiet or spoken:
             # 0.40.0: plan previews / launches stay on screen only — no spoken acknowledgement
             try:
                 if answer:
@@ -2914,7 +2986,7 @@ class Worker(threading.Thread):
                 self.mouth.say(random.choice(ready))
         self.bridge.heard.emit(text)  # show it at once; replaced by the English version below
         command = text
-        if needs_english(text) and self.cfg.gemini_key:
+        if needs_english(text) and self.cfg.gemini_key and not (fast_voice.enabled() and self.cfg.voice_engine == "natural" and self.cfg.reply_language in ("hindi", "hinglish")):
             try:
                 english = to_english(self.cfg.gemini_key, self.cfg.translate_model, text)
                 command = f"{english}\n(spoken: {text})"

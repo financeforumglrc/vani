@@ -38,3 +38,4 @@ winocr
 qrcode
 # Local Hindi and English neural speech (model fetched on first selection)
 kokoro-onnx==0.7.0
+vosk==0.3.45

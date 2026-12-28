@@ -267,11 +267,11 @@ def test_hybrid_wiring_in_app_and_listening_modes(monkeypatch):
 def test_version_050_docs_and_markers():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.54.0"
-    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.55.0" and providers.VERSION == "0.55.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.55.0"
+    assert '#define AppVersion "0.55.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v35" in live_src and "deep-portal-v35" in live_src
+    assert "portal-v36" in live_src and "deep-portal-v36" in live_src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.54.0", "Fast Voice", "hybrid", "tts_prompt", "style words", "rate-limit"):
+    for marker in ("0.55.0", "Fast Voice", "hybrid", "tts_prompt", "style words", "rate-limit"):
         assert marker.lower() in readme.lower(), marker

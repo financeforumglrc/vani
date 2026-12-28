@@ -6,4 +6,4 @@ import os as _os
 # algebra, so cap BLAS at one thread BEFORE numpy is imported anywhere by the app.
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-__version__ = "0.54.0"
+__version__ = "0.55.0"

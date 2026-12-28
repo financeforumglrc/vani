@@ -8,6 +8,8 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import time
+from . import fast_voice
 import re
 import tempfile
 import threading
@@ -73,10 +75,10 @@ def requested_profile(text: str) -> str | None:
     return {"young": "young", "adult": "adult", "middle aged": "adult", "older": "older", "old": "older"}[age] + "_" + gender
 
 
-def _asset(folder: Path, name: str) -> Path:
+def _asset(folder: Path, name: str, *, source=None, check=None) -> Path:
     """Only open pinned model bytes. A failed/cancelled download cannot poison the next launch."""
     path = folder / name
-    size, digest = _FILES[name]
+    size, digest = check or _FILES[name]
     if path.is_file() and path.stat().st_size == size:
         with path.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() == digest:
@@ -87,7 +89,7 @@ def _asset(folder: Path, name: str) -> Path:
     staging = Path(tmp.name)
     try:
         h = hashlib.sha256()
-        with tmp, requests.get(_ROOT + name, stream=True, timeout=(6, 30)) as response:
+        with tmp, requests.get(source or _ROOT + name, stream=True, timeout=(6, 30)) as response:
             response.raise_for_status()
             for block in response.iter_content(256 * 1024):
                 if tmp.tell() + len(block) > size:
@@ -155,7 +157,7 @@ def _phonemes(tokenizer, text: str) -> str:
 def chunks(text: str):
     """Prefer complete short sentences, then clauses. Never cut a decimal or drop the tail."""
     text = " ".join(text.split())
-    limit = 64
+    limit = 28 if fast_voice.enabled() else 64
     while len(text) > limit:
         head = text[:limit + 1]
         breaks = [m.start() for m in re.finditer(r"(?<=[.!?।,;:])\s", head)]
@@ -164,7 +166,7 @@ def chunks(text: str):
             cut = limit
         yield text[:cut]
         text = text[cut:].lstrip()
-        limit = 128
+        limit = 72 if fast_voice.enabled() else 128
     if text:
         yield text
 
@@ -177,7 +179,8 @@ def _static_path(profile: str, text: str) -> Path | None:
     # An explicit allowlist. No arbitrary conversation, user name or greeting goes on disk.
     if text not in (*ACKS, PREVIEW):
         return None
-    fingerprint = hashlib.sha256(f"v1/{PROFILES[profile]}/{text}".encode()).hexdigest()[:24]
+    version = "quick1" if fast_voice.enabled() else "v1"
+    fingerprint = hashlib.sha256(f"{version}/{PROFILES[profile]}/{text}".encode()).hexdigest()[:24]
     return _folder() / "clips" / (fingerprint + ".pcm")
 
 
@@ -221,6 +224,8 @@ def _clip(profile: str, text: str):
 
 def _synthesize(profile: str, text: str):
     import numpy as np
+    if fast_voice.enabled():
+        return fast_voice.synthesize(profile, text)
     p = PROFILES[profile]
     engine = _model()
     style = engine.get_voice_style(p.voice) * (1 - p.blend) + engine.get_voice_style(p.hindi) * p.blend
@@ -265,7 +270,12 @@ def render(profile: str, text: str):
             _pending.pop(key, None)
 
 
-def warm_model():
+def warm_model(profile=DEFAULT):
+    if fast_voice.enabled():
+        # A disk cache hit must not leave first-time synthesis cold.
+        for phrase in ("Hi!", "नमस्ते!"):
+            render(profile, phrase)
+        return
     with _lock:
         _model()
 
@@ -281,7 +291,7 @@ def preview(profile: str) -> bytes:
     return buf.getvalue()
 
 
-def play(profile: str, text: str, stop: threading.Event, speaking: threading.Event, ready=None) -> None:
+def play(profile: str, text: str, stop: threading.Event, speaking: threading.Event, ready=None, timing=None) -> None:
     """Generate just one chunk ahead while playing. No global sounddevice stop/play."""
     import numpy as np
     import sounddevice as sd
@@ -311,13 +321,27 @@ def play(profile: str, text: str, stop: threading.Event, speaking: threading.Eve
                 pending = enqueue(following)
             if len(audio):
                 if stream is None:
-                    stream = sd.OutputStream(samplerate=RATE, channels=1, dtype="float32", latency="low")
+                    params = dict(samplerate=RATE, channels=1, dtype="float32", latency="low")
+                    extra = fast_voice.output_settings(sd)
+                    try:
+                        stream = sd.OutputStream(**params, **extra)
+                    except Exception:
+                        if not extra:
+                            raise
+                        stream = sd.OutputStream(**params)
                     speaking.set()
                     stream.start()
                 for pos in range(0, len(audio), 960):
                     if stop.is_set():
                         return
-                    stream.write(audio[pos:pos + 960])
+                    frame = audio[pos:pos + 960]
+                    if timing:
+                        voiced = np.flatnonzero(np.abs(frame) > .008)
+                        if len(voiced):
+                            fast_voice.mark(*timing, time.perf_counter() + voiced[0] / RATE,
+                                            float(stream.latency))
+                            timing = None
+                    stream.write(frame)
                 if following and not stop.is_set():
                     stream.write(np.zeros(2400, dtype=np.float32))
             if not following:

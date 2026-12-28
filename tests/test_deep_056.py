@@ -68,6 +68,7 @@ def test_hinglish_continuity_and_chunking():
 
 
 def test_cached_per_voice_and_wav(monkeypatch, tmp_path):
+    monkeypatch.setenv("VANI_FAST_VOICE", "false")
     monkeypatch.setattr(nv, "_folder", lambda: tmp_path)
     model = Mock()
     model.tokenizer.phonemize.side_effect = lambda word, lang: word

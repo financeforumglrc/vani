@@ -379,6 +379,16 @@ class SettingsDialog(QDialog):
         f = QFormLayout(vo)
         self.speak = QCheckBox("Speak replies out loud (otherwise replies are shown as text)")
         self.speak.setChecked(_env("VANI_SPEAK", "false").lower() in ("1", "true", "yes", "on"))
+        from . import natural_voice
+        self.voice_engine = QComboBox()
+        for key, label in natural_voice.ENGINES.items():
+            self.voice_engine.addItem(label, key)
+        self.voice_engine.setCurrentIndex(max(0, self.voice_engine.findData(_env("VANI_VOICE", "gemini"))))
+        self.voice_profile = QComboBox()
+        for key, profile in natural_voice.PROFILES.items():
+            self.voice_profile.addItem(profile.label, key)
+        self.voice_profile.setCurrentIndex(max(0, self.voice_profile.findData(_env("VANI_NATURAL_VOICE", natural_voice.DEFAULT))))
+        self.voice_profile.activated.connect(lambda _: self.voice_engine.setCurrentIndex(self.voice_engine.findData("natural")))
         self.voice = QComboBox()
         for name, (g, character) in VOICES.items():
             self.voice.addItem(f"{name} – {g}, {character}", name)
@@ -387,8 +397,11 @@ class SettingsDialog(QDialog):
         self.style = QLineEdit(_env("VANI_VOICE_STYLE"))
         self.style.setPlaceholderText("e.g. Speak warmly with a friendly Indian English accent")
         f.addRow(self.speak)
-        f.addRow("Voice", self.voice)
-        f.addRow("Tone / accent", self.style)
+        f.addRow("Reply voice engine", self.voice_engine)
+        f.addRow("Natural voice", self.voice_profile)
+        f.addRow(QLabel("Natural voices use Hybrid or Local replies. First use downloads 121 MB."))
+        f.addRow("Gemini voice", self.voice)
+        f.addRow("Gemini tone / accent", self.style)
         lay.addWidget(vo)
 
         # --- Chrome & Windows
@@ -546,6 +559,8 @@ class SettingsDialog(QDialog):
         save_setting("VANI_HOURLY_BUDGET", f"{self.hourly_budget.value():g}")
         save_setting("VANI_FOLLOWUP", f"{self.followup.value():g}")
         save_setting("VANI_SPEAK", "true" if self.speak.isChecked() else "false")
+        save_setting("VANI_VOICE", self.voice_engine.currentData())
+        save_setting("VANI_NATURAL_VOICE", self.voice_profile.currentData())
         save_setting("GEMINI_VOICE", self.voice.currentData())
         save_setting("VANI_VOICE_STYLE", self.style.text().strip())
         prof = self.profile.currentData() if self.profile.currentIndex() >= 0 and \

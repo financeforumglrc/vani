@@ -438,7 +438,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
     try:
         st, raw = _http(base, "/api/portal")
         data = json.loads(raw)
-        assert st == 200 and data["version"] == "0.53.0" and data["portal"] == "portal-v34"
+        assert st == 200 and data["version"] == "0.54.0" and data["portal"] == "portal-v35"
         assert data["deskflow"]["enabled"] is True and "latest" in data["deskflow"]
         st, raw = _http(base, "/api/portal/deskflow", "POST",
                         {"action": "draft", "text": "Auto research on climate finance 2026 aur PDF bana ke phone bhejo"})
@@ -454,7 +454,7 @@ def test_auto_research_portal_snapshot_latest_and_card_markers(monkeypatch, tmp_
                        'id="dfCard"', 'id="dfRun"', "editable plan"):
             assert marker in html, marker
         st, sw = _http(base, "/sw.js")
-        assert "deep-portal-v34" in sw and "deep-portal-v23" not in sw
+        assert "deep-portal-v35" in sw and "deep-portal-v23" not in sw
     finally:
         live.stop()
 
@@ -473,16 +473,16 @@ def test_md_plain_and_template_sections_clean_markdown_for_documents():
 def test_version_043_markers_and_env_defaults():
     import vani
     from vani import providers
-    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
-    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.54.0"
+    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "VANI_AUTO_RESEARCH_RUN=true" in env_ex and "VANI_RESEARCH_AI=true" in env_ex
     assert "VANI_DESKTOP_UPGRADE=true" in env_ex
     meta = json.loads(Path("assets/DeepPhone.json").read_text(encoding="utf-8"))
     assert meta["versionName"] == "0.38.0" and str(meta["versionCode"]) == "25" and meta["size"] == 517419
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    for marker in ("portal-v34", "deep-portal-v34", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
+    for marker in ("portal-v35", "deep-portal-v35", '"latest": flows[0] if flows else None', "x.active||x.latest||null",
                    "Report files", "Phone Files tab", "s.error"):
         assert marker in live_src, marker
     df_src = Path("vani/deskflow.py").read_text(encoding="utf-8")

@@ -305,15 +305,16 @@ def is_yes(text: str) -> bool:
 class Mouth:
     """Speaks replies on its own thread.
 
-    engine: "off" (silent: replies are shown as text), "gemini" (Gemini's natural
-    voices) or "windows" (built-in offline voice). There is no silent switch from
-    Gemini to the Windows voice: if Gemini can't speak, on_error is called and the
-    reply stays on screen as text.
+    Natural runs locally. Gemini, optional Piper, Windows and silent replies
+    remain selectable. The local neural engine never falls back to SAPI.
     """
 
     def __init__(self, rate: int = 1, engine: str = "off", gemini_voice=None, on_error=None):
         self.rate = rate
         self.engine = engine
+        self.greeting_engine = engine
+        self.profile = "adult_female"
+        self._cache = {}
         # 0.46.0: engine "piper" or env VANI_TTS=piper → optional local neural TTS (Piper binary + voice model)
         self.piper = (str(engine).strip().lower() == "piper"
                       or (os.environ.get("VANI_TTS") or "").strip().lower() == "piper")
@@ -326,19 +327,37 @@ class Mouth:
         threading.Thread(target=self._run, daemon=True, name="vani-tts").start()
 
     def is_talking(self) -> bool:
-        return self.speaking.is_set() or time.time() - self.quiet_since < 0.4
-
-    _cache: dict = {}
+        return self.speaking.is_set() or time.time() - self.quiet_since < (0.18 if self.engine == "natural" else 0.4)
 
     def prepare(self, phrases: list[str]) -> None:
         """Make short replies ahead of time so they play instantly ("On it")."""
+        cache = self._cache
+        if getattr(self, "greeting_engine", "") == "natural":
+            from .natural_voice import render, warm_model
+            profile = self.profile
+            for raw in phrases:
+                if self.profile != profile or self.greeting_engine != "natural":
+                    return
+                try:
+                    t = speech_text(raw)
+                    if t:
+                        cache[t] = render(profile, t)
+                except Exception as exc:
+                    self.on_error(f"Natural voice unavailable ({type(exc).__name__}). Check the voice pack in Settings.")
+                    return
+            if self.engine == "natural" and self.profile == profile:
+                try:
+                    warm_model()
+                except Exception as exc:
+                    self.on_error(f"Voice pack unavailable ({type(exc).__name__}). Check the first download.")
+            return
         for raw in phrases:
             t = speech_text(raw)
             if not t:
                 continue
             try:
-                if self.gemini and t not in self._cache:
-                    self._cache[t] = self.gemini.synth(t)
+                if self.gemini and t not in cache:
+                    cache[t] = self.gemini.synth(t)
             except Exception as e:
                 print(f"[voice] could not prepare {t!r}: {str(e)[:80]}")
 
@@ -365,6 +384,7 @@ class Mouth:
             audio[-fade:] *= ramp[::-1]
         audio = np.concatenate([audio, np.zeros(int(TTS_RATE * 0.15), dtype=np.float32)])
         try:
+            self.speaking.set()
             sd.play(audio, TTS_RATE)
         except Exception as e:
             print(f"[voice] could not play: {e}")
@@ -401,6 +421,9 @@ class Mouth:
                 ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
                 audio[:fade] *= ramp
                 audio[-fade:] *= ramp[::-1]
+            if self._stop.is_set():
+                return True
+            self.speaking.set()
             sd.play(audio, sr)
             end = time.time() + len(audio) / float(sr) + 0.25
             while time.time() < end:
@@ -424,8 +447,20 @@ class Mouth:
         import win32com.client
 
         pythoncom.CoInitialize()
-        voice = win32com.client.Dispatch("SAPI.SpVoice")
-        voice.Rate = self.rate
+        voice = None
+
+        def windows_voice():
+            nonlocal voice
+            if voice is None:
+                voice = win32com.client.Dispatch("SAPI.SpVoice")
+                voice.Rate = self.rate
+            self.speaking.set()
+            voice.Speak(text, 1)
+            while not voice.WaitUntilDone(60):
+                if self._stop.is_set():
+                    voice.Speak("", 3)
+                    break
+
         while True:
             item = self._q.get()
             text, done = item[0], item[1]
@@ -434,7 +469,13 @@ class Mouth:
             try:
                 if self.engine == "off" and not force:
                     continue
-                self.speaking.set()
+                if self.engine == "natural" or (force and self.engine == "off" and self.greeting_engine == "natural"):
+                    from .natural_voice import play
+                    try:
+                        play(self.profile, text, self._stop, self.speaking, self._cache)
+                    except Exception as exc:
+                        self.on_error(f"Natural voice unavailable ({type(exc).__name__}). Check the voice pack or output device.")
+                    continue
                 if self.piper and (self.engine == "piper" or self.engine == "windows" or (self.engine == "off" and force)):
                     if self._speak_piper(text):
                         continue
@@ -448,22 +489,16 @@ class Mouth:
                     if self.engine == "gemini" and str(os.environ.get("VANI_TTS_FALLBACK", "sapi")).strip().lower() not in ("0", "off", "none", "false", "no"):
                         try:
                             print("[voice] Gemini voice unavailable — using the Windows local voice for this reply")
-                            voice.Speak(text, 1)  # 1 = asynchronous, so we can interrupt
-                            while not voice.WaitUntilDone(100):
-                                if self._stop.is_set():
-                                    voice.Speak("", 3)  # purge
-                                    break
+                            if not self._stop.is_set():
+                                windows_voice()
                         except Exception as e:
                             print(f"[voice] Windows voice fallback failed: {str(e)[:120]}")
                     continue
                 if self.engine == "gemini" and not self.gemini:
                     continue
                 # Windows SAPI voice: normal "windows" engine, or a forced startup greeting without Gemini voice
-                voice.Speak(text, 1)  # 1 = asynchronous, so we can interrupt
-                while not voice.WaitUntilDone(100):
-                    if self._stop.is_set():
-                        voice.Speak("", 3)  # purge
-                        break
+                if not self._stop.is_set():
+                    windows_voice()
             except Exception:
                 pass
             finally:
@@ -490,4 +525,3 @@ class Mouth:
             except queue.Empty:
                 break
         self._stop.set()
-        time.sleep(0.15)

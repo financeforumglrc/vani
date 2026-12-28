@@ -1,4 +1,4 @@
-# Deep: voice assistant for Windows (Chrome-first, v0.53.0)
+# Deep: voice assistant for Windows (Chrome-first, v0.54.0)
 
 Deep (formerly Vani) is a hands-free assistant for Windows. Press a hotkey or call it by name, speak, and Deep
 does the work in your own Chrome or in Windows apps, then answers on screen or out loud.
@@ -150,6 +150,22 @@ Anything else goes to the AI agent, which can use your signed-in Chrome, Windows
 Deep terminal, files, and Windows controls (volume, brightness, Wi-Fi, media keys, alerts). Several tasks can run
 at once (4 workers, up to 12 queued): say another command while Deep works and it starts a separate job or routes
 the change to the task it is about. Each agent works in its own tab.
+
+## New in 0.54.0 — Six natural voices on Windows (portal-v35)
+
+Open **Dashboard → Settings → Natural voice**, select a profile and click **Preview** to hear it in the browser. **Use voice** applies the profile to the PC immediately. The tray's **Voice → Natural** menu switches voices too. You can also say “Hey Deep, switch to young female voice” or “Hey Deep, old uncle voice”. **Speak replies** controls regular speech. Startup greeting has its own switch.
+
+| Delivery | Female | Male |
+| --- | --- | --- |
+| Young, playful | young_female | young_male |
+| Middle-aged, conversational | adult_female | adult_male |
+| Older, relaxed | older_female | older_male |
+
+These are synthetic styles. The six profiles blend English and Hindi speaker embeddings with different pacing. Age is an impression, and pronunciation can vary, particularly for names and Roman Hindi. For normal PC replies use **Hybrid** or **Local** listening with **Natural** selected. Save and restart after changing listening mode. Full Gemini Live conversations keep their native voice. Gemini, Piper, Windows and text-only output remain available. Android's own speech engine is unchanged.
+
+The first preview or use retrieves the [Kokoro ONNX v1.0 model and voices](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) (~121 MB) into %LOCALAPPDATA%\Vani\voices\kokoro-v1 and checks both SHA-256 hashes. Speech synthesis runs on the CPU via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) using [Kokoro voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md). No paid TTS key is needed. Listening and AI providers retain their separate settings. The local engine reports audio or model errors on screen and never silently changes to the Windows voice.
+
+Deep prepares the greeting and short acknowledgements during startup, keeps recent speech in memory, and synthesizes the next part of a long reply while speaking. Only the fixed preview and three generic acknowledgements are cached on disk. Voice detection counts silence once. Stop interrupts playback and regular replies release the task worker before audio ends. Cold starts, new sentences, speech recognition and provider calls still take time.
 
 ## New in 0.53.0 — Long tasks and faster site commands (portal-v34)
 

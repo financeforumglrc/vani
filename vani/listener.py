@@ -172,6 +172,8 @@ class Listener(threading.Thread):
         self.on_draft = None
         self.fast_sites = False  # opt in from the hybrid worker, only with a warm local model
         self._probe_lock = threading.Lock()
+        self.last_silence = 0.
+        self.transcribing = set()
         self.wake_local = False
         self.stream = None
         self.on_wake: Callable[[str, np.ndarray], None] = lambda text, audio: None
@@ -358,6 +360,7 @@ class Listener(threading.Thread):
             end_needed = min(self.end_silence, self.wake_end_silence) if mode == "wake" else self.end_silence
             if silent_for >= end_needed or too_long:
                 talking = False
+                self.last_silence = min(silent_for, end_needed)
                 self.on_speech(False)
                 audio = np.concatenate(utter)
                 speech_s = len(utter) * block_s - silent_for - len(pre) * block_s
@@ -375,8 +378,16 @@ class Listener(threading.Thread):
                 else:
                     if session:
                         session.finish()
-                    threading.Thread(target=self._finish, args=(session, audio, draft, probe), daemon=True).start()
+                    job = threading.Thread(target=self._deliver, args=(session, audio, draft, probe), daemon=True)
+                    self.transcribing.add(job)
+                    job.start()
                 session, utter, pre, loud_run, mode = None, [], [], 0, None
+
+    def _deliver(self, *args):
+        try:
+            self._finish(*args)
+        finally:
+            self.transcribing.discard(threading.current_thread())
 
     def _wake_check(self, audio: np.ndarray) -> None:
         """Asleep: Whisper on this PC listens for "Deep". Nothing is sent anywhere, nothing is logged

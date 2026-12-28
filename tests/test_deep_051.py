@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """0.52.0 — realme GT 7 on-device verification fixes: Offline Mode JS bridge arity (0-arg @JavascriptInterface calls),
 Phone Brain initial snapshot render, asymmetric Dynamic Island wings clearing realme status-bar icons + taller tap zone;
-APK 0.38.0/25 (517,419 bytes), portal-v34."""
+APK 0.38.0/25 (517,419 bytes), portal-v35."""
 from __future__ import annotations
 
 import json
@@ -135,11 +135,11 @@ def test_apk_038_meta_dex_and_version_049_docs():
         for needle in (b"islandLeftW", b"islandRightW", b"arg===undefined", b"OfflineAgent", b"OfflinePdf",
                        b"search|dhundo|khojo|find", b"Deep-Offline-Report-"):
             assert needle in dex, needle
-    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
-    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.54.0"
+    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
     live_src = Path("vani/live.py").read_text(encoding="utf-8")
-    assert "portal-v34" in live_src and "deep-portal-v34" in live_src
+    assert "portal-v35" in live_src and "deep-portal-v35" in live_src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.53.0", "realme GT 7", "asymmetric", "bridge arity", "0.38.0"):
+    for marker in ("0.54.0", "realme GT 7", "asymmetric", "bridge arity", "0.38.0"):
         assert marker.lower() in readme.lower(), marker

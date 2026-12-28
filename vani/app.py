@@ -21,6 +21,7 @@ from .artoverlay import ArtOverlay
 from .commandbar import CommandBar
 from .config import Config, load_config, make_browser, resolve_models, save_setting
 from .gamewindow import GameWindow
+from . import natural_voice
 from .gemini import VOICES, GeminiVoice, needs_english, to_english
 from .hotkeys import HotKeyThread
 from .overlay import StatusPill
@@ -210,6 +211,8 @@ class Worker(threading.Thread):
         self.jobs: queue.Queue = queue.Queue()
         self.busy = threading.Event()
         self.mouth = Mouth(cfg.voice_rate, engine="off", on_error=lambda m: print("[voice]", m))
+        self.mouth.greeting_engine = getattr(cfg, "voice_engine", "gemini")
+        self.mouth.profile = getattr(cfg, "voice_profile", natural_voice.DEFAULT)
         self.ears = Ears(cfg.whisper_model, cfg.whisper_device, cfg.language,
                          mic_device=getattr(cfg, "mic_device", None) or None)
         self.agent: Agent | None = None
@@ -1074,12 +1077,41 @@ class Worker(threading.Thread):
         self.speak = on
         self.mouth.engine = self.cfg.voice_engine if on else "off"
 
+    def set_natural_voice(self, profile: str, preview: bool = True) -> str:
+        label = natural_voice.PROFILES[profile].label
+        self.mouth.stop()
+        self.cfg.voice_engine = self.mouth.greeting_engine = "natural"
+        self.cfg.voice_profile = self.mouth.profile = profile
+        self.mouth._cache = {}
+        self.set_speak(self.speak and not self.remote_only)
+        save_setting("VANI_NATURAL_VOICE", profile)
+        save_setting("VANI_VOICE", "natural")
+        if self.speak and not getattr(self.cfg, "talk", False):
+            self._warm_voice(greet=False)
+        if preview:
+            self.bridge.answer.emit(f"Natural voice · {label}")
+            if self.speak:
+                self.mouth.say(natural_voice.PREVIEW)
+        return f"Natural voice · {label}"
+
+    def _select_gemini(self, name: str) -> None:
+        self.mouth.stop()
+        self.cfg.voice_engine = self.mouth.greeting_engine = "gemini"
+        self.cfg.gemini_voice = name
+        self.mouth._cache = {}
+        save_setting("VANI_VOICE", "gemini")
+        save_setting("GEMINI_VOICE", name)
+        self.set_speak(self.speak and not self.remote_only)
+        if self.cfg.gemini_key:
+            model = self.cfg.gemini_tts_model
+            if model == "auto":
+                model = "gemini-2.5-flash-preview-tts"
+            self.mouth.gemini = GeminiVoice(self.cfg.gemini_key, model, name, self.cfg.voice_style)
+
     def set_voice(self, name: str) -> None:
         """Pick a Gemini voice from the tray menu; saved to .env and previewed."""
-        self.cfg.gemini_voice = name
-        save_setting("GEMINI_VOICE", name)
+        self._select_gemini(name)
         if self.mouth.gemini:
-            self.mouth.gemini.voice = name
             if not self.speak:
                 self.bridge.answer.emit(f"Voice set to {name}. Turn on 'Speak replies' to hear Deep.")
                 return
@@ -1367,7 +1399,7 @@ class Worker(threading.Thread):
                 info = live.start()
                 live.configure(state=self.portal_command_state, command=self.portal_command, stop=self.request_stop,
                                 restart=getattr(getattr(self.bridge, "restart_requested", None), "emit", None),
-                                reload_ai=self.reload_ai_config, task_resume=self.task_resume_api)
+                                reload_ai=self.reload_ai_config, task_resume=self.task_resume_api, use_voice=self.set_natural_voice)
                 print(f"[live] dashboard at {info['url']}")
         except Exception as e:
             print(f"[live] could not start: {e}")
@@ -1863,22 +1895,29 @@ class Worker(threading.Thread):
     def change_voice(self, voice: str = "", gender: str = "", style: str = "", speak=None) -> str:
         """Used by the AI when you say e.g. 'use a male voice with a British accent'."""
         name = next((n for n in VOICES if n.lower() == voice.strip().lower()), "") if voice else ""
-        if not name and gender:
+        profile = voice.strip().lower().replace(" ", "_") if voice else ""
+        if profile in natural_voice.PROFILES:
+            self.set_natural_voice(profile, preview=False)
+        elif not name and gender and self.cfg.voice_engine == "natural":
+            age = self.mouth.profile.split("_")[0]
+            g = "male" if gender.lower().startswith(("m", "gent", "boy", "purush")) else "female"
+            self.set_natural_voice(f"{age}_{g}", preview=False)
+        elif not name and gender:
             g = "male" if gender.lower().startswith(("m", "gent", "man", "boy", "purush")) else "female"
             name = "Puck" if g == "male" else "Kore"
         if name:
-            self.cfg.gemini_voice = name
-            save_setting("GEMINI_VOICE", name)
-            if self.mouth.gemini:
-                self.mouth.gemini.voice = name
+            self._select_gemini(name)
         if style is not None and style != "":
             self.cfg.voice_style = "" if style.lower() in ("normal", "default", "none") else style
             save_setting("VANI_VOICE_STYLE", self.cfg.voice_style)
+            self.mouth._cache = {}
             if self.mouth.gemini:
                 self.mouth.gemini.style = self.cfg.voice_style
         if speak is not None:
             self.set_speak(bool(speak))
             save_setting("VANI_SPEAK", "true" if speak else "false")
+        if self.cfg.voice_engine == "natural":
+            return f"Natural voice · {natural_voice.PROFILES[self.mouth.profile].label}. Replies {'on' if self.speak else 'off'}."
         return (f"Voice is now {self.cfg.gemini_voice}" + (f", style: {self.cfg.voice_style}" if self.cfg.voice_style else "")
                 + (". Speaking replies is on." if self.speak else ". Speaking replies is off (replies are shown as text)."))
 
@@ -1951,7 +1990,7 @@ class Worker(threading.Thread):
                 if more:
                     self._draft = f"{self._draft} {more}".strip()
                     print(f"[heard+] {text!r}")
-                self._last_sound = time.time()
+                self._last_sound = self._speech_end()
                 return
         if called:
             self.wake()
@@ -2046,7 +2085,12 @@ class Worker(threading.Thread):
 
     # how long you can pause mid-sentence before Deep acts on what you said
     PAUSE_S = 0.9
-    ACKS = ["On it.", "Okay.", "Sure, doing that."]
+    ACKS = list(natural_voice.ACKS)
+
+    def _speech_end(self) -> float:
+        now = time.time()
+        end = getattr(self, "_speech_ended", 0.)
+        return end if 0 <= now - end < 8 else now
 
     def _start_draft(self, command: str) -> None:
         # VAD already saw the end of a complete single-site request. Reuse the
@@ -2056,7 +2100,7 @@ class Worker(threading.Thread):
             self.jobs.put(("text", site))
             return
         with self._draft_lock:
-            self._draft, self._draft_started, self._last_sound = command, time.time(), time.time()
+            self._draft, self._draft_started, self._last_sound = command, time.time(), self._speech_end()
         if not self.busy.is_set():
             self.bridge.status.emit("listening", "Listening…")
 
@@ -2069,7 +2113,8 @@ class Worker(threading.Thread):
                 now = time.time()
                 # a sentence that clearly isn't finished ("can you open", "search for") gets more time
                 wait = self.PAUSE_S + (0.9 if UNFINISHED.search(self._draft.strip()) else 0.0)
-                paused = not self._talking and now - self._last_sound >= wait
+                pending = getattr(getattr(self, "listener", None), "transcribing", None)
+                paused = not self._talking and not pending and now - self._last_sound >= wait
                 if paused or now - self._draft_started > 30:
                     command, self._draft = self._draft, ""
                 else:
@@ -2109,6 +2154,10 @@ class Worker(threading.Thread):
                     except Exception:
                         pass
                 return
+        profile = natural_voice.requested_profile(command)
+        if profile:
+            self.set_natural_voice(profile)
+            return
         df_res = self._deskflow_handle(command, agent=getattr(self, "agent", None), source="voice")
         if df_res is not None:
             answer = df_res.get("answer") or ""
@@ -2207,8 +2256,10 @@ class Worker(threading.Thread):
     def _on_speech(self, talking: bool) -> None:
         # the listener reports the end of speech only after end_silence of quiet: count the pause from
         # when you actually stopped talking, so Deep acts PAUSE_S after your last word, not later
-        quiet = 0.0 if talking else getattr(getattr(self, "listener", None), "end_silence", 0.7)
+        listener = getattr(self, "listener", None)
+        quiet = 0.0 if talking else getattr(listener, "last_silence", getattr(listener, "end_silence", .7))
         self._talking, self._last_sound = talking, time.time() - quiet
+        self._speech_ended = 0. if talking else self._last_sound
         if talking and time.time() < self.follow_until and not self.busy.is_set():
             self.bridge.status.emit("listening", "Listening…")
 
@@ -2218,6 +2269,8 @@ class Worker(threading.Thread):
         self.bridge.state.emit("working")
         self.bridge.status.emit("working", "Starting Deep…")
         try:
+            if self.cfg.voice_engine == "natural" and not self.remote_only:
+                self._warm_voice()
             resolve_models(self.cfg)
             self.start_services()
             threading.Thread(target=self._memory_guard, daemon=True, name="deep-memory-guard").start()
@@ -2226,7 +2279,7 @@ class Worker(threading.Thread):
                                                 self.cfg.gemini_voice, self.cfg.voice_style)
             self.mouth.on_error = lambda m: self.bridge.status.emit("working", m)
             self.set_speak(self.speak and not self.remote_only)
-            if not self.cfg.talk:  # the conversation speaks for itself: no pre-made replies (no calls at start)
+            if not self.cfg.talk and self.speak and self.cfg.voice_engine == "gemini":
                 threading.Thread(target=self.mouth.prepare, args=(self.ACKS,), daemon=True).start()
             live = self.cfg.listen_engine == "gemini" and bool(self.cfg.gemini_key)
             _dual = str(os.environ.get("VANI_DUAL_MODEL", "")).strip().lower() in ("1", "true", "yes", "on")
@@ -2698,10 +2751,24 @@ class Worker(threading.Thread):
                 self.bridge.state.emit("idle")
                 self.bridge.done.emit()
 
+    def _greeting_text(self) -> str:
+        from . import owner
+        if getattr(self.cfg, "voice_engine", "") == "natural":
+            return natural_voice.greeting(owner.OWNER_FIRST, self.cfg.reply_language)
+        return owner.greeting()
+
+    def _warm_voice(self, greet=True):
+        phrases = []
+        if greet and self.cfg.startup_greeting and self.cfg.greeting_speak:
+            phrases.append(self._greeting_text())
+        if self.speak and not getattr(self.cfg, "talk", False):
+            phrases.extend(self.ACKS)
+        if phrases:
+            threading.Thread(target=self.mouth.prepare, args=(phrases,), daemon=True, name="deep-voice-warm").start()
+
     def _greet_startup(self) -> None:
         """Greet Deepanshu when the agent finishes loading (shown on the orb card and spoken once)."""
-        from . import owner
-        text = owner.greeting()
+        text = self._greeting_text()
         print(f"[greet] {text}")
         activity.note("Startup greeting")
         self._last_answer = text
@@ -2771,7 +2838,7 @@ class Worker(threading.Thread):
             self.bridge.answer.emit(answer)
             self.talk.tell(f"[task {tid} finished] Result: {answer}\nTell the user in one short sentence.")
         else:
-            self._reply(answer, block=True)
+            self._reply(answer, block=getattr(getattr(self, "cfg", None), "voice_engine", "") != "natural")
 
     def _run_command(self, text: str, agent: Agent | None = None, tid: int = 0) -> None:
         agent = agent or self.agent
@@ -2785,6 +2852,14 @@ class Worker(threading.Thread):
         except Exception:
             pass
         self.bridge.state.emit("working")
+        profile = natural_voice.requested_profile(text)
+        if profile:
+            ans = self.set_natural_voice(profile, preview=False)
+            self._last_answer = ans
+            self._finished(tid, ans, started, command=text, source="voice", agent=agent, quiet=True)
+            if self.speak:
+                self.mouth.say(natural_voice.PREVIEW)
+            return
         df_res = self._deskflow_handle(text, agent=agent, source="typed")
         if df_res is not None:
             try:
@@ -3097,21 +3172,29 @@ def main(settings_provider=None) -> int:
     listen_act.triggered.connect(worker.request_listen)
     stop_act = QAction(f"Stop  ({cfg.stop_hotkey})")
     stop_act.triggered.connect(worker.request_stop)
-    speak_act = QAction("Speak replies (Gemini voice)")
+    speak_act = QAction("Speak replies")
     speak_act.setCheckable(True)
     speak_act.setChecked(cfg.speak)
     speak_act.toggled.connect(lambda on: (worker.set_speak(on), save_setting("VANI_SPEAK", "true" if on else "false")))
     voice_menu = QMenu("Voice")
     voice_group = QActionGroup(voice_menu)
     voice_actions = []
+    local_voices = voice_menu.addMenu("Natural · on this PC")
+    for profile, spec in natural_voice.PROFILES.items():
+        act = QAction(spec.label, voice_group)
+        act.setCheckable(True)
+        act.setChecked(cfg.voice_engine == "natural" and profile == cfg.voice_profile)
+        act.triggered.connect(lambda _=False, n=profile: worker.set_natural_voice(n))
+        local_voices.addAction(act)
+        voice_actions.append(act)
     for gender in ("female", "male"):
-        sub = voice_menu.addMenu("Female voices" if gender == "female" else "Male voices")
+        sub = voice_menu.addMenu("Gemini · female" if gender == "female" else "Gemini · male")
         for name, (g, character) in VOICES.items():
             if g != gender:
                 continue
             act = QAction(f"{name}  ({character})", voice_group)
             act.setCheckable(True)
-            act.setChecked(name == cfg.gemini_voice)
+            act.setChecked(cfg.voice_engine == "gemini" and name == cfg.gemini_voice)
             act.triggered.connect(lambda _=False, n=name: worker.set_voice(n))
             sub.addAction(act)
             voice_actions.append(act)
@@ -3401,7 +3484,7 @@ def main(settings_provider=None) -> int:
                 live.start()
                 live.configure(state=worker.portal_command_state, command=worker.portal_command,
                                stop=worker.request_stop, restart=bridge.restart_requested.emit,
-                               reload_ai=worker.reload_ai_config, task_resume=worker.task_resume_api)
+                               reload_ai=worker.reload_ai_config, task_resume=worker.task_resume_api, use_voice=worker.set_natural_voice)
         except Exception as e:
             show_info("Live Dashboard", f"Dashboard start nahi hua: {e}")
             return
@@ -3532,6 +3615,7 @@ def main(settings_provider=None) -> int:
         try:
             worker.speak = False
             worker.mouth.engine = "off"
+            worker.mouth.stop()
         except Exception:
             pass
         for _w in (pill, art_overlay, game_win):
@@ -3569,6 +3653,8 @@ def main(settings_provider=None) -> int:
         try:
             worker.speak = bool(getattr(cfg, "speak", False))
             worker.mouth.engine = getattr(cfg, "voice_engine", "gemini") if worker.speak else "off"
+            if worker.mouth.engine == "natural":
+                worker._warm_voice(greet=False)
         except Exception:
             pass
         try:

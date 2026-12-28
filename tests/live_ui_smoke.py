@@ -44,6 +44,7 @@ def main() -> int:
     models = [dlg.code_model.itemData(i) for i in range(dlg.code_model.count())]
     checks.append(("settings providers", {"opencode", "gemini", "openai"} <= set(ids)))
     checks.append(("settings models", models == ["deepseek-v4.1-flash", "deepseek-v4-pro"]))
+    checks.append(("six local voices", dlg.voice_profile.count() == 6 and dlg.voice_engine.findData("natural") >= 0))
     checks.append(("settings voices", dlg.voice.count() == len(VOICES)))
     checks.append(("settings listen options", dlg.listen.count() == 3
                    and [dlg.listen.itemData(i) for i in range(3)] == ["gemini", "hybrid", "local"]))

@@ -24,13 +24,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import features
+from . import features, natural_voice
 from .vault import data_dir
 
 PORT = int(os.environ.get("VANI_LIVE_PORT") or 47840)
 REPORTS_DIR = data_dir() / "reports"
 TOKEN_FILE = data_dir() / "dashboard_token.txt"
-_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v34"}
+
+_STATE: dict = {"server": None, "port": 0, "lock": threading.RLock(), "token": "", "version": "portal-v35"}
 _CONTROL: dict = {"state": None, "command": None, "stop": None, "restart": None, "reload_ai": None,
                   "remote_only": None, "remote_only_state": None}
 MAX_BODY = 46 * 1024 * 1024  # enough for a 30 MB PDF encoded as base64 JSON
@@ -167,7 +168,7 @@ _MANIFEST: dict = {
 }
 
 _SW = r"""// Deep portal service worker: network-first for pages and API, cached shell for offline viewing.
-const CACHE = 'deep-portal-v34';
+const CACHE = 'deep-portal-v35';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
@@ -194,9 +195,11 @@ self.addEventListener('fetch', e => {
 
 
 def configure(*, state=None, command=None, stop=None, restart=None, reload_ai=None, remote_only=None,
-              remote_only_state=None, task_resume=None) -> None:
+              remote_only_state=None, task_resume=None, use_voice=None) -> None:
     """Register live-app callbacks: Command Center (state/command/stop), Restart Deep, AI reload, remote-only mode, task resume."""
     with _STATE["lock"]:
+        if use_voice is not None:
+            _CONTROL["use_voice"] = use_voice
         if state is not None:
             _CONTROL["state"] = state
         if command is not None:
@@ -232,6 +235,7 @@ _SETTINGS_BOOLS: dict[str, str] = {
 }
 _RESTART_ENVS: set[str] = {
     "VANI_PROVIDER", "VANI_BASE_URL", "VANI_FALLBACK", "VANI_FALLBACK_ORDER", "VANI_LISTEN", "VANI_TALK",
+    "VANI_VOICE", "VANI_NATURAL_VOICE", "VANI_VOICE_STYLE",
     "VANI_MIC_DEVICE", "VANI_MIC_SENSITIVITY", "VANI_WAKE_MODEL", "GEMINI_VOICE", "VANI_ACTION_SPEED",
     "VANI_WHISPER_MODEL", "VANI_UI_LANG",
 } | {v[0] for v in _HOTKEY_ENVS.values()}
@@ -377,6 +381,10 @@ def _settings_snapshot() -> dict:
         "smart_model": env("VANI_SMART_MODEL") or "",
         "daily_budget": _env_num("VANI_DAILY_BUDGET", 0.0),
         "hourly_budget": _env_num("VANI_HOURLY_BUDGET", 0.0),
+        "voice_engine": (env("VANI_VOICE") or "gemini").lower(),
+        "voice_profile": (env("VANI_NATURAL_VOICE") or natural_voice.DEFAULT).lower(),
+        "voice_engines": [{"value": k, "label": v} for k, v in natural_voice.ENGINES.items()],
+        "voice_profiles": [{"value": k, "label": v.label} for k, v in natural_voice.PROFILES.items()],
         "voice": env("GEMINI_VOICE") or "Kore",
         "voice_style": env("VANI_VOICE_STYLE") or "",
         "voices": [{"name": k, "gender": v[0], "style": v[1]} for k, v in VOICES.items()],
@@ -545,6 +553,13 @@ def apply_settings(body: dict) -> dict:
             if val.lower() in ("off", "none", "0", "false", "no"):
                 val = ""
             stage(env_name, val)
+    for key, var, choices in (("voice_engine", "VANI_VOICE", natural_voice.ENGINES),
+                              ("voice_profile", "VANI_NATURAL_VOICE", natural_voice.PROFILES)):
+        if key in body:
+            value = str(body[key]).lower()
+            if value not in choices:
+                raise ValueError("Unknown voice setting")
+            stage(var, value)
     if "voice" in body:
         want = str(body.get("voice") or "").strip()
         canon = next((k for k in VOICES if k.lower() == want.lower()), None)
@@ -866,7 +881,7 @@ def portal_snapshot(days: int = 14) -> dict:
     except (TypeError, ValueError):
         days = 14
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "version": _version(),
-                 "portal": _STATE.get("version", "portal-v34"), "range_days": days}
+                 "portal": _STATE.get("version", "portal-v35"), "range_days": days}
     try:
         from . import owner
         out["owner"] = owner.portal_owner()
@@ -1709,8 +1724,12 @@ section{padding:12px 12px}td,th{padding:6px 6px;font-size:12px}.scroll{max-heigh
    <label class="muted small">Wake detector<select id="stWake" style="width:100%"></select></label>
    <label class="muted small">Reply language<select id="stReplyLang" style="width:100%"></select></label>
    <label class="muted small">UI language<select id="stUiLang" style="width:100%"></select></label>
-   <label class="muted small">Voice<select id="stVoice" style="width:100%"></select></label>
-   <label class="muted small">Tone / accent<input id="stVoiceStyle" placeholder="e.g. warm friendly Indian English"></label>
+   <label class="muted small">Reply voice engine<select id="stVoiceEngine" style="width:100%"></select></label>
+   <label class="muted small">Natural voice<select id="stVoiceProfile" style="width:100%"></select></label>
+   <div class="row" style="align-self:end"><button type="button" class="btn gray" id="stVoicePreview">Preview</button><button type="button" class="btn" id="stVoiceUse">Use voice</button></div>
+   <div style="grid-column:1/-1"><div class="muted small">Natural voices run on this PC. First use downloads a 121 MB pack. Choose Hybrid or Local for spoken replies. Gemini Live uses its own voice.</div><div id="voiceMsg" role="status"></div><audio hidden controls id="voicePlayer" style="width:100%;max-width:420px"></audio></div>
+   <label class="muted small">Gemini voice<select id="stVoice" style="width:100%"></select></label>
+   <label class="muted small">Gemini tone / accent<input id="stVoiceStyle" placeholder="e.g. warm friendly Indian English"></label>
    <label class="muted small">Follow-up silence (s)<input id="stFollowup" type="number" min="0" max="60" step="0.5"></label>
    <label class="muted small">Action speed<select id="stSpeed" style="width:100%"></select></label>
    <label class="muted small">Whisper model (offline)<input id="stWhisperModel" placeholder="small"></label>
@@ -2169,6 +2188,10 @@ function renderSettings(){
  document.getElementById('stHotkeys').innerHTML=Object.keys(hk).map(k=>`<label class="muted small">${esc(labels[k]||k)}<input id="stHk-${esc(k)}" value="${esc(hk[k])}" placeholder="ctrl+alt+..."></label>`).join('');
  stOptions('stListen',opts.listen,s.listen);stOptions('stMicSens',opts.mic_sensitivity,s.mic_sensitivity);stOptions('stWake',opts.wake_models,s.wake_model);stOptions('stReplyLang',opts.reply_languages,s.reply_language);stOptions('stUiLang',opts.ui_languages,s.ui_lang);stOptions('stSpeed',opts.action_speeds,s.action_speed);
  const mic=document.getElementById('stMic');mic.innerHTML='<option value="">System default microphone</option>'+(s.mic_devices||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');if((s.mic_device||'')&&![...mic.options].some(o=>o.value===s.mic_device))mic.insertAdjacentHTML('beforeend',`<option value="${esc(s.mic_device)}">${esc(s.mic_device)} (saved)</option>`);mic.value=s.mic_device||'';
+ if(!voiceEditing){
+  stOptions('stVoiceEngine',s.voice_engines,s.voice_engine);
+  stOptions('stVoiceProfile',s.voice_profiles,s.voice_profile);
+ }
  const voice=document.getElementById('stVoice');voice.innerHTML=(s.voices||[]).map(v=>`<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.gender)} · ${esc(v.style)}</option>`).join('');voice.value=s.voice||'Kore';
  stVal('stVoiceStyle',s.voice_style);stVal('stFollowup',s.followup);stVal('stWhisperModel',s.whisper_model);stVal('stWhisperBeam',s.whisper_beam);stVal('stDailyBudget',s.daily_budget);stVal('stHourlyBudget',s.hourly_budget);stVal('stChromeProfile',s.chrome_profile);stVal('stCustom',s.custom_instructions);
  stCheck('stSpeak',s.speak);stCheck('stLiveScreen',s.live_screen);stCheck('stStartupGreeting',s.startup_greeting);stCheck('stGreetingSpeak',s.greeting_speak);stCheck('stOrbVisible',s.orb_visible);stCheck('stDoubleEsc',s.double_esc);
@@ -2579,13 +2602,43 @@ async function aiModeSelect(option){
 }
 document.getElementById('stModeChain').onclick=()=>aiModeSelect('chain');
 document.getElementById('stModeDeepseek').onclick=()=>aiModeSelect('deepseek');
-document.getElementById('stReload').onclick=()=>refresh();
+let voiceEditing=false, voicePreviewId=0;
+const voiceProfile=document.getElementById('stVoiceProfile'),voiceEngine=document.getElementById('stVoiceEngine');
+const player=document.getElementById('voicePlayer'),previewButton=document.getElementById('stVoicePreview');
+function stopPreview(){
+ voicePreviewId++;player.pause();player.hidden=true;previewButton.disabled=false;
+ if(player.src)URL.revokeObjectURL(player.src);
+ player.removeAttribute('src');msg('voiceMsg','',true);
+}
+voiceEngine.onchange=()=>{voiceEditing=true};
+voiceProfile.onchange=()=>{voiceEditing=true;stopPreview();voiceEngine.value='natural'};
+previewButton.onclick=async()=>{
+ stopPreview();const id=voicePreviewId;previewButton.disabled=true;
+ msg('voiceMsg','Preparing voice on this PC…',true);
+ try {
+  const r=await fetch('/api/portal/voice-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:voiceProfile.value})});
+  if(!r.ok)throw new Error((await r.json()).error||'Preview unavailable');
+  const blob=await r.blob();if(id!==voicePreviewId)return;
+  player.src=URL.createObjectURL(blob);player.hidden=false;msg('voiceMsg','',true);
+  await player.play().catch(()=>{});
+ } catch(e){if(id===voicePreviewId)msg('voiceMsg',e.message,false)}
+ finally{if(id===voicePreviewId)previewButton.disabled=false}
+};
+document.getElementById('stVoiceUse').onclick=async()=>{
+ const profile=voiceProfile.value;
+ try{
+  const j=await jfetch('/api/portal/use-voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile})});
+  if(profile!==voiceProfile.value)return;
+  voiceEngine.value='natural';voiceEditing=false;msg('voiceMsg',j.message,true);
+ }catch(e){msg('voiceMsg',e.message,false)}
+};
+document.getElementById('stReload').onclick=()=>{voiceEditing=false;stopPreview();refresh()};
 document.getElementById('stSave').onclick=async()=>{
  const keys={},models={};document.querySelectorAll('[data-st-key]').forEach(el=>{if(el.value.trim())keys[el.dataset.stKey]=el.value.trim()});
  document.querySelectorAll('[data-st-model]').forEach(el=>{models[el.dataset.stModel]=el.value.trim()});
  const hotkeys={};['listen','stop','type','orb','quit','dashboard','appshot'].forEach(k=>{const el=document.getElementById('stHk-'+k);if(el&&el.value.trim())hotkeys[k]=el.value.trim()});
- const body={provider:document.getElementById('stProvider').value,models,keys,ultra:document.getElementById('stUltra').value,strong_model:document.getElementById('stStrongModel').value.trim(),smart_model:document.getElementById('stSmartModel').value.trim(),base_url:document.getElementById('stBaseUrl').value.trim(),fallback:document.getElementById('stFallback').checked,fallback_order:document.getElementById('stFallbackOrder').value.trim(),hotkeys,listen:document.getElementById('stListen').value,mic_device:document.getElementById('stMic').value,mic_sensitivity:document.getElementById('stMicSens').value,wake_model:document.getElementById('stWake').value,followup:Number(document.getElementById('stFollowup').value||10),reply_language:document.getElementById('stReplyLang').value,ui_lang:document.getElementById('stUiLang').value,custom_instructions:document.getElementById('stCustom').value,orb_visible:document.getElementById('stOrbVisible').checked,startup_greeting:document.getElementById('stStartupGreeting').checked,greeting_speak:document.getElementById('stGreetingSpeak').checked,live_screen:document.getElementById('stLiveScreen').checked,speak:document.getElementById('stSpeak').checked,double_esc:document.getElementById('stDoubleEsc').checked,action_speed:document.getElementById('stSpeed').value,daily_budget:Number(document.getElementById('stDailyBudget').value||0),hourly_budget:Number(document.getElementById('stHourlyBudget').value||0),voice:document.getElementById('stVoice').value,voice_style:document.getElementById('stVoiceStyle').value.trim(),whisper_model:document.getElementById('stWhisperModel').value.trim(),whisper_beam:Number(document.getElementById('stWhisperBeam').value||2),chrome_profile:document.getElementById('stChromeProfile').value.trim()};
- try{const j=await jfetch('/api/portal/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const restart=j.restart_required?' Restart Deep dabao (hotkeys/AI/voice/budget apply karne ke liye).':'';msg('settingsMsg',(j.saved||[]).length?('Saved: '+j.saved.join(', ')+'.'+restart):'Koi change nahi tha.',true);document.querySelectorAll('[data-st-key]').forEach(el=>el.value='');await refresh()}catch(e){msg('settingsMsg',e.message,false)}
+ const body={provider:document.getElementById('stProvider').value,models,keys,ultra:document.getElementById('stUltra').value,strong_model:document.getElementById('stStrongModel').value.trim(),smart_model:document.getElementById('stSmartModel').value.trim(),base_url:document.getElementById('stBaseUrl').value.trim(),fallback:document.getElementById('stFallback').checked,fallback_order:document.getElementById('stFallbackOrder').value.trim(),hotkeys,listen:document.getElementById('stListen').value,mic_device:document.getElementById('stMic').value,mic_sensitivity:document.getElementById('stMicSens').value,wake_model:document.getElementById('stWake').value,followup:Number(document.getElementById('stFollowup').value||10),reply_language:document.getElementById('stReplyLang').value,ui_lang:document.getElementById('stUiLang').value,custom_instructions:document.getElementById('stCustom').value,orb_visible:document.getElementById('stOrbVisible').checked,startup_greeting:document.getElementById('stStartupGreeting').checked,greeting_speak:document.getElementById('stGreetingSpeak').checked,live_screen:document.getElementById('stLiveScreen').checked,speak:document.getElementById('stSpeak').checked,double_esc:document.getElementById('stDoubleEsc').checked,action_speed:document.getElementById('stSpeed').value,daily_budget:Number(document.getElementById('stDailyBudget').value||0),hourly_budget:Number(document.getElementById('stHourlyBudget').value||0),voice_engine:voiceEngine.value,voice_profile:voiceProfile.value,voice:document.getElementById('stVoice').value,voice_style:document.getElementById('stVoiceStyle').value.trim(),whisper_model:document.getElementById('stWhisperModel').value.trim(),whisper_beam:Number(document.getElementById('stWhisperBeam').value||2),chrome_profile:document.getElementById('stChromeProfile').value.trim()};
+ try{const j=await jfetch('/api/portal/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});voiceEditing=false;const restart=j.restart_required?' Restart Deep dabao (hotkeys/AI/voice/budget apply karne ke liye).':'';msg('settingsMsg',(j.saved||[]).length?('Saved: '+j.saved.join(', ')+'.'+restart):'Koi change nahi tha.',true);document.querySelectorAll('[data-st-key]').forEach(el=>el.value='');await refresh()}catch(e){msg('settingsMsg',e.message,false)}
 };
 document.getElementById('stRestart').onclick=async()=>{if(!confirm('Restart Deep now? Dashboard 3-6 seconds ke liye disconnect hoga.'))return;try{const j=await jfetch('/api/portal/restart',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});msg('settingsMsg',j.message||'Restart shuru…',true);setTimeout(()=>{let n=0;const t=setInterval(async()=>{n++;try{const r=await fetch('/api/health');if(r.ok){clearInterval(t);location.reload()}else if(n>40)clearInterval(t)}catch(e){if(n>40)clearInterval(t)}},1000)},2500)}catch(e){msg('settingsMsg',e.message,false)}};
 async function phoneSave(kind){
@@ -3446,6 +3499,20 @@ class _Handler(BaseHTTPRequestHandler):
                                    duration_ms=round((time.time() - t0) * 1000, 1))
             res["settings"] = _settings_snapshot()
             return self._send(200, res)
+        if path in ("/api/portal/voice-preview", "/api/portal/use-voice"):
+            profile = str(body.get("profile") or "")
+            if profile not in natural_voice.PROFILES:
+                raise ValueError("Unknown voice profile")
+            if path == "/api/portal/voice-preview":
+                try:
+                    wav = natural_voice.preview(profile)
+                except Exception:
+                    return self._send(503, {"ok": False, "error": "Could not load the local voice pack. Check the installation and first download."})
+                return self._send(200, wav, "audio/wav")
+            use = _CONTROL.get("use_voice")
+            if not callable(use):
+                return self._send(503, {"ok": False, "error": "Start Deep to apply a voice."})
+            return self._send(200, {"ok": True, "message": use(profile, preview=False)})
         if path == "/api/portal/settings":
             res = apply_settings(body)
             res["message"] = ("Settings saved: " + ", ".join(res["saved"])) if res["saved"] else "Koi change nahi tha."

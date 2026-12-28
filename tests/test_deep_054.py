@@ -2,7 +2,7 @@
 """0.52.0 — Self-improving memory (evolve): lessons from mistakes (recalled for similar tasks, credited when a
 later run succeeds), frequently asked commands with verified answers / working steps, old-task hygiene
 (history window, Second Brain task-doc hiding + purge + retention, stricter job recall), backfill from deep.db,
-quick commands + dashboard card/API; portal-v34."""
+quick commands + dashboard card/API; portal-v35."""
 from __future__ import annotations
 
 import json
@@ -228,11 +228,11 @@ def test_version_052_docs_routes_and_dashboard_card():
     json.dumps(evolve.snapshot())  # JSON-serializable for the portal
     import vani
     from vani import providers
-    assert vani.__version__ == "0.53.0" and providers.VERSION == "0.53.0"
-    assert providers.USER_AGENT == "Deep-Assistant/0.53.0"
-    assert '#define AppVersion "0.53.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
-    assert "portal-v34" in src and "deep-portal-v34" in src
+    assert vani.__version__ == "0.54.0" and providers.VERSION == "0.54.0"
+    assert providers.USER_AGENT == "Deep-Assistant/0.54.0"
+    assert '#define AppVersion "0.54.0"' in Path("installer/vani.iss").read_text(encoding="utf-8")
+    assert "portal-v35" in src and "deep-portal-v35" in src
     readme = Path("README.md").read_text(encoding="utf-8")
-    for marker in ("0.53.0", "Self-improving memory", "lessons from mistakes", "frequently asked",
+    for marker in ("0.54.0", "Self-improving memory", "lessons from mistakes", "frequently asked",
                    "forget old task memory"):
         assert marker.lower() in readme.lower(), marker

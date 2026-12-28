@@ -36,3 +36,5 @@ cryptography
 winocr
 # 0.18.0: QR pairing image for Phone Companion / portal
 qrcode
+# Local Hindi and English neural speech (model fetched on first selection)
+kokoro-onnx==0.7.0

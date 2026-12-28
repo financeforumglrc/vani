@@ -109,18 +109,14 @@ class GeminiVoice:
         }
         lite = _tts_lite(self.model)
         now = time.time()
-        order = [self.model]
-        if lite != self.model:
-            if _TTS_RATE_LIMITED.get(self.model, 0.0) > now:
-                order = [lite]  # known rate-limited right now: go straight to Lite (no wasted call)
-            else:
-                order = [self.model, lite]
+        order = [name for name in dict.fromkeys((self.model, lite))
+                 if _TTS_RATE_LIMITED.get(name, 0.0) <= now]
         last = None
         for i, model in enumerate(order):
             r = requests.post(f"{API}/models/{model}:generateContent", json=body,
                               headers={"x-goog-api-key": self.api_key}, timeout=30)
-            if r.status_code == 429 and i + 1 < len(order):
-                if _TTS_RATE_LIMITED.get(model, 0.0) <= now:
+            if r.status_code == 429:
+                if i + 1 < len(order):
                     print(f"[voice] {model} is rate-limited; using {order[i + 1]}")
                 _TTS_RATE_LIMITED[model] = now + _TTS_COOLDOWN_S
                 last = r

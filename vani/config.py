@@ -7,6 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import natural_voice
 from .providers import (BY_ID, OPENCODE_BALANCE_URL, OPENCODE_GO_URL, OPENCODE_MODELS, USER_AGENT,
                         default_primary, fallback_enabled, opencode_base_url, provider_base, provider_chain,
                         provider_model, resolve_pid)
@@ -71,6 +72,7 @@ class Config:
     live_screen_idle_s: float = 45.0  # pause screen frames after this long without user/assistant activity
     live_screen_heartbeat_s: float = 12.0  # resend an unchanged screen at most this often while active
     double_esc: bool = True       # pressing Esc twice within 1 second stops the current work
+    voice_profile: str = natural_voice.DEFAULT
     task_minutes: int = 0         # 0.37.1: 0 = run until task complete or Stop (no time limit); >0 = optional deadline minutes
 
 
@@ -116,6 +118,7 @@ def load_config() -> Config:
                 language = None  # automatic multilingual detection (Hindi/Hinglish/English)
     except Exception as e:
         print(f"[asr] profile config: {e}")
+    profile = (env("VANI_NATURAL_VOICE") or "").strip().lower()
     return Config(
         api_key=api_key,
         base_url=base_url,
@@ -135,6 +138,7 @@ def load_config() -> Config:
         stop_hotkey=env("VANI_STOP_HOTKEY", "ctrl+alt+x"),
         cdp_port=int(env("VANI_CDP_PORT", "9222")),
         max_steps=int(env("VANI_MAX_STEPS", "80")),
+        voice_profile=profile if profile in natural_voice.PROFILES else natural_voice.DEFAULT,
         voice_rate=int(env("VANI_VOICE_RATE", "1")),
         gemini_key=env("GEMINI_API_KEY") or "",
         gemini_tts_model=env("GEMINI_TTS_MODEL") or "auto",
@@ -210,7 +214,7 @@ def resolve_models(cfg: Config) -> Config:
     if cfg.gemini_key and cfg.listen_model == "auto":
         from .listener import pick_live_model
         cfg.listen_model = pick_live_model(cfg.gemini_key)
-    if cfg.gemini_key and cfg.gemini_tts_model == "auto":
+    if cfg.gemini_key and cfg.gemini_tts_model == "auto" and getattr(cfg, "voice_engine", "gemini") == "gemini":
         from .gemini import list_models, pick_latest
         try:
             cfg.gemini_tts_model = pick_latest(list_models(cfg.gemini_key), "tts") or "gemini-2.5-flash-preview-tts"
